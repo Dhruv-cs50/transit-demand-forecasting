@@ -17,8 +17,8 @@ when each sprint opens.
 | ID | Goal | Owner | Depends on | Acceptance check | State |
 |---|---|---|---|---|---|
 | S12-01 | Contract, service days and configuration | implementer | — | tests pass; config matches the spec periods | done (8604f82) |
-| S12-02 | Source checks, month ends and leak-proof history | implementer | S12-01 | every bad-file test fails closed; no reads past the cutoff | in progress |
-| S12-03 | Network, paths and rider assignment | implementer | S12-01 | exact entry- and exit-hour split tests pass | todo |
+| S12-02 | Source checks, month ends and leak-proof history | implementer | S12-01 | every bad-file test fails closed; no reads past the cutoff | done (7ed4ce2; one review fix) |
+| S12-03 | Network, paths and rider assignment | implementer | S12-01 | exact entry- and exit-hour split tests pass | in progress |
 | S12-04 | Daily station forecasts | implementer | S12-02 | weekly season; future data has no effect; `models/` unchanged | todo |
 | S12-05 | Section forecasts and the baseline | implementer | S12-03, S12-04 | riders preserved; the same network everywhere | todo |
 | S12-06 | Evaluation stages and the ship rule | implementer | S12-05 | exact 5% and 8-of-12 tests; reports cannot be overwritten | todo |
