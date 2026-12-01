@@ -89,3 +89,10 @@ Task 2: complete (commits 891c721..7ed4ce2, review clean)
 Task 3: minor (deferred): a day type with patterns but no `operating` entry loads as having no service (network.py:118, 339)
 Task 3: minor (deferred): bad-file tests use their error text as dict keys (test_crowding_network.py:151-184)
 - Exact next step: when the fix is done, check that the report has tests, command and output, run a scoped re-review from 4e6e1e3, then mark S12-03 done. Start Task 4 only when the 5-hour limit is under 85%.
+- Task 3 fix round 1: implementer done at bee8fa8 (174 network tests pass with -W error). Scoped re-review next on 4e6e1e3..bee8fa8 (sonnet).
+  - Ruling R25: accept the speed: 0.48 s vs 0.40 s cached for 1M rows, with no clear difference at 10M. — the check runs on every real assignment, and correctness matters more than 0.1 s — cost: a few seconds in the benchmark.
+  - Pass on to Tasks 5, 6 and 8b: any non-zero `unassigned` (beyond rounding) is a failure, including negative values. Compare abs(unassigned), not `> 0`.
+Task 3: minor (deferred): the builder has no 1,440-minute limit, so load_network could reject a file it wrote (fails closed)
+- CHECKPOINT 2026-12-01 04:52 PST: 5-hour limit at 96% (resets 14:20 UTC / 06:20 PST), weekly 31%, context 57%. PAUSED: no agents running. A background timer restarts work just after 14:22 UTC.
+- Exact next step: send the scoped re-review (sonnet, re-review-prompt.md) of Task 3 fix round 1, using review-4e6e1e3..bee8fa8.diff and the two findings above. If it's clean, log the round, mark S12-03 done on the board, then dispatch Task 4 (opus). Check usage first.
+  Pass on to Task 4: compute the is_other_holiday flags once per date (about 4.5 ms per call), not once per station.

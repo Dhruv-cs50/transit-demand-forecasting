@@ -39,6 +39,10 @@ LAST_HOUR = FIRST_HOUR + HOURS - 1
 
 MINUTE_MS = 60_000
 HOUR_MS = 60 * MINUTE_MS
+# The longest offset or transfer allowed: a whole service day, far longer than any BART
+# trip. Even a path with a thousand of each stays under 2**53 ms, so it fits in int64,
+# and converting it to minutes and back stays exact.
+MAX_MINUTES = 24 * 60
 
 _FIELDS = ("feed_sha256", "source_url", "published_on", "valid_from", "valid_to",
            "transfer_minutes", "patterns", "operating")
@@ -75,6 +79,7 @@ class _Matrix:
     Rows are (origin, destination, hour) and columns are (section, hour).
     """
     weights: csr_array           # milliseconds out of an hour, so shares add up exactly
+    path_sections: csr_array     # 1 for each section on each row's path, from the path itself
     path_lengths: np.ndarray     # sections on each row's path, or 0 if it has no path
     clamped: np.ndarray          # milliseconds per row that moved to an edge hour
 
@@ -228,11 +233,10 @@ class Network:
         n_rows = n_pairs * HOURS
 
         # One entry for each section on each pair's path.
-        entries, lengths = [], np.zeros(n_pairs, dtype="int64")
+        entries = []
         for origin in self._all_stations:
             for destination, path in self._paths_from(origin, day_type).items():
                 pair = station_at[origin] * len(station_at) + station_at[destination]
-                lengths[pair] = len(path.sections)
                 total = _ms(path.total_min)
                 for section, start_min in path.sections:
                     start = _ms(start_min)
@@ -262,15 +266,20 @@ class Network:
             (np.concatenate(weights).astype("float64"),
              (np.concatenate(rows), np.concatenate(columns))),
             shape=(n_rows, len(section_at) * HOURS)).tocsr()
-        return _Matrix(matrix, np.repeat(lengths, HOURS), clamped)
+        every_hour = (pair[:, None] * HOURS + np.arange(HOURS)).ravel()
+        path_sections = coo_array(
+            (np.ones(len(every_hour)), (every_hour, np.repeat(section, HOURS))),
+            shape=(n_rows, len(section_at))).tocsr()
+        return _Matrix(matrix, path_sections, path_sections.sum(axis=1), clamped)
 
 
 # --- Reading the file --------------------------------------------------------
 
 
-def _is_number(value: object) -> bool:
+def _is_minutes(value: object) -> bool:
+    # This comparison also rejects NaN, infinity and integers too big to be floats.
     return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and math.isfinite(value))
+            and 0 <= value <= MAX_MINUTES)
 
 
 def _check_fields(data: object, fields: tuple[str, ...], name: str) -> None:
@@ -296,8 +305,8 @@ def _check_details(data: dict) -> None:
         _read_date(data, "published_on")
     if _read_date(data, "valid_from") > _read_date(data, "valid_to"):
         raise ValueError("valid_from is after valid_to")
-    if not _is_number(data["transfer_minutes"]) or data["transfer_minutes"] < 0:
-        raise ValueError("transfer_minutes must be a number, 0 or more")
+    if not _is_minutes(data["transfer_minutes"]):
+        raise ValueError(f"transfer_minutes must be a number from 0 to {MAX_MINUTES}")
 
 
 def _read_pattern(data: object) -> _Pattern:
@@ -321,8 +330,8 @@ def _read_pattern(data: object) -> _Pattern:
     if len(offsets) != len(stations):
         raise ValueError(f"pattern {name} has {len(stations)} stations but "
                          f"{len(offsets)} offsets")
-    if not all(_is_number(m) for m in offsets):
-        raise ValueError(f"pattern {name}: offsets must be finite numbers")
+    if not all(_is_minutes(m) for m in offsets):
+        raise ValueError(f"pattern {name}: offsets must be numbers from 0 to {MAX_MINUTES}")
     if offsets[0] != 0:
         raise ValueError(f"pattern {name}: offsets must start at 0")
     times = tuple(_ms(m) for m in offsets)
@@ -358,7 +367,8 @@ def load_network(path: pathlib.Path) -> Network:
     try:
         data = json.loads(content)
         _check_fields(data, ("version",), "the file")
-        if data["version"] != VERSION:
+        # `type` rather than `isinstance`, because True is also an int and equals 1.
+        if type(data["version"]) is not int or data["version"] != VERSION:
             raise ValueError(f"version is {data['version']!r}, expected {VERSION}")
         _check_fields(data, _FIELDS, "the file")
         _check_details(data)
@@ -387,10 +397,21 @@ class AssignResult:
     - `clamped`: **rider-sections** moved to hour 3 or 26 because their estimated hour
       was outside 3..26. A rider moved on two of their sections counts twice, so this
       can be more than the number of riders.
-    - `unassigned`: riders in, minus same-station riders, minus the riders the matrix
-      actually places on sections. The last figure averages what it places over every
-      section of each path, so a loss on any section shows up. The result must be 0,
-      except for floating-point rounding when riders are fractions.
+    - `unassigned`: whether riders were lost or added anywhere between the trips and
+      `sections`, worked out one date at a time (see `_count_unassigned`). Losses and
+      extras are never subtracted from each other.
+      - **0:** nothing was lost or added. With whole riders, a correct run gives exactly
+        0. With fractions, floating-point rounding can leave a tiny value of either sign.
+      - **Positive:** riders were lost. There may be extra riders too, but they don't
+        reduce the number.
+      - **Negative:** riders were added or repeated, and none were lost beyond rounding.
+        A value that isn't a finite number counts as one extra rider-section.
+
+      Rider-sections become riders using each date's average path length. Losing every
+      section of a path counts each rider once, and losing half of them counts half of
+      each rider. Extra riders on dates with no trips, or on unknown dates, have no path
+      length, so their rider-sections are counted as riders. The check doesn't test
+      whether the schedule or the matrix put riders in the right **hour**.
     """
     sections: pd.DataFrame
     same_station: float
@@ -419,6 +440,112 @@ def _read_stations(column: pd.Series, stations: tuple[str, ...]) -> np.ndarray:
     positions, unique = pd.factorize(column)
     known = pd.Index(stations).get_indexer(pd.Index(unique).astype(str))
     return np.append(known, -1)[positions]   # position -1 (missing) picks the extra -1
+
+
+def _multiply(by_day: csr_array, weights: csr_array) -> np.ndarray:
+    """Rider-milliseconds for each day, by (section, hour)."""
+    return (by_day @ weights).toarray()
+
+
+def _make_table(totals: np.ndarray, days: pd.DatetimeIndex,
+                sections: tuple[str, ...]) -> pd.DataFrame:
+    # Days, sections and hours are already in order, so the rows come out sorted.
+    row, cell = np.nonzero(totals)
+    section, hour = np.divmod(cell, HOURS)
+    return pd.DataFrame({
+        "service_date": days[row],
+        "section": pd.Index(sections, dtype="str").take(section),
+        "service_hour": (hour + FIRST_HOUR).astype("int64"),
+        "riders": totals[row, cell],
+    })
+
+
+def _matrix_gaps(matrix: _Matrix) -> tuple[np.ndarray, np.ndarray]:
+    """For each matrix row, how many of its path's sections are missing or extra."""
+    n_cells = matrix.weights.shape[1]
+    section_of_cell = csr_array(
+        (np.ones(n_cells), np.arange(n_cells) // HOURS, np.arange(n_cells + 1)))
+    # Divide the NumPy sums, not the sparse matrix. SciPy would multiply it by
+    # 1 / HOUR_MS instead, which isn't exact.
+    gap = matrix.path_sections * HOUR_MS - matrix.weights @ section_of_cell
+    return (gap.maximum(0).sum(axis=1) / HOUR_MS,
+            (-gap).maximum(0).sum(axis=1) / HOUR_MS)
+
+
+def _read_table(table: pd.DataFrame, days: pd.DatetimeIndex,
+                sections: tuple[str, ...]) -> np.ndarray:
+    """Riders in the finished table, by day and then by (section, hour).
+
+    The last row is for unknown dates. The last column is for unknown sections or hours,
+    and for rows that repeat an earlier one. Neither should ever hold riders, so they
+    ignore minus signs and their rows can't cancel out. A value that isn't finite counts
+    as 0 in its own cell and as 1 extra in the last column.
+    """
+    n_cells = len(sections) * HOURS
+    day = days.get_indexer(pd.DatetimeIndex(table["service_date"]))
+    section = pd.Index(sections, dtype="str").get_indexer(table["section"])
+    hour = table["service_hour"].to_numpy() - FIRST_HOUR
+    known = (section >= 0) & (hour >= 0) & (hour < HOURS)
+    cell = np.where(known, section * HOURS + hour, n_cells)
+    repeated = pd.Series(day * (n_cells + 1) + cell).duplicated().to_numpy()
+    cell[repeated] = n_cells
+    riders = _read_numbers(table["riders"])
+    finite = np.isfinite(riders)
+    riders = np.where(finite, riders, 0)
+    unexpected = (day < 0) | (cell == n_cells)
+    riders[unexpected] = np.abs(riders[unexpected])
+    found = np.zeros((len(days) + 1, n_cells + 1))
+    np.add.at(found, (day, cell), riders)   # an unknown date is -1, which is the last row
+    np.add.at(found, (day, n_cells), ~finite)
+    return found
+
+
+def _count_unassigned(table: pd.DataFrame, network: Network, hour_meaning: str,
+                      days: pd.DatetimeIndex, kinds: np.ndarray, row_days: np.ndarray,
+                      row_slots: np.ndarray, row_riders: np.ndarray,
+                      missing: float) -> float:
+    """Work out `AssignResult.unassigned` from the trip rows and the finished table.
+
+    The trip rows need a path and must be sorted by date. `missing` is the number of
+    riders in neither these rows nor `same_station`. Each date is checked on its own:
+    - In the matrix, every path must put one full hour's share on each of its sections.
+    - Each table cell must match what the trip rows and the matrix give. This is worked
+      out again here, without `assign`'s summed trips or output. A cell is one section
+      and hour on one date, so a change in one can't cancel a change in another.
+
+    These never count the same loss twice: the matrix is compared with the paths, and
+    the table with the matrix.
+    """
+    found = _read_table(table, days, network._all_sections)
+    unexpected = float(found[-1].sum())   # on unknown dates
+    lost, extra = [max(missing, 0.0)], [max(-missing, 0.0), unexpected]   # riders
+    ends = np.searchsorted(row_days, np.arange(len(days) + 1))
+    gaps = {}
+    for i, kind in enumerate(kinds):
+        today = slice(ends[i], ends[i + 1])
+        expected = np.zeros(found.shape[1])
+        matrix_short = matrix_over = 0.0   # rider-sections
+        riders_per_section = 1.0
+        if ends[i] < ends[i + 1]:
+            matrix = network._matrix(kind, hour_meaning)
+            if kind not in gaps:
+                gaps[kind] = _matrix_gaps(matrix)
+            trips = np.bincount(row_slots[today], weights=row_riders[today],
+                                minlength=len(matrix.path_lengths))
+            matrix_short, matrix_over = (trips @ gap for gap in gaps[kind])
+            expected[:-1] = matrix.weights.T @ trips / HOUR_MS
+            riders_per_section = trips.sum() / (trips @ matrix.path_lengths)
+        gap = expected - found[i]
+        lost.append((matrix_short + gap.clip(min=0).sum()) * riders_per_section)
+        extra.append((matrix_over + (-gap).clip(min=0).sum()) * riders_per_section)
+    total_lost, total_extra = math.fsum(lost), math.fsum(extra)
+
+    # Fractional riders can leave a little rounding on both sides. Ignore it when
+    # choosing the sign, but never round the returned number to 0.
+    rounding = 1e-10 * row_riders.sum()
+    if total_extra > total_lost and total_lost <= rounding:
+        return -total_extra
+    return total_lost
 
 
 def assign(trips: pd.DataFrame, network: Network, cfg: dict) -> AssignResult:
@@ -475,7 +602,7 @@ def assign(trips: pd.DataFrame, network: Network, cfg: dict) -> AssignResult:
         shape=(len(days), n_slots))
 
     totals = np.zeros((len(days), len(sections) * HOURS))
-    placed, clamped = [], []
+    clamped = []
     for kind in DAY_TYPES:
         rows = np.flatnonzero(kinds == kind)
         used = by_day[rows].sum(axis=0)
@@ -487,19 +614,14 @@ def assign(trips: pd.DataFrame, network: Network, cfg: dict) -> AssignResult:
         if not lengths.all():
             o, d = divmod(int(slots[lengths == 0][0]) // HOURS, len(stations))
             raise _no_path(stations[o], stations[d], kind)
-        totals[rows] = (by_day[rows] @ matrix.weights).toarray() / HOUR_MS
-        in_matrix = matrix.weights.sum(axis=1)[slots]
-        placed.extend(used[slots] * in_matrix / (lengths * HOUR_MS))
+        totals[rows] = _multiply(by_day[rows], matrix.weights) / HOUR_MS
         clamped.extend(used[slots] * matrix.clamped[slots])
 
-    # Days, sections and hours are already in order, so the rows come out sorted.
-    row, cell = np.nonzero(totals)
-    section, hour = np.divmod(cell, HOURS)
-    table = pd.DataFrame({
-        "service_date": days[row],
-        "section": pd.Index(sections, dtype="str").take(section),
-        "service_hour": (hour + FIRST_HOUR).astype("int64"),
-        "riders": totals[row, cell],
-    })
-    return AssignResult(table, same_station, math.fsum(clamped) / HOUR_MS,
-                        math.fsum(riders) - same_station - math.fsum(placed))
+    table = _make_table(totals, days, sections)
+    # Check against the trip rows, using their own dates and not `by_day`. Sorting again
+    # by date is quick, and it means a mistake in `key` can't also affect the check.
+    rows = order[np.argsort(day[travels][order], kind="stable")]
+    missing = math.fsum(riders) - same_station - float(travelling[rows].sum())
+    unassigned = _count_unassigned(table, network, hour_meaning, days, kinds,
+                                   day[travels][rows], slot[rows], travelling[rows], missing)
+    return AssignResult(table, same_station, math.fsum(clamped) / HOUR_MS, unassigned)
