@@ -81,6 +81,13 @@ approach 1 is used if it does not.
   of it is missing, stop and tell the user; do not quietly shorten the evaluation. (design)
 - **Day:** a service day runs from 03:00 to 02:59 Pacific, so late-night trips stay with the
   evening before. Keep the original date and hour. Handle clock changes explicitly. (design)
+- **Month ends** (clarified while planning, after approval; design): in a calendar-dated file,
+  the last service day's 12-3 AM trips are in the next month's file. Waiting for that file
+  would delay every forecast by a month. Forecasts therefore use only rows dated on or before
+  the cutoff, and models fit through the last full service day. The first score leaves out
+  the incomplete last day for both methods and shows the days covered. A `completed` score
+  covering every day is added when the next file arrives, without replacing the first. The
+  test scores 91 of its 92 days because October 31, 2026 is left out.
 - **Station-day riders:** trips that start at a station in a service day. If `Hour` is the
   exit hour, assign by the recorded service day and document the midnight edge cases.
 - **Checks before a file is used:** expected columns, known stations (four-letter codes map
