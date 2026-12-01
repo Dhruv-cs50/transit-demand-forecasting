@@ -1,0 +1,426 @@
+"""Check BART's hourly files, store them by service month, and read them back without leaks.
+
+The raw format is an assumption (configs/crowding.yaml, source_contract).
+Raw file -> `normalise` -> `combine` -> `write_months` -> `History`.
+
+Model code must read ridership only through `History`.
+
+Trip frames have TRIP_COLUMNS. Dates are midnight datetime64[us]. Stations are
+two-letter codes in one fixed category type, which keeps millions of rows small.
+"""
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import logging
+import os
+import re
+import zlib
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Literal
+
+import numpy as np
+import pandas as pd
+import pyarrow as pa
+import pyarrow.csv as pa_csv
+
+from crowding.contract import SERVICE_DAY_START_HOUR, month_days
+from machine_learning_files.bart_stations import API_TO_CODE, CODES
+
+log = logging.getLogger(__name__)
+
+DateMeaning = Literal["calendar", "service"]
+
+TRIP_COLUMNS = ["calendar_date", "service_date", "origin", "destination",
+                "service_hour", "riders"]
+DATE_DTYPE = "datetime64[us]"
+# Sorted, so sorting by category is the same as sorting by the code's text.
+STATION_DTYPE = pd.CategoricalDtype(sorted(CODES))
+
+# Bytes of raw CSV per chunk (about 600,000 rows). Tests make it small.
+BLOCK_BYTES = 1 << 24
+
+_ONE_DAY = np.timedelta64(1, "D")
+_BLANKS = {"", "nan", "null", "none", "n/a"}
+_NUMBER = re.compile(r"[+-]?[0-9]+(\.[0-9]*)?")
+_STATION = re.compile(r"(?=.*[A-Za-z])[A-Za-z0-9]{4}")
+_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+# When one chunk has several faults, the first check listed here is reported.
+_VALUE_CHECKS = ("columns", "unreadable", "station", "negative")
+
+
+class SourceError(RuntimeError):
+    """Source data failed a check. The message starts with the check's name."""
+
+
+class LeakError(RuntimeError):
+    """Something asked for ridership from after the cutoff."""
+
+
+@dataclass(frozen=True)
+class MonthInfo:
+    content_sha256: str       # full service days only
+    body_sha256: str          # every service day except the month's last
+    last_day_complete: bool
+
+
+def _check_meaning(date_meaning: str) -> None:
+    if date_meaning not in ("calendar", "service"):
+        raise ValueError(f"unknown date_meaning: {date_meaning!r}")
+
+
+# --- Raw files ---------------------------------------------------------------
+
+
+def _read_chunks(raw: Path, columns: list[str], has_header: bool) -> Iterator[pa.RecordBatch]:
+    """Yield chunks of text columns. Rows must have exactly the expected number of fields."""
+    wrong_length = []
+
+    def on_wrong_length(row):
+        wrong_length.append((row.expected_columns, row.actual_columns))
+        return "error"
+
+    text = pa.dictionary(pa.int32(), pa.string())
+    with (gzip.open if raw.suffix == ".gz" else open)(raw, "rb") as f:
+        try:
+            reader = pa_csv.open_csv(
+                f,
+                read_options=pa_csv.ReadOptions(
+                    column_names=None if has_header else columns, block_size=BLOCK_BYTES),
+                parse_options=pa_csv.ParseOptions(invalid_row_handler=on_wrong_length),
+                convert_options=pa_csv.ConvertOptions(
+                    column_types={c: text for c in columns}, strings_can_be_null=False))
+            if reader.schema.names != columns:
+                raise SourceError(f"columns {raw.name}: expected header {columns}, "
+                                  f"found {reader.schema.names}")
+            yield from reader
+        except (pa.ArrowInvalid, EOFError, gzip.BadGzipFile, zlib.error) as e:
+            if wrong_length:
+                expected, actual = wrong_length[0]
+                raise SourceError(f"columns {raw.name}: a row has {actual} fields, "
+                                  f"expected {expected}") from e
+            raise SourceError(f"unreadable {raw.name}: {e}") from e
+
+
+def _parse_value(column: str, text: str) -> tuple[object, str | None]:
+    """Return (value, None), or (None, name of the failed check).
+
+    `columns` means the text is clearly not this column's type:
+    - date: a number of up to four digits, or a station code
+    - hour and riders: text that is not a number
+    - origin and destination: not four letters and digits with at least one letter
+    Blanks (including NaN and NULL) and other bad values are `unreadable`.
+    """
+    if text.strip().lower() in _BLANKS:
+        return None, "unreadable"
+    if column == "date":
+        if _ISO_DATE.fullmatch(text):
+            try:
+                return np.datetime64(date.fromisoformat(text), "us"), None
+            except ValueError:
+                return None, "unreadable"
+        other_type = _STATION.fullmatch(text) or (_NUMBER.fullmatch(text) and len(text) <= 4)
+        return None, "columns" if other_type else "unreadable"
+    if column in ("origin", "destination"):
+        if text in API_TO_CODE:
+            return STATION_DTYPE.categories.get_loc(API_TO_CODE[text]), None
+        return None, "station" if _STATION.fullmatch(text) else "columns"
+    if not _NUMBER.fullmatch(text):
+        return None, "columns"
+    if not re.fullmatch(r"-?[0-9]{1,15}", text):   # a fraction, or too big for int64
+        return None, "unreadable"
+    value = int(text)
+    if column == "hour":
+        return (value, None) if 0 <= value <= 23 else (None, "unreadable")
+    return (value, None) if value >= 0 else (None, "negative")
+
+
+def _parse_chunk(chunk: pa.RecordBatch, name: str) -> pd.DataFrame:
+    """Parse each distinct value once, then spread the results over the rows."""
+    parsed, faults = {}, {}
+    for column, cells in zip(chunk.schema.names, chunk.columns):
+        values = []
+        for text in cells.dictionary.to_pylist():
+            value, check = _parse_value(column, text)
+            values.append(value)
+            if check:
+                faults.setdefault(check, (column, text))
+        parsed[column] = (values, cells.indices.to_numpy())
+    for check in _VALUE_CHECKS:
+        if check in faults:
+            column, text = faults[check]
+            raise SourceError(f"{check} {name}: bad {column} value {text[:40]!r}")
+
+    out = {}
+    for column, (values, positions) in parsed.items():
+        dtype = DATE_DTYPE if column == "date" else "int64"
+        rows = np.array(values, dtype=dtype)[positions]
+        if column in ("origin", "destination"):
+            rows = pd.Categorical.from_codes(rows, dtype=STATION_DTYPE)
+        out[column] = rows
+    return pd.DataFrame(out)
+
+
+def _add_service_slots(rows: pd.DataFrame, date_meaning: DateMeaning) -> pd.DataFrame:
+    """Vectorised `contract.service_slot`, which also works out the calendar date."""
+    source_date = rows["date"].to_numpy()
+    hour = rows["hour"].to_numpy()
+    after_midnight = hour < SERVICE_DAY_START_HOUR
+    shift = after_midnight * _ONE_DAY
+    if date_meaning == "calendar":
+        calendar_date, service_date = source_date, source_date - shift
+    else:
+        calendar_date, service_date = source_date + shift, source_date
+    return pd.DataFrame({
+        "calendar_date": calendar_date, "service_date": service_date,
+        "origin": rows["origin"], "destination": rows["destination"],
+        "service_hour": hour + 24 * after_midnight, "riders": rows["riders"],
+    })[TRIP_COLUMNS]
+
+
+def _check_dates(source_dates: pd.Series, name: str, as_of: date) -> None:
+    """Check dates across the whole network, so one quiet station is not a gap."""
+    present = pd.DatetimeIndex(source_dates.unique())
+    first, last = present.min(), present.max()
+    if last > pd.Timestamp(as_of):
+        raise SourceError(f"future_date {name}: has {last.date()}, after {as_of}")
+    missing = pd.date_range(first, last).difference(present)
+    if len(missing):
+        raise SourceError(f"missing_date {name}: {len(missing)} missing between {first.date()} "
+                          f"and {last.date()}, first {missing[0].date()}")
+
+
+def _check_duplicates(trips: pd.DataFrame, name: str) -> None:
+    # (service date, service hour) and the source's (date, hour) match one to one,
+    # so this also finds repeated source keys. One integer per row keeps it small.
+    n = len(STATION_DTYPE.categories)
+    key = trips["service_date"].to_numpy().astype("datetime64[D]").astype("int64")
+    key = key * 32 + trips["service_hour"].to_numpy()
+    key = key * n + trips["origin"].cat.codes.to_numpy()
+    key = key * n + trips["destination"].cat.codes.to_numpy()
+    repeats = int(pd.Series(key).duplicated().sum())
+    if repeats:
+        raise SourceError(f"duplicate {name}: {repeats} rows repeat an earlier "
+                          "(date, hour, origin, destination)")
+
+
+def normalise(raw: Path, cfg: dict, as_of: date) -> pd.DataFrame:
+    """Check one raw .csv or .csv.gz file and return its trips (TRIP_COLUMNS).
+
+    Rows from service days before `history_start` are left out. Their counts are in
+    `.attrs` as `dropped_rows` and `dropped_riders`, and in the log.
+    """
+    raw = Path(raw)
+    contract = cfg["source_contract"]
+    date_meaning = contract["date_meaning"]
+    _check_meaning(date_meaning)
+
+    chunks = [_parse_chunk(chunk, raw.name)
+              for chunk in _read_chunks(raw, contract["columns"], contract["has_header"])]
+    if not sum(map(len, chunks)):
+        raise SourceError(f"unreadable {raw.name}: no rows")
+    rows = pd.concat(chunks, ignore_index=True)
+    del chunks
+    _check_dates(rows["date"], raw.name, as_of)
+    trips = _add_service_slots(rows, date_meaning)
+    del rows
+    _check_duplicates(trips, raw.name)
+
+    early = trips["service_date"] < pd.Timestamp(cfg["history_start"])
+    dropped = {"dropped_rows": int(early.sum()),
+               "dropped_riders": int(trips.loc[early, "riders"].sum())}
+    log.info("%s: left out %d rows (%d riders) from service days before %s", raw.name,
+             dropped["dropped_rows"], dropped["dropped_riders"], cfg["history_start"])
+    trips = trips[~early].reset_index(drop=True)
+    trips.attrs = dropped
+    return trips
+
+
+def _with_trip_types(trips: pd.DataFrame) -> pd.DataFrame:
+    """Give a frame the standard columns and types, with no attrs."""
+    for column in ("origin", "destination"):
+        unknown = set(trips[column].unique()) - set(CODES)
+        if unknown:
+            raise SourceError(f"station unknown {column} codes: {sorted(map(str, unknown))}")
+    out = trips[TRIP_COLUMNS].astype({
+        "calendar_date": DATE_DTYPE, "service_date": DATE_DTYPE,
+        "origin": STATION_DTYPE, "destination": STATION_DTYPE})
+    out.attrs = {}   # pandas would save attrs in parquet files
+    return out
+
+
+def combine(frames: list[pd.DataFrame]) -> pd.DataFrame:
+    """Join the yearly files. Do this before `write_months`.
+
+    December 31's 12-3 AM trips are in the next year's calendar-dated file. The
+    per-file drop counts are not carried over.
+    """
+    trips = pd.concat([_with_trip_types(f) for f in frames], ignore_index=True)
+    _check_duplicates(trips, "across files")
+    return trips
+
+
+# --- Stored months -----------------------------------------------------------
+
+
+def _write_atomic(path: Path, write: Callable[[Path], object]) -> None:
+    """Write to a temporary file next to `path`, then move it into place."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        write(tmp)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _read_meaning(root: Path) -> DateMeaning | None:
+    """The date meaning recorded in meta.json, or None if there is no meta.json."""
+    path = root / "meta.json"
+    if not path.exists():
+        return None
+    try:
+        meaning = json.loads(path.read_text())["date_meaning"]
+        _check_meaning(meaning)
+    except (ValueError, KeyError, TypeError) as e:
+        raise SourceError(f"meta {path} is not valid: {e!r}") from e
+    return meaning
+
+
+def _csv_bytes(rows: pd.DataFrame) -> bytes:
+    return rows.to_csv(index=False, header=False, date_format="%Y-%m-%d",
+                       lineterminator="\n").encode("utf-8")
+
+
+def _month_info(rows: pd.DataFrame, last_day: date, last_day_complete: bool) -> MonthInfo:
+    """Hash rows that are already sorted, with the last service day at the end."""
+    is_last = rows["service_date"] == pd.Timestamp(last_day)
+    digest = hashlib.sha256(_csv_bytes(rows[~is_last]))
+    body = digest.hexdigest()
+    if last_day_complete:
+        digest.update(_csv_bytes(rows[is_last]))
+    return MonthInfo(digest.hexdigest(), body, last_day_complete)
+
+
+def write_months(trips: pd.DataFrame, root: Path, *,
+                 date_meaning: DateMeaning) -> dict[str, MonthInfo]:
+    """Write `trips/YYYY-MM.parquet` for each service month whose source dates are all present.
+
+    Returns only the months written. Never deletes a month. Each file is replaced in
+    one step, so a failed write leaves the old version in place.
+    """
+    root = Path(root)
+    _check_meaning(date_meaning)
+    stored = _read_meaning(root)
+    if stored not in (None, date_meaning):
+        raise SourceError(f"meta {root} holds {stored}-dated months, not {date_meaning}")
+    trips = _with_trip_types(trips)
+    if stored is None:
+        # Written first, so months never exist without their date meaning.
+        text = json.dumps({"date_meaning": date_meaning}) + "\n"
+        _write_atomic(root / "meta.json", lambda tmp: tmp.write_text(text))
+
+    source_dates = trips["calendar_date" if date_meaning == "calendar" else "service_date"]
+    present = {stamp.date() for stamp in source_dates.drop_duplicates()}
+    written = {}
+    for month in sorted({f"{day:%Y-%m}" for day in present}):
+        days = month_days(month)
+        if not present.issuperset(days):
+            log.info("%s not written: %d of its dates are missing", month,
+                     len(set(days) - present))
+            continue
+        in_month = trips["service_date"].between(pd.Timestamp(days[0]), pd.Timestamp(days[-1]))
+        rows = trips[in_month].sort_values(
+            ["service_date", "service_hour", "origin", "destination"])
+        complete = date_meaning == "service" or days[-1] + timedelta(days=1) in present
+        info = _month_info(rows, days[-1], complete)
+        _write_atomic(root / "trips" / f"{month}.parquet",
+                      lambda tmp: rows.to_parquet(tmp, index=False))
+        written[month] = info
+    return written
+
+
+def station_days(trips: pd.DataFrame, days: list[date]) -> pd.DataFrame:
+    """Riders starting at each of the 50 stations on each service day, with gaps as 0."""
+    stamps = pd.DatetimeIndex(days).as_unit("us")
+    totals = (trips[trips["service_date"].isin(stamps)]
+              .groupby(["service_date", "origin"], observed=True)["riders"].sum()
+              .reset_index().astype({"origin": str})
+              .set_index(["service_date", "origin"])["riders"])
+    every = pd.MultiIndex.from_product([stamps, CODES], names=["service_date", "station"])
+    return totals.reindex(every, fill_value=0).reset_index()
+
+
+# --- History -----------------------------------------------------------------
+
+
+def _days_between(first: date, last: date) -> list[date]:
+    return [first + timedelta(days=i) for i in range((last - first).days + 1)]
+
+
+@dataclass(frozen=True, eq=False)
+class History:
+    """Ridership as known at a cutoff. Create it with `History.until`.
+
+    Later rows and the open day are filtered out while the files are read, so this
+    object never holds them. It keeps no path, so it cannot read more later.
+    """
+    cutoff: date
+    last_full_day: date
+    _first_day: date = field(repr=False)
+    _trips: pd.DataFrame = field(repr=False)
+
+    @classmethod
+    def until(cls, root: Path, cutoff: date) -> History:
+        root = Path(root)
+        date_meaning = _read_meaning(root)
+        if date_meaning is None:
+            raise SourceError(f"meta {root / 'meta.json'} does not exist")
+        stored = sorted(p.stem for p in (root / "trips").glob(
+            "[0-9][0-9][0-9][0-9]-[0-9][0-9].parquet"))
+        last_month = f"{cutoff:%Y-%m}"
+        if not stored or last_month < stored[0]:
+            raise SourceError(f"missing_month no stored months up to {last_month}")
+        months = [str(m) for m in pd.period_range(stored[0], last_month, freq="M")]
+        missing = sorted(set(months) - set(stored))
+        if missing:
+            raise SourceError(f"missing_month {', '.join(missing)}")
+
+        last_full_day = cutoff
+        filters = []
+        if date_meaning == "calendar":
+            # The cutoff day's 12-3 AM trips are dated the next day, so it is still open.
+            last_full_day = cutoff - timedelta(days=1)
+            filters.append(("calendar_date", "<=", pd.Timestamp(cutoff)))
+        filters.append(("service_date", "<=", pd.Timestamp(last_full_day)))
+        trips = pd.concat(
+            [_with_trip_types(pd.read_parquet(root / "trips" / f"{month}.parquet",
+                                              columns=TRIP_COLUMNS, filters=filters))
+             for month in months], ignore_index=True)
+        return cls(cutoff, last_full_day, month_days(months[0])[0], trips)
+
+    def trips(self, start: date, end: date) -> pd.DataFrame:
+        """Trips on service days from `start` to `end`, inclusive, without the open day."""
+        if max(start, end) > self.cutoff:
+            raise LeakError(f"asked for {start} to {end}, but the cutoff is {self.cutoff}")
+        wanted = self._trips["service_date"].between(pd.Timestamp(start), pd.Timestamp(end))
+        return self._trips[wanted].reset_index(drop=True)
+
+    def station_days(self) -> pd.DataFrame:
+        """Station-day riders from the first stored day to `last_full_day`."""
+        return station_days(self._trips, _days_between(self._first_day, self.last_full_day))
+
+    def complete_weeks(self, n: int) -> list[date]:
+        """Every day in the last `n` full Monday-Sunday weeks, oldest first."""
+        if n < 1:
+            raise ValueError(f"n must be at least 1, got {n}")
+        sunday = self.last_full_day - timedelta(days=(self.last_full_day.weekday() + 1) % 7)
+        monday = sunday - timedelta(days=7 * n - 1)
+        if monday < self._first_day:
+            raise ValueError(f"fewer than {n} complete weeks between {self._first_day} "
+                             f"and {self.last_full_day}")
+        return _days_between(monday, sunday)

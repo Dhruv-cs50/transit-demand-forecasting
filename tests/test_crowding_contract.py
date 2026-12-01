@@ -90,7 +90,8 @@ def test_config_contract_is_unconfirmed_with_candidates():
     cfg = load_config()
     assert cfg["source_contract"] == {
         "confirmed": False, "hour_meaning": "exit", "date_meaning": "calendar",
-        "columns": ["date", "hour", "origin", "destination", "riders"]}
+        "columns": ["date", "hour", "origin", "destination", "riders"],
+        "has_header": False}
     assert cfg["history_start"] == "2022-01-01"
     assert (cfg["transfer_minutes"], cfg["stale_days"], cfg["disruptions"]) == (5, 62, [])
     assert cfg["candidates"]["share_weeks"] == [8, 12, 26]

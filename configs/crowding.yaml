@@ -5,6 +5,7 @@ source_contract:
   hour_meaning: exit        # hour column = hour riders exit (assumed)
   date_meaning: calendar    # calendar date, not service date (assumed)
   columns: [date, hour, origin, destination, riders]
+  has_header: false         # no header row (assumed, unconfirmed)
 
 history_start: "2022-01-01"
 
