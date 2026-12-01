@@ -1,11 +1,12 @@
 # Sprint board
 
-## Sprint 12 — BART crowding: offline foundation (planned 2026-12-01)  |  Status: Not started, plan awaiting user review
+## Sprint 12 — BART crowding: offline foundation (planned 2026-12-01)  |  Status: In progress (plan approved 2026-12-01)
 
 **Goal.** Build and test Track A of the [crowding plan](superpowers/plans/2026-12-01-bart-crowding-forecast.md)
 (Tasks 1-8) with made-up data. No real results, no cloud resources and no site changes. The
 [design](superpowers/specs/2026-12-01-bart-crowding-forecast-design.md) is approved. Branch from
-`design/bart-crowding`. S12-02 and S12-03 can run in parallel because they change different files.
+`design/bart-crowding`; work happens on `feature/bart-crowding`. Stories run one at a time because
+they share a worktree. Task 8 is split into S12-08 and S12-09, since it's too big for one story.
 Each story also gets a code review. At the end, `delivery-auditor` checks this board against git.
 
 **Later sprints, each behind a stop point:** Tasks 11-12 wait for the user's BART files. Tasks 9-10
@@ -15,14 +16,15 @@ when each sprint opens.
 
 | ID | Goal | Owner | Depends on | Acceptance check | State |
 |---|---|---|---|---|---|
-| S12-01 | Contract, service days and configuration | implementer | — | tests pass; config matches the spec periods | todo |
+| S12-01 | Contract, service days and configuration | implementer | — | tests pass; config matches the spec periods | in progress |
 | S12-02 | Source checks, month ends and leak-proof history | implementer | S12-01 | every bad-file test fails closed; no reads past the cutoff | todo |
 | S12-03 | Network, paths and rider assignment | implementer | S12-01 | exact entry- and exit-hour split tests pass | todo |
 | S12-04 | Daily station forecasts | implementer | S12-02 | weekly season; future data has no effect; `models/` unchanged | todo |
 | S12-05 | Section forecasts and the baseline | implementer | S12-03, S12-04 | riders preserved; the same network everywhere | todo |
 | S12-06 | Evaluation stages and the ship rule | implementer | S12-05 | exact 5% and 8-of-12 tests; reports cannot be overwritten | todo |
 | S12-07 | Labels and serving table | implementer | S12-06 | threshold boundary tests; table under 5 MB | todo |
-| S12-08 | Saved forecasts, scoring and the monthly job | implementer | S12-07 | create-only, live, completed, revised and partial-run tests | todo |
+| S12-08 | Saved forecasts, scores and raw uploads (Task 8, part a) | implementer | S12-07 | create-only, live, completed and revised tests | todo |
+| S12-09 | Monthly job (Task 8, part b) | implementer | S12-08 | run-order, partial-run, race, dry-run and late-file tests | todo |
 
 ## Sprint 11 — All four models on all three windows; site polish (opened 2026-10-28)  |  Deadline: 2026-11-03  |  Status: Closed 2026-10-29 (PR #160, both hosts live)
 
