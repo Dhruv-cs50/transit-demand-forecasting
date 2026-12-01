@@ -1,7 +1,7 @@
 # BART crowding estimates for the route assistant: design
 
-Date: 2026-12-01. Branch: `design/bart-crowding`. Status: **ready for the user's approval. Nothing
-is built.** Decisions marked **(user)** are the user's. Those marked **(design)** are the
+Date: 2026-12-01. Branch: `design/bart-crowding`. Status: **approved by the user. Nothing is
+built.** Approval covers the design, not cloud spending (§9) or going live (§11, Phase 4). Decisions marked **(user)** are the user's. Those marked **(design)** are the
 designer's proposals and can be changed.
 
 ## 1. Intent and why
