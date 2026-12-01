@@ -1,7 +1,7 @@
 # BART crowding estimates for the route assistant: design
 
-Date: 2026-12-01. Branch: `design/bart-crowding`. Status: **draft, not approved. Nothing is
-built.** Decisions marked **(user)** are the user's. Those marked **(design)** are the
+Date: 2026-12-01. Branch: `design/bart-crowding`. Status: **ready for the user's approval. Nothing
+is built.** Decisions marked **(user)** are the user's. Those marked **(design)** are the
 designer's proposals and can be changed.
 
 ## 1. Intent and why
@@ -93,6 +93,9 @@ approach 1 is used if it does not.
   difference. Set a tolerance before any model is scored, and do not force a match.
 - **Unusual days** (holidays, outages, strikes) stay in the scores. They can be flagged but
   never dropped to improve a result.
+- **Who provides it:** the user downloads the files for January 2022 - October 2026, then
+  November 2026 once it is out. They have not set a date for the first set. (user,
+  2026-12-01) The user agreed to look for these files; their existence is still unconfirmed.
 - **Storage:** raw files stay out of git, with their sha256, source and download date
   recorded. Everything for this feature goes in a **new, separate bucket** with public access
   blocked. Two reasons rule out the existing bucket. Its ingest account can overwrite or
@@ -196,8 +199,7 @@ before it goes live.
 
 ## 8. The crowding label
 
-**Proposed wording and comparison, pending the user's decision:** show how busy this hour
-is compared with **the same section and direction across the hours it operates in a normal
+**Wording and comparison (user, 2026-12-01):** show how busy this hour is compared with **the same section and direction across the hours it operates in a normal
 week**, as *Quieter time*, *Moderate* or *Busy time*, and show the estimated riders per hour.
 
 This replaces the "Quieter than usual / Typical / Busier than usual" labels shown to the
@@ -207,7 +209,7 @@ user, for two reasons:
 - A quiet-for-8-AM train can still be crowded. "Quieter than usual" could mislead a rider.
 
 **Hourly data cannot tell two trains in the same hour apart.** Trips at 8:05 and 8:20 on the
-same section get the same label. The user's earlier example showed different labels for
+same section get the same label. The user accepted this limit on 2026-12-01. The user's earlier example showed different labels for
 those times, and this design cannot do that. Labels differ only when trips use different
 hours, directions or sections. A busy section can also have more trains, so a rider count
 is not a measure of how full each train is.
@@ -231,7 +233,8 @@ is not a measure of how full each train is.
 Use a **separate Cloud Run job** with its own service account. It must not change the
 existing ingest job. (design)
 
-1. A person downloads the new file, records its source and sha256, and uploads it to the new
+1. The user downloads each new file, ideally by the 6th and no later than the 10th of the
+   following month. (user, 2026-12-01) The user or the job's operator records its source and sha256, and uploads it to the new
    bucket's `raw/` folder. Never overwrite a file. If BART revises one, keep both, and have each
    forecast and score name the version it used.
 2. The job checks the file. A failure publishes nothing, keeps the last good forecast and
@@ -269,8 +272,9 @@ has not been uploaded by the 10th of the following month. The design assumes an 
 project owner. Because that sets up an ongoing notification, confirm the address and channel
 with the user before turning it on.
 
-**Cost:** the job runs on demand, with a schedule only if needed. Before it is deployed,
-measure its memory use and run time and give the user a monthly estimate. Reuse the existing
+**Cost:** the job runs on demand, with a schedule only if needed. Before any cloud
+storage or job is created, measure memory use and run time locally, give the user a monthly
+estimate, and wait for their approval. (user) Reuse the existing
 budget alert.
 
 ## 10. Rider experience and scorecard
@@ -322,7 +326,7 @@ separate approval. (design)
 | --- | --- | --- |
 | 0. Data check | Enough files, what the columns mean (including `Hour`), licence, schedule source, and size | Any file from January 2022 - October 2026 is missing, the licence does not allow this use, or the column meanings cannot be confirmed. Ask the user. |
 | 1. Offline benchmark | Model, baseline, assignment, selection and comparison results, then one test run; report which method ships | Data or assignment checks fail. Show the user the result. The §7 rules decide which method ships, so this does not wait for another approval. |
-| 2. Saved forecasts (private) | New bucket and accounts, job, scoring, and the December replay when its data arrives. Nothing is public. | **The user has not approved private cloud storage after seeing the cost estimate (pending).** Also stop if the job could change a forecast or use later data. |
+| 2. Saved forecasts (private) | New bucket and accounts, job, scoring, and the December replay when its data arrives. Nothing is public. | The user agreed on 2026-12-01 to private storage and a small job in December, **but only after approving a cost estimate (user)**. Until then, create nothing in the cloud. Also stop if the job could change a forecast or use later data. |
 | 3. Preview | Assistant labels and scorecard on a non-production preview | Any acceptance check in §12 fails. |
 | 4. Live | User approves the preview, then merge and deploy | There is no explicit approval. Earlier standing permission for this repo does not replace it. |
 
