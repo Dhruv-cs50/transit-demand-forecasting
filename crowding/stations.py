@@ -357,19 +357,22 @@ def comparable_days(history: History, day: date, n: int, cfg: dict) -> list[date
     They have the same weekday and are not either kind of holiday. A Sunday-service
     holiday uses Sundays instead. Any other holiday uses its normal weekday.
     """
-    return _comparable_days(history, day, n, cfg, _past_other_holidays(history, cfg))
+    return comparable_days_for(history, [day], n, cfg)[day]
 
 
-def _past_other_holidays(history: History, cfg: dict) -> set[date]:
-    return other_holidays(history.first_day, history.last_full_day, cfg)
+def comparable_days_for(history: History, days: list[date], n: int,
+                        cfg: dict) -> dict[date, list[date]]:
+    """`comparable_days` for each of `days`, looking up the other holidays only once."""
+    _check_days(history, days)
+    others = other_holidays(history.first_day, history.last_full_day, cfg)
+    return {day: _comparable_days(history, day, n, cfg, others) for day in days}
 
 
 def _comparable_days(history: History, day: date, n: int, cfg: dict,
                      others: set[date]) -> list[date]:
-    """`comparable_days`, with the history's other holidays already looked up."""
+    """`comparable_days` for a checked day, with the other holidays already looked up."""
     if n < 1:
         raise ValueError(f"n must be at least 1, got {n}")
-    _check_days(history, [day])
     weekday = SUNDAY if is_sunday_service(day, cfg) else day.weekday()
     first, last = history.first_day, history.last_full_day
     found = []
@@ -387,9 +390,7 @@ def _comparable_days(history: History, day: date, n: int, cfg: dict,
 def baseline_stations(history: History, days: list[date], n: int, cfg: dict) -> pd.DataFrame:
     """Average riders over each day's `n` comparable days. Returns the same columns as
     `StationForecast.rows`. Days with no riders count as 0."""
-    _check_days(history, days)
+    past = comparable_days_for(history, days, n, cfg)
     wanted = sorted(days)
-    others = _past_other_holidays(history, cfg)
-    past = [_comparable_days(history, day, n, cfg, others) for day in wanted]
     riders = _daily_riders(history)
-    return _rows(wanted, [riders.loc[pd.DatetimeIndex(p)].mean() for p in past])
+    return _rows(wanted, [riders.loc[pd.DatetimeIndex(past[day])].mean() for day in wanted])

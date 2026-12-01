@@ -27,6 +27,7 @@ from crowding.stations import (
     baseline_stations,
     candidates,
     comparable_days,
+    comparable_days_for,
     forecast_stations,
 )
 from machine_learning_files.bart_stations import CODES
@@ -676,6 +677,8 @@ def test_bad_days_are_refused(small, days):
     with pytest.raises(ValueError):
         forecast_stations(small, days, SARIMA_SPEC, CFG)
     with pytest.raises(ValueError):
+        comparable_days_for(small, days, 4, CFG)
+    with pytest.raises(ValueError):
         baseline_stations(small, days, 4, CFG)
 
 
@@ -724,6 +727,19 @@ def test_comparable_days_skip_both_kinds_of_holiday(history):
     assert fridays[-1] == date(2026, 9, 25)
 
 
+def test_comparable_days_for_many_days_match_one_day_at_a_time(history, monkeypatch):
+    # Shuffled, with days from November to January, so it has both kinds of holiday.
+    days = [*DAYS[::-1], *month_days("2027-01"), *month_days("2026-12")]
+    want = {day: comparable_days(history, day, 4, CFG) for day in days}
+    assert want[date(2026, 11, 26)] == want[date(2026, 11, 29)]   # Thanksgiving uses Sundays
+    calls = []
+    real = stations.other_holidays
+    monkeypatch.setattr(stations, "other_holidays",
+                        lambda *args: calls.append(args[:2]) or real(*args))
+    assert comparable_days_for(history, days, 4, CFG) == want
+    assert calls == [(FIRST, LAST_FULL_DAY)]
+
+
 def test_the_last_full_day_can_be_comparable_but_the_open_day_cannot(history):
     assert LAST_FULL_DAY.weekday() == 1 and CUTOFF.weekday() == 2
     assert comparable_days(history, date(2026, 11, 3), 1, CFG) == [LAST_FULL_DAY]
@@ -739,6 +755,8 @@ def test_too_few_comparable_days_are_refused(history):
     for n in (57, 0):
         with pytest.raises(ValueError):
             comparable_days(history, tuesday, n, CFG)
+        with pytest.raises(ValueError):
+            comparable_days_for(history, [tuesday], n, CFG)
         with pytest.raises(ValueError):
             baseline_stations(history, [tuesday], n, CFG)
     with pytest.raises(ValueError):
