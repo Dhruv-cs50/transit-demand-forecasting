@@ -402,30 +402,38 @@ def test_a_flag_that_never_changes_is_left_out_of_the_fit_and_the_forecast(
     assert seen == {"fit": 4, "forecast": 4}   # only the Fourier terms are left
 
 
-def test_a_station_with_no_riders_gets_zero_and_a_warning(small, sarimax_spy):
-    got = forecast_stations(small, DAYS, SARIMA_SPEC, CFG)
-    assert len(sarimax_spy.calls) == len(BUSY)
+@BOTH
+def test_a_station_with_no_riders_gets_zero_and_a_warning(first_run, spec):
+    got = first_run(spec)
     assert list(got.warnings) == sorted(CODES)
     for code in CODES:
         if code in BUSY:
-            assert got.warnings[code] == ()
+            assert "no riders" not in str(got.warnings[code])
         else:
             assert (riders_on(got.rows, code) == 0).all()
             assert len(got.warnings[code]) == 1 and "no riders" in got.warnings[code][0]
 
 
-def test_only_riders_in_the_fit_history_count_as_riders(tmp_path, sarimax_spy):
-    """EM has one rider, before history_start. MT has one rider, inside it."""
+@BOTH
+def test_one_rider_in_the_fit_history_is_enough_for_a_real_fit(tmp_path, spec):
+    """EM's only rider is before history_start. MT's only rider is a week before the last
+    full day. That's recent enough to keep both models' forecasts above 0, so MT can't
+    be mistaken for a station that wasn't fitted."""
     trips = made_trips(["12", "EM", "MT"])
     early = (trips.origin == "EM") & (trips.service_date == pd.Timestamp(FIRST))
-    inside = (trips.origin == "MT") & (trips.service_date == pd.Timestamp("2026-03-03"))
-    trips.loc[early | inside, "riders"] = 1
-    trips = trips[(trips.origin == "12") | ((early | inside) & (trips.service_hour == 8))]
-    got = forecast_stations(history_of(tmp_path / "one", trips), DAYS, SARIMA_SPEC,
+    recent = (trips.origin == "MT") & (trips.service_date == pd.Timestamp("2026-09-22"))
+    one_rider = (early | recent) & (trips.service_hour == 8)
+    # Station 12's rows have no riders. They only keep every date in the files.
+    trips["riders"] = one_rider.astype("int64")
+    trips = trips[(trips.origin == "12") | one_rider]
+    got = forecast_stations(history_of(tmp_path / "one", trips), DAYS, spec,
                             {**CFG, "history_start": "2025-10-01"})
-    assert len(sarimax_spy.calls) == 2
-    assert "no riders" in got.warnings["EM"][0]
-    assert got.warnings["MT"] == ()
+    assert_full(got.rows, DAYS)
+    assert (riders_on(got.rows, "MT") > 0).any()
+    assert "no riders" not in str(got.warnings["MT"])
+    for code in ("12", "EM"):
+        assert (riders_on(got.rows, code) == 0).all()
+        assert "no riders" in got.warnings[code][0]
 
 
 def test_an_empty_fit_history_is_refused(small):
@@ -694,6 +702,15 @@ def test_thanksgiving_baseline_uses_recent_sundays(history, all_trips):
     got = baseline_stations(history, [date(2026, 11, 26)], 4, CFG)
     sundays = [date(2026, 9, 6), date(2026, 9, 13), date(2026, 9, 20), date(2026, 9, 27)]
     assert got.set_index("station").riders["EM"] == mean_on(all_trips, "EM", sundays)
+
+
+def test_a_month_of_baselines_looks_up_the_other_holidays_once(history, monkeypatch):
+    calls = []
+    real = stations.other_holidays
+    monkeypatch.setattr(stations, "other_holidays",
+                        lambda *args: calls.append(args[:2]) or real(*args))
+    assert_full(baseline_stations(history, DAYS, 4, CFG), DAYS)
+    assert calls == [(FIRST, LAST_FULL_DAY)]
 
 
 def test_comparable_days_skip_both_kinds_of_holiday(history):

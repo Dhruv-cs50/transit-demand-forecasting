@@ -357,12 +357,21 @@ def comparable_days(history: History, day: date, n: int, cfg: dict) -> list[date
     They have the same weekday and are not either kind of holiday. A Sunday-service
     holiday uses Sundays instead. Any other holiday uses its normal weekday.
     """
+    return _comparable_days(history, day, n, cfg, _past_other_holidays(history, cfg))
+
+
+def _past_other_holidays(history: History, cfg: dict) -> set[date]:
+    return other_holidays(history.first_day, history.last_full_day, cfg)
+
+
+def _comparable_days(history: History, day: date, n: int, cfg: dict,
+                     others: set[date]) -> list[date]:
+    """`comparable_days`, with the history's other holidays already looked up."""
     if n < 1:
         raise ValueError(f"n must be at least 1, got {n}")
     _check_days(history, [day])
     weekday = SUNDAY if is_sunday_service(day, cfg) else day.weekday()
     first, last = history.first_day, history.last_full_day
-    others = other_holidays(first, last, cfg)
     found = []
     candidate = last - timedelta(days=(last.weekday() - weekday) % WEEK)
     while candidate >= first and len(found) < n:
@@ -380,6 +389,7 @@ def baseline_stations(history: History, days: list[date], n: int, cfg: dict) -> 
     `StationForecast.rows`. Days with no riders count as 0."""
     _check_days(history, days)
     wanted = sorted(days)
-    past = [comparable_days(history, day, n, cfg) for day in wanted]
+    others = _past_other_holidays(history, cfg)
+    past = [_comparable_days(history, day, n, cfg, others) for day in wanted]
     riders = _daily_riders(history)
     return _rows(wanted, [riders.loc[pd.DatetimeIndex(p)].mean() for p in past])
