@@ -61,12 +61,17 @@ def is_sunday_service(day: date, cfg: dict) -> bool:
     return any(_rule_date(r, day.year) == day for r in cfg["holidays"]["sunday_service"])
 
 
+def other_holidays(start: date, end: date, cfg: dict) -> set[date]:
+    """US federal holidays (observed dates) from `start` to `end`, inclusive, that do
+    not run Sunday service. For many days, this is much faster than `is_other_holiday`."""
+    federal = USFederalHolidayCalendar().holidays(start=pd.Timestamp(start),
+                                                  end=pd.Timestamp(end))
+    return {stamp.date() for stamp in federal if not is_sunday_service(stamp.date(), cfg)}
+
+
 def is_other_holiday(day: date, cfg: dict) -> bool:
     """US federal holiday (observed date) that does not run Sunday service."""
-    if is_sunday_service(day, cfg):
-        return False
-    stamp = pd.Timestamp(day)
-    return len(USFederalHolidayCalendar().holidays(start=stamp, end=stamp)) > 0
+    return day in other_holidays(day, day, cfg)
 
 
 def day_type(day: date, cfg: dict) -> Literal["weekday", "saturday", "sunday_holiday"]:
