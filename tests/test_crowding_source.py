@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import shutil
+import sys
 import traceback
 from datetime import date, timedelta
 from pathlib import Path
@@ -300,6 +301,7 @@ def assert_no_raw_value(err, *values):
             continue
         seen.add(id(e))
         texts += [str(e), repr(e), repr(e.args), repr(getattr(e, "__notes__", []))]
+        texts.append(repr(getattr(e, "object", None)))   # raw bytes in a UnicodeDecodeError
         texts += traceback.format_exception_only(e)
         queue += [e.__cause__, e.__context__]   # __context__ stays set after `from None`
     for value in values:
@@ -363,6 +365,52 @@ def test_unreadable_file_errors_do_not_contain_raw_values(kind, tmp_path):
         normalise(tmp_path / name, CFG, as_of=date(2026, 12, 1))
     # BadGzipFile quotes the first two bytes, so check for those as well.
     assert_no_raw_value(caught.value, ODD_CODE, ODD_CODE[:2], ODD_NUMBER)
+
+
+@pytest.fixture
+def unraisable(monkeypatch):
+    """Collect errors that Python would print as `Exception ignored` instead of raising."""
+    caught = []
+    monkeypatch.setattr(sys, "unraisablehook", lambda u: caught.append(type(u.exc_value)))
+    return caught
+
+
+@pytest.mark.parametrize("first_row", [
+    f"2026-11-01,8,{ODD_CODE},MONT".encode() + b"\xff," + ODD_NUMBER.encode(),   # no header
+    b"date,hour,origin,destination,rid\xe9rs",                                  # Latin-1 header
+], ids=["missing_header", "latin1_header"])
+@pytest.mark.parametrize("rows_after", [0, 1])
+def test_non_utf8_header_is_columns(first_row, rows_after, tmp_path, unraisable):
+    raw = tmp_path / "raw.csv"
+    raw.write_bytes(first_row + b"\n" + (",".join(GOOD) + "\n").encode() * rows_after)
+    with pytest.raises(SourceError,
+                       match=r"^columns raw\.csv: header is not valid UTF-8$") as caught:
+        normalise(raw, HEADER_CFG, as_of=date(2026, 12, 1))
+    assert_no_raw_value(caught.value, ODD_CODE, ODD_NUMBER, "MONT", "rid")
+    assert unraisable == []
+
+
+@pytest.mark.parametrize("block_bytes", [1 << 24, 256])     # one chunk, or a late chunk
+@pytest.mark.parametrize("cfg", [CFG, HEADER_CFG], ids=["no_header", "header"])
+@pytest.mark.parametrize("check,fields", [
+    ("unreadable", GOOD[:2] + [ODD_CODE, "MONT", ODD_NUMBER]),
+    ("columns", GOOD[:2] + [ODD_CODE]),                      # too few
+    ("columns", GOOD[:2] + [ODD_CODE, "MONT", "1", "2"]),    # too many
+], ids=["right_length", "short", "long"])
+def test_non_utf8_data_rows_are_source_errors(
+        check, fields, cfg, block_bytes, tmp_path, monkeypatch, unraisable):
+    monkeypatch.setattr(source, "BLOCK_BYTES", block_bytes)
+    rows = made_rows(date(2026, 11, 1), date(2026, 11, 3))
+    if cfg is HEADER_CFG:
+        rows.insert(0, HEADER)
+    raw = write_raw(tmp_path / "raw.csv", rows)
+    raw.write_bytes(raw.read_bytes() + ",".join(fields).encode() + b"\xff\n")
+    with pytest.raises(SourceError, match=f"^{check} ") as caught:
+        normalise(raw, cfg, as_of=date(2026, 12, 1))
+    if check == "columns":
+        assert str(caught.value).endswith(f"a row has {len(fields)} fields, expected 5")
+    assert_no_raw_value(caught.value, ODD_CODE, ODD_NUMBER)
+    assert unraisable == []
 
 
 def test_combine_and_write_errors_do_not_contain_raw_values(load, tmp_path):

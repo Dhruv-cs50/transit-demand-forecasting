@@ -49,6 +49,8 @@ _BLANKS = {"", "nan", "null", "none", "n/a"}
 _NUMBER = re.compile(r"[+-]?[0-9]+(\.[0-9]*)?")
 _STATION = re.compile(r"(?=.*[A-Za-z])[A-Za-z0-9]{4}")
 _ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+# The start of Arrow's wrong-field-count message. The raw row comes after it.
+_WRONG_LENGTH = re.compile(r"CSV parse error: Expected ([0-9]+) columns, got ([0-9]+):")
 # When one chunk has several faults, the first check listed here is reported.
 _VALUE_CHECKS = ("columns", "unreadable", "station", "negative")
 
@@ -83,13 +85,9 @@ def _check_meaning(date_meaning: str) -> None:
 
 def _read_chunks(raw: Path, columns: list[str], has_header: bool) -> Iterator[pa.RecordBatch]:
     """Yield chunks of text columns. Rows must have exactly the expected number of fields."""
-    wrong_length = []
-
-    def on_wrong_length(row):
-        wrong_length.append((row.expected_columns, row.actual_columns))
-        return "error"
-
-    failure = None
+    # No invalid_row_handler: pyarrow decodes the row before calling it. If the row is not
+    # UTF-8, that error cannot be caught here and reaches sys.unraisablehook.
+    failure = wrong_length = None
     text = pa.dictionary(pa.int32(), pa.string())
     with (gzip.open if raw.suffix == ".gz" else open)(raw, "rb") as f:
         try:
@@ -97,22 +95,30 @@ def _read_chunks(raw: Path, columns: list[str], has_header: bool) -> Iterator[pa
                 f,
                 read_options=pa_csv.ReadOptions(
                     column_names=None if has_header else columns, block_size=BLOCK_BYTES),
-                parse_options=pa_csv.ParseOptions(invalid_row_handler=on_wrong_length),
                 convert_options=pa_csv.ConvertOptions(
                     column_types={c: text for c in columns}, strings_can_be_null=False))
-            _check_header(reader.schema.names, columns, raw.name)
+            _check_header(reader.schema, columns, raw.name)
             yield from reader
         except (pa.ArrowInvalid, EOFError, gzip.BadGzipFile, zlib.error) as e:
-            failure = type(e).__name__   # only the type: the message can quote raw data
+            # Keep only the type and field counts: the message can quote raw data.
+            failure = type(e).__name__
+            if match := _WRONG_LENGTH.match(str(e)):
+                wrong_length = match.groups()
     if wrong_length:
-        expected, actual = wrong_length[0]
+        expected, actual = wrong_length
         raise SourceError(f"columns {raw.name}: a row has {actual} fields, expected {expected}")
     if failure:
         raise SourceError(f"unreadable {raw.name}: cannot read the file ({failure})")
 
 
-def _check_header(found: list[str], columns: list[str], name: str) -> None:
-    """Never quote the header: if it is missing, `found` is the first row of data."""
+def _check_header(schema: pa.Schema, columns: list[str], name: str) -> None:
+    """Never quote the header: if it is missing, its names are the first row of data."""
+    try:
+        found = schema.names
+    except UnicodeDecodeError:   # its `.object` holds raw bytes, so raise after this block
+        found = None
+    if found is None:
+        raise SourceError(f"columns {name}: header is not valid UTF-8")
     if found == columns:
         return
     missing = [c for c in columns if c not in found]
