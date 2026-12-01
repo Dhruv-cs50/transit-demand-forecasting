@@ -446,7 +446,10 @@ def _save_by_month(trips: pd.DataFrame, folder: Path, name: str) -> None:
 
 def combine_and_write(frames: Iterable[pd.DataFrame], root: Path, *,
                       date_meaning: DateMeaning) -> dict[str, MonthInfo]:
-    """Same as `write_months(combine(list(frames)), ...)`, but with one table at a time.
+    """For tables from `normalise`, same as `combine` then `write_months`, one at a time.
+
+    Those tables have integer riders, and service hours 3-26 with none missing. Other
+    tables may give different results, and this does not check for that.
 
     Pass a generator that doesn't keep its tables. Rows wait on disk, by service month,
     in a private temporary folder. It is removed at the end, even after an error.
@@ -475,7 +478,7 @@ def combine_and_write(frames: Iterable[pd.DataFrame], root: Path, *,
             del trips
         if not empty:
             raise ValueError("combine_and_write needs at least one table")
-        # Duplicates have the same service date, so they are always in the same month.
+        # Duplicates always share a month, because `normalise` only allows valid hours.
         _check_duplicates(sum(_count_duplicates(trips_for(path.name))
                               for path in folder.iterdir()), "across files")
 
