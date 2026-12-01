@@ -148,13 +148,20 @@ def change_pattern(**values):
     return lambda data: data["patterns"][0].update(values)
 
 
+HUGE = 10 ** 400   # too big for a float
 BAD_FILES = {
     "version": lambda d: d.update(version=2),
+    "version ": lambda d: d.update(version=True),
+    "version  ": lambda d: d.update(version=1.0),
     "missing transfer_minutes": lambda d: d.pop("transfer_minutes"),
     "missing feed_sha256": lambda d: d.pop("feed_sha256"),
     "missing operating": lambda d: d.pop("operating"),
     "missing offsets_min": lambda d: d["patterns"][0].pop("offsets_min"),
     "transfer_minutes": lambda d: d.update(transfer_minutes=-1),
+    "transfer_minutes ": lambda d: d.update(transfer_minutes=HUGE),
+    "transfer_minutes  ": lambda d: d.update(transfer_minutes=1e300),
+    "transfer_minutes   ": lambda d: d.update(transfer_minutes=1440.001),
+    "transfer_minutes    ": lambda d: d.update(transfer_minutes=True),
     "published_on": lambda d: d.update(published_on="unknown"),
     "valid_to": lambda d: d.update(valid_to="2026-11-30"),
     "valid_from": lambda d: d.update(valid_from=None),
@@ -165,6 +172,9 @@ BAD_FILES = {
     "increas ": change_pattern(offsets_min=[0, 10, 10.000001]),   # under a millisecond
     "numbers": change_pattern(offsets_min=[0, float("nan"), 30]),
     "numbers ": change_pattern(offsets_min=[0, "10", 30]),
+    "numbers  ": change_pattern(offsets_min=[0, 10, HUGE]),
+    "numbers   ": change_pattern(offsets_min=[0, 10, 1e300]),
+    "numbers    ": change_pattern(offsets_min=[0, 10, 1440.001]),
     "3 stations but 2 offsets": change_pattern(offsets_min=[0, 10]),
     "at least 2": change_pattern(stations=["A"], offsets_min=[0]),
     "repeats a station": change_pattern(stations=["A", "B", "A"]),
@@ -187,6 +197,13 @@ def test_unusable_network_files_are_rejected(message):
     with pytest.raises(ValueError, match=message.strip()) as error:
         load_data(data)
     assert "network.json" in str(error.value)
+
+
+def test_times_up_to_a_whole_day_are_allowed():
+    data = json.loads(TOY_FILE.read_text())
+    change_pattern(offsets_min=[0, 10, 1440])(data)
+    data["transfer_minutes"] = 1440
+    assert load_data(data).path("A", "C", "weekday").total_min == 1440
 
 
 @pytest.mark.parametrize("content", [b"", b"{", b"[]", b"\xff\xfe\xfa", b'{"version": 1}',
@@ -483,12 +500,209 @@ def test_row_order_does_not_change_anything():
                     == (want.same_station, want.clamped, want.unassigned))
 
 
+# 90 riders take A>B then B>C, which makes 180 rider-sections: 120 on the first date and
+# 60 on the second.
+NEXT_DAY = date(2026, 12, 2)
+TWO_DATES = make_trips((WEEKDAY, "A", "C", 8, 60), (NEXT_DAY, "A", "C", 8, 30))
+
+
+def damaged(monkeypatch, step, damage, trips=TWO_DATES, meaning="exit"):
+    """`unassigned` when `damage` changes what one step of `assign` returns."""
+    original = getattr(network_module, step)
+    with monkeypatch.context() as patch:
+        patch.setattr(network_module, step, lambda *args: damage(original(*args)))
+        return assign(trips, TOY, cfg(meaning)).unassigned
+
+
+def change_product(change):
+    """Rows are dates and columns are (section, hour)."""
+    def damage(product):
+        product = product.copy()
+        change(product)
+        return product
+    return damage
+
+
+def move_to_first_date(product):
+    product[0] += product[1]
+    product[1] = 0
+
+
+def move_within_the_second_date(product):
+    """Moves one cell's riders to another hour of the same section."""
+    first = np.flatnonzero(product[1])[0]
+    product[1, first + 1] += product[1, first]
+    product[1, first] = 0
+
+
+PRODUCT_DAMAGE = {
+    "second date lost": (lambda p: p[1].fill(0), 30),
+    "everything lost": (lambda p: p.fill(0), 90),
+    "half of every cell lost": (lambda p: p.__imul__(0.5), 45),
+    "everything doubled": (lambda p: p.__imul__(2), -90),
+    "lost on one date, extra on the other": (move_to_first_date, 30),
+    "moved to another hour": (move_within_the_second_date, None),
+    "more extra on one date than lost on the other": (
+        lambda p: (p[0].__imul__(10), p[1].fill(0)), 30),
+}
+
+
+@pytest.mark.parametrize("meaning", ["entry", "exit"])
+@pytest.mark.parametrize("name", PRODUCT_DAMAGE)
+def test_riders_lost_after_the_multiplication_are_unassigned(monkeypatch, name, meaning):
+    change, want = PRODUCT_DAMAGE[name]
+    got = damaged(monkeypatch, "_multiply", change_product(change), meaning=meaning)
+    assert got > 0 if want is None else got == pytest.approx(want)
+
+
+def on_second_date(table):
+    return table["service_date"] == pd.Timestamp(NEXT_DAY)
+
+
+def join(*tables):
+    return pd.concat(tables, ignore_index=True)
+
+
+TABLE_DAMAGE = {
+    "second date lost": (lambda t: t[~on_second_date(t)], 30),
+    "everything lost": (lambda t: t.iloc[:0], 90),
+    "half of every row lost": (lambda t: t.assign(riders=t["riders"] / 2), 45),
+    "everything twice": (lambda t: join(t, t), -90),
+    "one date moved onto the other": (
+        lambda t: t.assign(service_date=pd.Timestamp(WEEKDAY)), 30),
+    "missing riders": (lambda t: t.assign(riders=math.nan), 90),
+    "infinite riders": (lambda t: t.assign(riders=math.inf), 90),
+    "an unknown date": (
+        lambda t: t.assign(service_date=t["service_date"] + pd.Timedelta(days=9)), 90),
+    "a missing date": (lambda t: t.assign(service_date=pd.NaT), 90),
+    "an unknown section": (lambda t: t.assign(section="Q>R"), 90),
+    "an unknown hour": (lambda t: t.assign(service_hour=27), 90),
+    "split into two rows": (lambda t: join(*[t.assign(riders=t["riders"] / 2)] * 2), 45),
+    # These keep the total and every date's total the same.
+    "one row dropped and another of the same size repeated": (
+        lambda t: join(t.drop(index=same_size(t)[0]), t.loc[[same_size(t)[1]]]), None),
+    "riders moved between rows": (
+        lambda t: t.assign(riders=t["riders"] + ([1, -1] + [0] * (len(t) - 2))), None),
+    "one extra row on an unknown date": (
+        lambda t: join(t, t.iloc[:1].assign(service_date=pd.Timestamp(2030, 1, 1))), -30),
+    # Extra rows that would add up to nothing, or that can't be added up.
+    "extra rows that cancel out": (
+        lambda t: join(t, *[t.iloc[:1].assign(section="Q>R", riders=r) for r in (5, -5)]),
+        -5),
+    "an extra row of missing riders": (
+        lambda t: join(t, t.iloc[:1].assign(service_hour=20, riders=math.nan)), -0.5),
+    "an extra row of infinite riders": (
+        lambda t: join(t, t.iloc[:1].assign(service_hour=20, riders=math.inf)), -0.5),
+}
+
+
+def same_size(table):
+    """Two rows on the same date with the same riders."""
+    same = table[table.duplicated(["service_date", "riders"], keep=False)]
+    return same.index[:2]
+
+
+@pytest.mark.parametrize("name", TABLE_DAMAGE)
+def test_riders_lost_from_the_final_table_are_unassigned(monkeypatch, name):
+    change, want = TABLE_DAMAGE[name]
+    got = damaged(monkeypatch, "_make_table", change)
+    assert got > 0 if want is None else got == pytest.approx(want)
+
+
+@pytest.mark.parametrize("scale", [1, 0.37])
+def test_every_table_row_is_checked(monkeypatch, scale):
+    trips = many_trips()
+    trips["riders"] = trips["riders"] * scale + (scale != 1) / 7
+    rows = len(assign(trips, TOY, cfg("exit")).sections)
+    for i in range(rows):
+        assert damaged(monkeypatch, "_make_table", lambda t: t.drop(index=i), trips) > 1e-3
+        assert damaged(monkeypatch, "_make_table", lambda t: join(t, t.loc[[i]]), trips) < -1e-3
+
+
+def test_rounding_does_not_decide_the_sign(monkeypatch):
+    # Adding many fractions per key in different ways leaves tiny gaps in other cells.
+    rng = random.Random(5)
+    trips = make_trips(*[(day, *pair, hour, rng.random() * 50) for pair in TOY_LENGTHS
+                         for day in (WEEKDAY, NEXT_DAY) for hour in range(3, 27)
+                         for _ in range(20)])
+    assert assign(trips, TOY, cfg("exit")).unassigned == pytest.approx(0, abs=1e-9)
+    for rows in ([0], [5, 40]):
+        got = damaged(monkeypatch, "_make_table", lambda t: join(t, t.iloc[rows]), trips)
+        assert got < -1
+    # A real loss makes the result positive, even with far more extra riders.
+    got = damaged(monkeypatch, "_make_table", lambda t: join(*[t.drop(index=0)] * 2), trips)
+    assert got > 0
+
+
+def test_extra_riders_on_a_date_without_trips_are_noticed(monkeypatch):
+    trips = join(TWO_DATES, make_trips((SATURDAY, "A", "A", 8, 5), (SUNDAY, "A", "B", 8, 0)))
+    assert assign(trips, TOY, cfg("exit")).unassigned == 0
+    for day in (SATURDAY, SUNDAY):
+        extra = pd.DataFrame({"service_date": [pd.Timestamp(day)], "section": ["A>B"],
+                              "service_hour": [8], "riders": [4.0]})
+        assert damaged(monkeypatch, "_make_table", lambda t: join(t, extra), trips) == -4
+
+
+@pytest.mark.parametrize("meaning", ["entry", "exit"])
+def test_riders_lost_before_the_multiplication_are_unassigned(monkeypatch, meaning):
+    """Damage the summed trips, one row per date, before they reach the matrix."""
+    multiply = network_module._multiply
+    # Two pairs with the same number of riders and sections on the first date.
+    trips = join(TWO_DATES, make_trips((WEEKDAY, "C", "A", 8, 60)))
+
+    def unassigned(change):
+        def damage(by_day, weights):
+            by_day = by_day.copy()
+            change(by_day.data)
+            return multiply(by_day, weights)
+        with monkeypatch.context() as patch:
+            patch.setattr(network_module, "_multiply", damage)
+            return assign(trips, TOY, cfg(meaning)).unassigned
+
+    # The values are A to C (60), C to A (60), then A to C on the second date (30).
+    assert unassigned(lambda data: None) == 0
+    assert unassigned(lambda data: data.__setitem__(2, 0)) == 30
+    assert unassigned(lambda data: data.__imul__(2)) == -150
+    assert unassigned(lambda data: data.__setitem__(slice(None), [90, 60, 0])) == 30
+    # One pair lost and the other doubled, so the date's total is unchanged.
+    assert unassigned(lambda data: data.__setitem__(slice(None), [0, 120, 30])) == 60
+
+
+def test_the_check_uses_the_trip_rows(monkeypatch):
+    check, calls = network_module._count_unassigned, []
+    monkeypatch.setattr(network_module, "_count_unassigned",
+                        lambda *args: calls.append(args) or check(*args))
+    trips = join(TWO_DATES, make_trips((WEEKDAY, "C", "A", 8, 60)))
+    assert assign(trips, TOY, cfg("exit")).unassigned == 0
+    *others, row_riders, missing = calls[0]
+    assert (row_riders.tolist(), missing) == ([60, 60, 30], 0)
+    # Pretend the rows had more or fewer riders than the table shows.
+    assert check(*others, row_riders + [0, 0, 5], missing) == pytest.approx(5)
+    assert check(*others, row_riders - [0, 0, 5], missing) == pytest.approx(-5)
+    assert check(*others, row_riders + [-5, 0, 5], missing) == pytest.approx(5)
+    assert check(*others, row_riders + [-5, 5, 0], missing) == pytest.approx(5)
+    # Pretend some riders are in neither the trip rows nor the same-station total.
+    assert check(*others, row_riders, 4.0) == 4
+    assert check(*others, row_riders, -4.0) == -4
+    assert check(*others, row_riders - [0, 0, 5], 4.0) == 4
+
+
 def test_conservation_check_notices_riders_lost_from_the_matrix():
-    net = load_network(TOY_FILE)
-    assert assign(many_trips(), net, cfg("entry")).unassigned == 0
-    weights = net._matrix("weekday", "entry").weights   # cached, so later calls use it
-    weights.data[len(weights.data) // 2] = 0
-    assert assign(many_trips(), net, cfg("entry")).unassigned > 0
+    def unassigned(change):
+        net = load_network(TOY_FILE)
+        assert assign(TWO_DATES, net, cfg("entry")).unassigned == 0
+        # The matrix is cached, so later calls use the damaged one.
+        weights = net._matrix("weekday", "entry").weights
+        row = (0 * 5 + 2) * 24 + 5   # A to C in hour 8
+        change(weights.data[weights.indptr[row]:weights.indptr[row + 1]])
+        return assign(TWO_DATES, net, cfg("entry")).unassigned
+
+    # The entries are 60 minutes of A>B, then 50 and 10 of B>C.
+    assert unassigned(lambda row: row.fill(0)) == 90   # each rider is only counted once
+    assert unassigned(lambda row: row.__setitem__(0, 0)) == 45
+    assert unassigned(lambda row: row.__imul__(2)) == -90
+    # A>B gets an extra hour and B>C loses its hour, so the path's total is unchanged.
+    assert unassigned(lambda row: row.__setitem__(slice(None), [2 * row[0], 0, 0])) == 45
 
 
 def test_matrix_is_cached_for_each_day_type_and_hour_meaning():
