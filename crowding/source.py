@@ -54,7 +54,12 @@ _VALUE_CHECKS = ("columns", "unreadable", "station", "negative")
 
 
 class SourceError(RuntimeError):
-    """Source data failed a check. The message starts with the check's name."""
+    """Source data failed a check. The message starts with the check's name.
+
+    It never contains a raw field value. Library errors can quote raw rows, so
+    raise this after the `except` block ends. `from None` is not enough, because
+    it leaves the library error in `__context__`.
+    """
 
 
 class LeakError(RuntimeError):
@@ -84,6 +89,7 @@ def _read_chunks(raw: Path, columns: list[str], has_header: bool) -> Iterator[pa
         wrong_length.append((row.expected_columns, row.actual_columns))
         return "error"
 
+    failure = None
     text = pa.dictionary(pa.int32(), pa.string())
     with (gzip.open if raw.suffix == ".gz" else open)(raw, "rb") as f:
         try:
@@ -94,16 +100,28 @@ def _read_chunks(raw: Path, columns: list[str], has_header: bool) -> Iterator[pa
                 parse_options=pa_csv.ParseOptions(invalid_row_handler=on_wrong_length),
                 convert_options=pa_csv.ConvertOptions(
                     column_types={c: text for c in columns}, strings_can_be_null=False))
-            if reader.schema.names != columns:
-                raise SourceError(f"columns {raw.name}: expected header {columns}, "
-                                  f"found {reader.schema.names}")
+            _check_header(reader.schema.names, columns, raw.name)
             yield from reader
         except (pa.ArrowInvalid, EOFError, gzip.BadGzipFile, zlib.error) as e:
-            if wrong_length:
-                expected, actual = wrong_length[0]
-                raise SourceError(f"columns {raw.name}: a row has {actual} fields, "
-                                  f"expected {expected}") from e
-            raise SourceError(f"unreadable {raw.name}: {e}") from e
+            failure = type(e).__name__   # only the type: the message can quote raw data
+    if wrong_length:
+        expected, actual = wrong_length[0]
+        raise SourceError(f"columns {raw.name}: a row has {actual} fields, expected {expected}")
+    if failure:
+        raise SourceError(f"unreadable {raw.name}: cannot read the file ({failure})")
+
+
+def _check_header(found: list[str], columns: list[str], name: str) -> None:
+    """Never quote the header: if it is missing, `found` is the first row of data."""
+    if found == columns:
+        return
+    missing = [c for c in columns if c not in found]
+    if missing:
+        raise SourceError(f"columns {name}: header is missing {', '.join(missing)}")
+    if len(found) != len(columns):
+        raise SourceError(f"columns {name}: header has {len(found)} fields, "
+                          f"expected {len(columns)}")
+    raise SourceError(f"columns {name}: header columns are not in the expected order")
 
 
 def _parse_value(column: str, text: str) -> tuple[object, str | None]:
@@ -139,21 +157,26 @@ def _parse_value(column: str, text: str) -> tuple[object, str | None]:
     return (value, None) if value >= 0 else (None, "negative")
 
 
-def _parse_chunk(chunk: pa.RecordBatch, name: str) -> pd.DataFrame:
-    """Parse each distinct value once, then spread the results over the rows."""
+def _parse_chunk(chunk: pa.RecordBatch, name: str, rows_before: int) -> pd.DataFrame:
+    """Parse each distinct value once, then spread the results over the rows.
+
+    Errors count data rows from 1 and skip the header and empty lines.
+    """
     parsed, faults = {}, {}
     for column, cells in zip(chunk.schema.names, chunk.columns):
-        values = []
-        for text in cells.dictionary.to_pylist():
+        values, positions = [], cells.indices.to_numpy()
+        for i, text in enumerate(cells.dictionary.to_pylist()):
             value, check = _parse_value(column, text)
             values.append(value)
             if check:
-                faults.setdefault(check, (column, text))
-        parsed[column] = (values, cells.indices.to_numpy())
+                faults.setdefault(check, {}).setdefault(column, []).append(i)
+        parsed[column] = (values, positions)
     for check in _VALUE_CHECKS:
         if check in faults:
-            column, text = faults[check]
-            raise SourceError(f"{check} {name}: bad {column} value {text[:40]!r}")
+            column, bad = next(iter(faults[check].items()))
+            first = int(np.isin(parsed[column][1], bad).argmax())
+            raise SourceError(f"{check} {name}: {len(bad)} distinct bad {column} values in this "
+                              f"chunk, first at data row {rows_before + first + 1}")
 
     out = {}
     for column, (values, positions) in parsed.items():
@@ -219,9 +242,11 @@ def normalise(raw: Path, cfg: dict, as_of: date) -> pd.DataFrame:
     date_meaning = contract["date_meaning"]
     _check_meaning(date_meaning)
 
-    chunks = [_parse_chunk(chunk, raw.name)
-              for chunk in _read_chunks(raw, contract["columns"], contract["has_header"])]
-    if not sum(map(len, chunks)):
+    chunks, row_count = [], 0
+    for chunk in _read_chunks(raw, contract["columns"], contract["has_header"]):
+        chunks.append(_parse_chunk(chunk, raw.name, row_count))
+        row_count += chunk.num_rows
+    if not row_count:
         raise SourceError(f"unreadable {raw.name}: no rows")
     rows = pd.concat(chunks, ignore_index=True)
     del chunks
@@ -245,7 +270,7 @@ def _with_trip_types(trips: pd.DataFrame) -> pd.DataFrame:
     for column in ("origin", "destination"):
         unknown = set(trips[column].unique()) - set(CODES)
         if unknown:
-            raise SourceError(f"station unknown {column} codes: {sorted(map(str, unknown))}")
+            raise SourceError(f"station {len(unknown)} unknown {column} codes")
     out = trips[TRIP_COLUMNS].astype({
         "calendar_date": DATE_DTYPE, "service_date": DATE_DTYPE,
         "origin": STATION_DTYPE, "destination": STATION_DTYPE})
@@ -278,17 +303,26 @@ def _write_atomic(path: Path, write: Callable[[Path], object]) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def _read_meaning(root: Path) -> DateMeaning | None:
-    """The date meaning recorded in meta.json, or None if there is no meta.json."""
+def _read_meta(root: Path) -> dict | None:
+    """Read `date_meaning` and the `last_day_complete` flags, or None if there is no file."""
     path = root / "meta.json"
     if not path.exists():
         return None
     try:
-        meaning = json.loads(path.read_text())["date_meaning"]
-        _check_meaning(meaning)
-    except (ValueError, KeyError, TypeError) as e:
-        raise SourceError(f"meta {path} is not valid: {e!r}") from e
-    return meaning
+        meta = json.loads(path.read_text())
+    except ValueError:
+        meta = None
+    if isinstance(meta, dict):
+        meta.setdefault("last_day_complete", {})
+        if (meta.get("date_meaning") in ("calendar", "service")
+                and isinstance(meta["last_day_complete"], dict)):
+            return meta
+    raise SourceError(f"meta {path} is not valid")
+
+
+def _write_meta(root: Path, meta: dict) -> None:
+    text = json.dumps(meta, indent=2, sort_keys=True) + "\n"
+    _write_atomic(root / "meta.json", lambda tmp: tmp.write_text(text))
 
 
 def _csv_bytes(rows: pd.DataFrame) -> bytes:
@@ -312,17 +346,23 @@ def write_months(trips: pd.DataFrame, root: Path, *,
 
     Returns only the months written. Never deletes a month. Each file is replaced in
     one step, so a failed write leaves the old version in place.
+
+    meta.json keeps each month's `last_day_complete`. A flag becomes false before its
+    month file is replaced, and true only afterwards. If a run fails at any point, a
+    true flag still means that the month file on disk is complete.
     """
     root = Path(root)
     _check_meaning(date_meaning)
-    stored = _read_meaning(root)
-    if stored not in (None, date_meaning):
-        raise SourceError(f"meta {root} holds {stored}-dated months, not {date_meaning}")
+    meta = _read_meta(root)
+    if meta and meta["date_meaning"] != date_meaning:
+        raise SourceError(f"meta {root} holds {meta['date_meaning']}-dated months, "
+                          f"not {date_meaning}")
     trips = _with_trip_types(trips)
-    if stored is None:
+    if meta is None:
         # Written first, so months never exist without their date meaning.
-        text = json.dumps({"date_meaning": date_meaning}) + "\n"
-        _write_atomic(root / "meta.json", lambda tmp: tmp.write_text(text))
+        meta = {"date_meaning": date_meaning, "last_day_complete": {}}
+        _write_meta(root, meta)
+    flags = meta["last_day_complete"]
 
     source_dates = trips["calendar_date" if date_meaning == "calendar" else "service_date"]
     present = {stamp.date() for stamp in source_dates.drop_duplicates()}
@@ -338,8 +378,14 @@ def write_months(trips: pd.DataFrame, root: Path, *,
             ["service_date", "service_hour", "origin", "destination"])
         complete = date_meaning == "service" or days[-1] + timedelta(days=1) in present
         info = _month_info(rows, days[-1], complete)
+        if not complete:
+            flags[month] = False
+            _write_meta(root, meta)
         _write_atomic(root / "trips" / f"{month}.parquet",
                       lambda tmp: rows.to_parquet(tmp, index=False))
+        if complete:
+            flags[month] = True
+            _write_meta(root, meta)
         written[month] = info
     return written
 
@@ -377,8 +423,8 @@ class History:
     @classmethod
     def until(cls, root: Path, cutoff: date) -> History:
         root = Path(root)
-        date_meaning = _read_meaning(root)
-        if date_meaning is None:
+        meta = _read_meta(root)
+        if meta is None:
             raise SourceError(f"meta {root / 'meta.json'} does not exist")
         stored = sorted(p.stem for p in (root / "trips").glob(
             "[0-9][0-9][0-9][0-9]-[0-9][0-9].parquet"))
@@ -392,7 +438,12 @@ class History:
 
         last_full_day = cutoff
         filters = []
-        if date_meaning == "calendar":
+        if meta["date_meaning"] == "calendar":
+            # Only the cutoff's own month may have an open last day.
+            still_open = [m for m in months[:-1] if meta["last_day_complete"].get(m) is not True]
+            if still_open:
+                raise SourceError(f"open_day {', '.join(still_open)}: last day is not known to "
+                                  "be complete; combine the yearly files before writing months")
             # The cutoff day's 12-3 AM trips are dated the next day, so it is still open.
             last_full_day = cutoff - timedelta(days=1)
             filters.append(("calendar_date", "<=", pd.Timestamp(cutoff)))
