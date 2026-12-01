@@ -176,6 +176,15 @@ def test_bad_file_is_rejected(bad, make_raw):
 - [ ] **Step 4:** Run it. Expected: PASS.
 - [ ] **Step 5:** Commit `feat(crowding): check hourly files and block leakage`.
 
+### Tasks 5b and 5c: Fit the full data in 8 GB (added 2026-12-01, after Task 5's measurements)
+
+Run these after Task 5 and before Task 6. Task 5 estimated that the full data (about 48 million rows) would need 8-9 GB in `combine` and up to 5.4 GB with `History`. The Mac running this has 8 GB.
+
+- **5b, writing:** add `combine_and_write(frames: Iterable[pd.DataFrame], root: Path, *, date_meaning: DateMeaning) -> dict[str, MonthInfo]` to `crowding/source.py`. It must match `combine` followed by `write_months` exactly, but handles one yearly table at a time using temporary monthly files. Nothing in `root` changes until every table passes its checks. **Tasks 8, 11 and 12 use it for the full data, and never use `combine` there.**
+- **5c, `History`:** keep each month's rows in memory in a compact form, and keep daily station totals separately. Its public interface and leak rules don't change, and it still keeps no path.
+- **Done when:** results, hashes and errors match the old code (apart from the error for no input tables); the leak and crash tests pass; and measurements, scaled up where needed, stay under about 2.5 GB at 48M rows.
+- **Task 6:** keep at most two `History` objects across all processes, read actuals month by month, and measure the main process and its workers together before choosing the number of workers.
+
 ### Task 3: Network, paths and rider assignment
 
 **Files:** Create `crowding/network.py`, `scripts/build_bart_network.py`, `tests/fixtures/crowding/toy_network.json`, `tests/fixtures/crowding/gtfs_small/`. Test `tests/test_crowding_network.py`. Task 11 creates `data/crowding/network.json` and `data/crowding/MANIFEST.md`.

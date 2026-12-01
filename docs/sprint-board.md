@@ -21,8 +21,9 @@ when each sprint opens.
 | S12-03 | Network, paths and rider assignment | implementer | S12-01 | exact entry- and exit-hour split tests pass | done (bee8fa8; one review fix) |
 | S12-04 | Daily station forecasts | implementer | S12-02 | weekly season; future data has no effect; `models/` unchanged | done (2f5dcbf; one review fix) |
 | S12-05 | Section forecasts and the baseline | implementer | S12-03, S12-04 | riders preserved; the same network everywhere | done (d5f92d9) |
-| S12-05b | Fit the full data (about 48M rows) in 8 GB: lower memory use in `combine`, `write_months` and `History` (added after Task 5 measured about 8-9 GB) | systems-architect, then implementer | S12-05 | each step stays under about 2.5 GB at 48M rows (measured and scaled up); results identical; leak tests still pass | in progress (design) |
-| S12-06 | Evaluation stages and the ship rule | implementer | S12-05b | exact 5% and 8-of-12 tests; reports cannot be overwritten | todo |
+| S12-05b | Memory, part 1: `combine_and_write` handles one yearly table at a time (Task 5 estimated 8-9 GB for `combine`; design by systems-architect, 2026-12-01) | implementer | S12-05 | matches `combine` + `write_months`, apart from the error for no tables; `root` unchanged if an input check fails; under about 2.5 GB at 48M rows | in progress |
+| S12-05c | Memory, part 2: `History` keeps compact months in memory (Task 5 estimated up to 5.4 GB) | implementer | S12-05b | identical results; leak tests pass; `until` under 1.0 GB and its users under 1.8 GB at 48M rows | todo |
+| S12-06 | Evaluation stages and the ship rule | implementer | S12-05c | exact 5% and 8-of-12 tests; reports cannot be overwritten | todo |
 | S12-07 | Labels and serving table | implementer | S12-06 | threshold boundary tests; table under 5 MB | todo |
 | S12-08 | Saved forecasts, scores and raw uploads (Task 8, part a) | implementer | S12-07 | create-only, live, completed and revised tests | todo |
 | S12-09 | Monthly job (Task 8, part b) | implementer | S12-08 | run-order, partial-run, race, dry-run and late-file tests | todo |
