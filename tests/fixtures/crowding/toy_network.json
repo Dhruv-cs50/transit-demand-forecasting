@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "feed_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "source_url": "made-up",
+  "published_on": null,
+  "valid_from": "2026-12-01",
+  "valid_to": "2026-12-31",
+  "transfer_minutes": 5,
+  "patterns": [
+    {"id": "abc", "day_types": ["weekday", "saturday", "sunday_holiday"],
+     "stations": ["A", "B", "C"], "offsets_min": [0, 10, 30]},
+    {"id": "cba", "day_types": ["weekday", "saturday", "sunday_holiday"],
+     "stations": ["C", "B", "A"], "offsets_min": [0, 20, 30]},
+    {"id": "bd", "day_types": ["weekday", "saturday", "sunday_holiday"],
+     "stations": ["B", "D"], "offsets_min": [0, 12]},
+    {"id": "ce", "day_types": ["weekday"],
+     "stations": ["C", "E"], "offsets_min": [0, 7.5]}
+  ],
+  "operating": {
+    "weekday": {"A>B": [5, 6, 24], "B>C": [5, 6, 25], "C>B": [26], "B>A": [3],
+                "B>D": [7], "C>E": [8]},
+    "saturday": {"A>B": [6]},
+    "sunday_holiday": {"B>D": [9]}
+  }
+}
