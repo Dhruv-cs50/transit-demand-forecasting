@@ -49,18 +49,18 @@ LIBRARY_LOGGERS = ("prophet", "prophet.models", "prophet.plot", "cmdstanpy")
 class FitFailed(RuntimeError):
     """A station's model raised an error or gave a forecast that is not finite.
 
-    `reason` is text, such as the original error's type and message. The original
-    error is not chained, because it can hold ridership.
+    `error_type` is the original error's type name, or `NonFiniteForecast`. The original
+    error and its message are never kept or chained, because they can hold ridership.
     """
 
-    def __init__(self, station: str, reason: str = "") -> None:
+    def __init__(self, station: str, error_type: str = "unknown error") -> None:
         # Pickle rebuilds an error from the arguments passed on here, so pass on both.
-        super().__init__(station, reason)
+        super().__init__(station, error_type)
         self.station = station
-        self.reason = reason
+        self.error_type = error_type
 
     def __str__(self) -> str:
-        return f"{self.station}: {self.reason}" if self.reason else self.station
+        return f"station {self.station}: the fit or forecast failed ({self.error_type})"
 
 
 @dataclass(frozen=True)
@@ -89,7 +89,7 @@ class _Regressors:
 class _Result:
     riders: np.ndarray | None   # one per future day, or None if the fit failed
     warnings: tuple[str, ...] = ()
-    failure: str = ""
+    error_type: str = ""        # set only if the fit failed
 
 
 def candidates(cfg: dict) -> list[StationSpec]:
@@ -259,11 +259,16 @@ _MODELS = {"sarima": _forecast_sarima, "prophet": _forecast_prophet}
 
 
 def _forecast_station(inputs: _Regressors, spec: StationSpec, riders: np.ndarray) -> _Result:
-    """Fit one station and forecast every future day. Worker processes import this."""
+    """Fit one station and forecast every future day. Worker processes import this.
+
+    A failure is returned, not raised. A process pool attaches the worker's traceback to
+    a raised error, and that can include the library's message. Only the types of library
+    errors and warnings are kept, because their text can hold ridership or file paths.
+    """
     if not riders.any():
         return _Result(np.zeros(len(inputs.future)),
                        ("no riders in the fit history, so the forecast is 0",))
-    forecast, notes, failure = None, [], ""
+    forecast, notes, error_type = None, [], ""
     with _quiet_library_logs():
         if spec.kind == "prophet":
             # What the first import logs or warns about is not about this station,
@@ -273,19 +278,19 @@ def _forecast_station(inputs: _Regressors, spec: StationSpec, riders: np.ndarray
         with warnings.catch_warnings(record=True) as caught:
             # "always" also stops `-W error` from turning a warning into a failure.
             warnings.simplefilter("always")
-            # Cleanup of unrelated objects can raise these at any time, with file paths.
+            # Cleanup of unrelated objects can raise these at any time.
             warnings.simplefilter("ignore", ResourceWarning)
             try:
                 log_forecast, notes = _MODELS[spec.kind](np.log1p(riders), inputs, spec.params)
                 forecast = np.expm1(log_forecast)
                 # expm1 can overflow. Check both, because expm1(-inf) is finite.
                 if not (np.isfinite(log_forecast).all() and np.isfinite(forecast).all()):
-                    failure = "the forecast is not finite"
+                    error_type = "NonFiniteForecast"
             except Exception as e:
-                failure = f"{type(e).__name__}: {e}"
-    if failure:
-        return _Result(None, failure=failure)
-    found = [*inputs.notes, *notes, *(f"{w.category.__name__}: {w.message}" for w in caught)]
+                error_type = type(e).__name__
+    if error_type:
+        return _Result(None, error_type=error_type)
+    found = [*inputs.notes, *notes, *(w.category.__name__ for w in caught)]
     return _Result(np.maximum(forecast, 0.0), tuple(dict.fromkeys(found)))
 
 
@@ -296,8 +301,8 @@ def _check_results(results: Iterable[_Result]) -> list[_Result]:
     """Stop at the first failure in station order, not the first to finish."""
     done = []
     for station, result in zip(STATIONS, results):
-        if result.failure:
-            raise FitFailed(station, result.failure)
+        if result.error_type:
+            raise FitFailed(station, result.error_type)
         done.append(result)
     return done
 
@@ -356,8 +361,7 @@ def comparable_days(history: History, day: date, n: int, cfg: dict) -> list[date
         raise ValueError(f"n must be at least 1, got {n}")
     _check_days(history, [day])
     weekday = SUNDAY if is_sunday_service(day, cfg) else day.weekday()
-    # station_days() also has the first stored day, but it adds up every trip.
-    first, last = history._first_day, history.last_full_day
+    first, last = history.first_day, history.last_full_day
     others = other_holidays(first, last, cfg)
     found = []
     candidate = last - timedelta(days=(last.weekday() - weekday) % WEEK)

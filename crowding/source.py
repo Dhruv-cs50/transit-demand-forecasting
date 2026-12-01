@@ -460,6 +460,11 @@ class History:
              for month in months], ignore_index=True)
         return cls(cutoff, last_full_day, month_days(months[0])[0], trips)
 
+    @property
+    def first_day(self) -> date:
+        """The first stored service day."""
+        return self._first_day
+
     def trips(self, start: date, end: date) -> pd.DataFrame:
         """Trips on service days from `start` to `end`, inclusive, without the open day."""
         if max(start, end) > self.cutoff:

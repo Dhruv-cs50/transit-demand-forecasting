@@ -7,6 +7,7 @@ import pickle
 import subprocess
 import sys
 import threading
+import traceback
 import warnings
 from dataclasses import asdict
 from datetime import date, timedelta
@@ -42,8 +43,14 @@ BUSY = ["EM", "MT", "12"]
 SPECS = candidates(CFG)
 SARIMA_SPEC, PROPHET_SPEC = SPECS[0], SPECS[4]
 BOTH = pytest.mark.parametrize("spec", [SARIMA_SPEC, PROPHET_SPEC], ids=lambda s: s.kind)
-BAD_SPECS = [StationSpec("sarima", {**SARIMA_SPEC.params, "order": [-1, 0, 1]}),
-             StationSpec("prophet", {**PROPHET_SPEC.params, "yearly_order": "four"})]
+# Distinctive made-up text. Tests must use these names, not the values, on any line
+# that could appear in a traceback.
+ODD_VALUE = "QZ7X7654321"
+ODD_PATH = "/tmp/made-up-QZ7X"
+# The libraries put a bad setting's value in their error messages. Unlike a patched
+# function, a bad setting also reaches worker processes.
+BAD_SPECS = [StationSpec("sarima", {**SARIMA_SPEC.params, "order": [ODD_VALUE, 0, 1]}),
+             StationSpec("prophet", {**PROPHET_SPEC.params, "yearly_order": ODD_VALUE})]
 
 
 def days_between(first, last):
@@ -448,21 +455,24 @@ def test_convergence_warnings_are_kept_even_if_warnings_are_errors(
         assert len(kept) == len(set(kept))
         assert any("did not converge" in w for w in kept)
         if spec.kind == "sarima":
-            assert any(w.startswith("ConvergenceWarning: ") for w in kept)
+            assert "ConvergenceWarning" in kept
         assert not any("/" in w for w in kept)   # no file paths
 
 
-def test_repeated_warnings_are_kept_once_and_resource_warnings_are_not(small, monkeypatch):
+def test_captured_warnings_keep_only_their_type(small, monkeypatch):
+    """A library's text could hold ridership or a temporary path. Repeated types are kept
+    once, and ResourceWarning is left out because it can appear at any time."""
     def fake(endog, exog=None, **settings):
-        warnings.warn("made up", RuntimeWarning)
-        warnings.warn("unclosed file /tmp/made-up", ResourceWarning)
-        warnings.warn("made up", RuntimeWarning)
+        warnings.warn(f"{ODD_VALUE} in {ODD_PATH}", RuntimeWarning)
+        warnings.warn(f"unclosed file {ODD_PATH}", ResourceWarning)
+        warnings.warn(f"another {ODD_VALUE}", RuntimeWarning)
         return SimpleNamespace(fit=lambda **kwargs: fake_result())
 
     monkeypatch.setattr(stations, "SARIMAX", fake)
     got = forecast_stations(small, DAYS, SARIMA_SPEC, CFG)
     assert {code: got.warnings[code] for code in BUSY} == {
-        code: ("RuntimeWarning: made up",) for code in BUSY}
+        code: ("RuntimeWarning",) for code in BUSY}
+    assert ODD_VALUE not in str(got.warnings) and ODD_PATH not in str(got.warnings)
 
 
 @pytest.mark.parametrize("converged, algorithm, console, expected", [
@@ -550,29 +560,63 @@ def test_a_new_process_prints_nothing_and_warnings_can_be_errors(root):
     assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
 
 
+def all_text(error):
+    """Everything someone could read from an error, including any chained errors."""
+    found, todo = ["".join(traceback.format_exception(error))], [error]
+    while todo:
+        e = todo.pop()
+        found += [str(e), repr(e), repr(e.args), repr(vars(e))]
+        todo += [linked for linked in (e.__cause__, e.__context__) if linked is not None]
+    return "\n".join(found)
+
+
 def test_fit_failed_survives_pickling():
-    error = FitFailed("EM", "ValueError: made up")
+    error = FitFailed("EM", "ValueError")
     copied = pickle.loads(pickle.dumps(error))
-    assert type(copied) is FitFailed and copied.station == "EM"
-    assert str(copied) == str(error) == "EM: ValueError: made up"
+    assert type(copied) is FitFailed
+    assert (copied.station, copied.error_type) == ("EM", "ValueError")
+    assert str(copied) == str(error) == "station EM: the fit or forecast failed (ValueError)"
     assert pickle.loads(pickle.dumps(FitFailed("MT"))).station == "MT"
 
 
+@pytest.mark.parametrize("workers", [1, 3])
 @pytest.mark.parametrize("spec", BAD_SPECS, ids=lambda s: s.kind)
-def test_a_failed_fit_is_the_same_with_one_worker_or_several(small, spec, capfd):
-    errors = []
-    for workers in (1, 3):
-        with pytest.raises(FitFailed) as caught:
-            forecast_stations(small, DAYS, spec, CFG, workers=workers)
-        errors.append(caught.value)
-    one, three = errors
-    assert one.station == three.station == "12"   # the first BUSY station in code order
-    assert str(one) == str(three)
-    assert "Error" in str(one) and len(str(one)) > len("12: ValueError: ")
-    for error in errors:   # nothing that could hold ridership
-        assert error.__cause__ is None and error.__context__ is None
+def test_a_failed_fit_gives_only_the_station_and_error_type(small, spec, workers, capfd):
+    with pytest.raises(FitFailed) as caught:
+        forecast_stations(small, DAYS, spec, CFG, workers=workers)
+    error = caught.value
+    for each in (error, pickle.loads(pickle.dumps(error))):
+        assert each.__cause__ is None and each.__context__ is None
+        assert ODD_VALUE not in all_text(each)
+    # "12" is the first BUSY station in code order.
+    assert (error.station, error.error_type) == ("12", "ValueError")
+    assert str(error) == "station 12: the fit or forecast failed (ValueError)"
     assert multiprocessing.active_children() == []
     assert capfd.readouterr() == ("", "")
+
+    # The library's own error does contain the value.
+    inputs = stations._regressors(pd.date_range(FIRST, LAST_FULL_DAY, unit="us"),
+                                  DAYS[-1], spec, CFG)
+    with pytest.raises(ValueError, match=ODD_VALUE):
+        stations._MODELS[spec.kind](np.arange(len(inputs.train), dtype=float), inputs,
+                                    spec.params)
+
+
+def test_notes_and_chained_errors_are_not_kept(small, monkeypatch):
+    def fake(endog, exog=None, **settings):
+        try:
+            raise KeyError(ODD_VALUE)
+        except KeyError as cause:
+            error = RuntimeError(ODD_VALUE, endog)
+            error.add_note(ODD_VALUE)
+            raise error from cause
+
+    monkeypatch.setattr(stations, "SARIMAX", fake)
+    with pytest.raises(FitFailed) as caught:
+        forecast_stations(small, DAYS, SARIMA_SPEC, CFG)
+    assert caught.value.__cause__ is None and caught.value.__context__ is None
+    assert ODD_VALUE not in all_text(caught.value)
+    assert caught.value.error_type == "RuntimeError"
 
 
 @pytest.mark.parametrize("when", ["fit", "forecast"])
@@ -585,7 +629,7 @@ def test_the_first_failed_station_in_code_order_is_reported(history, monkeypatch
 
         def step(*args, **kwargs):
             if code in ("EM", "MT"):
-                raise KeyError("made-up failure")
+                raise KeyError(ODD_VALUE)
             return fake_result()
 
         if when == "fit":
@@ -597,8 +641,8 @@ def test_the_first_failed_station_in_code_order_is_reported(history, monkeypatch
     monkeypatch.setattr(stations, "SARIMAX", fake)
     with pytest.raises(FitFailed) as caught:
         forecast_stations(history, DAYS, SARIMA_SPEC, CFG)
-    assert caught.value.station == "EM"
-    assert str(caught.value) == "EM: KeyError: 'made-up failure'"
+    assert ODD_VALUE not in all_text(caught.value)
+    assert (caught.value.station, caught.value.error_type) == ("EM", "KeyError")
 
 
 @pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf, 1000.0])
@@ -609,9 +653,9 @@ def test_a_forecast_that_is_not_finite_fails(small, monkeypatch, value, action):
         fit=lambda **kwargs: fake_result(value)))
     with warnings.catch_warnings():
         warnings.simplefilter(action)
-        with pytest.raises(FitFailed, match="finite") as caught:
+        with pytest.raises(FitFailed) as caught:
             forecast_stations(small, DAYS, SARIMA_SPEC, CFG)
-    assert caught.value.station == "12"
+    assert (caught.value.station, caught.value.error_type) == ("12", "NonFiniteForecast")
 
 
 # --- Days and workers --------------------------------------------------------

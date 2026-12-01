@@ -927,6 +927,15 @@ def test_first_day_cutoff_has_no_full_days(root):
     assert everything(h).empty and h.station_days().empty
 
 
+def test_first_day_is_the_first_stored_day_and_is_read_only(root):
+    h = History.until(root, date(2026, 10, 31))
+    assert type(h.first_day) is date and h.first_day == date(2026, 8, 1)
+    assert h.station_days().service_date.min() == pd.Timestamp(h.first_day)
+    with pytest.raises(AttributeError):
+        h.first_day = date(2026, 9, 1)
+    assert h.first_day == date(2026, 8, 1)
+
+
 def test_complete_weeks_end_by_the_last_full_day(root):
     h = History.until(root, date(2026, 10, 31))   # a Saturday
     assert h.complete_weeks(2) == days_between(date(2026, 10, 12), date(2026, 10, 25))
