@@ -180,7 +180,7 @@ def test_bad_file_is_rejected(bad, make_raw):
 
 Run these after Task 5 and before Task 6. Task 5 estimated that the full data (about 48 million rows) would need 8-9 GB in `combine` and up to 5.4 GB with `History`. The Mac running this has 8 GB.
 
-- **5b, writing:** add `combine_and_write(frames: Iterable[pd.DataFrame], root: Path, *, date_meaning: DateMeaning) -> dict[str, MonthInfo]` to `crowding/source.py`. It must match `combine` followed by `write_months` exactly, but handles one yearly table at a time using temporary monthly files. Nothing in `root` changes until every table passes its checks. **Tasks 8, 11 and 12 use it for the full data, and never use `combine` there.**
+- **5b, writing:** add `combine_and_write(frames: Iterable[pd.DataFrame], root: Path, *, date_meaning: DateMeaning) -> dict[str, MonthInfo]` to `crowding/source.py`. For tables from `normalise`, it must match `combine` followed by `write_months` exactly, but it handles one yearly table at a time using temporary monthly files. Nothing in `root` changes until every table passes its checks. **Tasks 8, 11 and 12 use it for the full data, and never use `combine` there.**
 - **5c, `History`:** keep each month's rows in memory in a compact form, and keep daily station totals separately. Its public interface and leak rules don't change, and it still keeps no path.
 - **Done when:** results, hashes and errors match the old code (apart from the error for no input tables); the leak and crash tests pass; and measurements, scaled up where needed, stay under about 2.5 GB at 48M rows.
 - **Task 6:** keep at most two `History` objects across all processes, read actuals month by month, and measure the main process and its workers together before choosing the number of workers.
