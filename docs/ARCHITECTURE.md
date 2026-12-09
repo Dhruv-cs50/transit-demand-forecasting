@@ -155,7 +155,9 @@ NHL schedule    ──► fetch_events.py            ──► data/raw/events/
 
 \* `Dockerfile.api` takes no forecast outputs. It bakes in `feature_store.parquet`
 (committed) and `models/baselines/arima.py`, and the API fits SARIMA per request.
-It takes no calibrator either: SARIMA's band is served raw, so none is read.
+It takes no fitted calibrator either: SARIMA's own band is narrowed around P50 by the
+width factor k = 0.75 from `configs/model.yaml` (`interval_scale.SARIMA`), with the raw
+values returned as `p10_raw`/`p90_raw`, so no calibrator file is read.
 
 † bart.gov answers automated requests with HTTP 403, so the Ridership workbooks
 are downloaded by hand (see `data/MANIFEST.md`) and converted by

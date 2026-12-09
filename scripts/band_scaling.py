@@ -30,8 +30,9 @@ How k is chosen (no peeking at the test window)
     The chosen k is the one applied to the test window. If no k on the grid reaches 80%, the
     chosen k is null and the reason is written instead.
 
-This is an evaluation only. Nothing here changes the API or the website: the API still serves
-SARIMA's raw band. The point is to report honestly whether a simple fix, fitted on data to June
+This is an evaluation only. Nothing here changes the API or the website. (The band both have
+served since 2026-12-09, SARIMA's own band narrowed by k = 0.75, comes from
+scripts/calibrate_sarima_2026.py, not from this file.) The point is to report honestly whether a simple fix, fitted on data to June
 2025, would have brought the test-window coverage into 75-85%.
 
 How sure are the coverage numbers? (station-cluster bootstrap)
@@ -340,8 +341,10 @@ def _window(variant: dict, window: str) -> dict:
 def reading_rule(sarima: dict) -> str:
     """Plain-words rule for planners, built from the SARIMA numbers so it cannot drift from them.
 
-    The served band is SARIMA's raw band (k = 1). The first range is its coverage on the two recent
-    windows (2025-H1, 2025-H2); the bootstrap range runs from the lowest to the highest end of their
+    The band described is SARIMA's raw band (k = 1): the API served it until 2026-12-09 and still
+    returns it as p10_raw/p90_raw. The published band is narrower (k = 0.75, which passed its
+    validation on Jan-Jun 2026; docs/sarima_calibration_2026.json). The first range is the raw
+    band's coverage on the two recent windows (2025-H1, 2025-H2); the bootstrap range runs from the lowest to the highest end of their
     95% intervals. The k = 0.87 results show that even a 13% narrower band still over-covers there.
     """
     v = sarima["pooled_2024H2_2025H1"]
@@ -357,8 +360,9 @@ def reading_rule(sarima: dict) -> str:
         return f"{entry['coverage_pct']:.1f}% (95% interval {lo:.1f}-{hi:.1f}%)"
 
     return (
-        f"Interim rule until a calibration method passes validation for SARIMA: read the served "
-        f"P10-P90 band as a wide band that contains roughly {lo_pt:.0f}-{hi_pt:.0f}% of actuals on recent "
+        f"This rule is for SARIMA's raw P10-P90 band (k = 1; p10_raw/p90_raw in the API). The published "
+        f"band is the raw band narrowed by k = 0.75, which passed validation on Jan-Jun 2026 (83.7% "
+        f"coverage; see docs/sarima_calibration_2026.json). Read the raw band as a wide band that contains roughly {lo_pt:.0f}-{hi_pt:.0f}% of actuals on recent "
         f"windows (bootstrap range {low:.0f}-{high:.0f}%), not as an 80% band. It covered {show(h1['before'])} in 2025-H1 and "
         f"{show(h2['before'])} in 2025-H2; even narrowed by k = {v['chosen_k']:.2f} (chosen on data to "
         f"June 2025) it still covered {show(h1['after'])} and {show(h2['after'])}. So an actual outside "
@@ -431,8 +435,9 @@ def run(rows: pd.DataFrame, backtest: dict, prophet_forecasts: list[dict] | None
         "command": COMMAND,
         "inputs": [str(WINDOW_FORECASTS), str(BACKTEST_JSON)],
         "comparison_inputs": [str(PROPHET_FORECASTS), str(MODEL_COMPARISON)],
-        "evaluation_only": ("nothing here changes the API or the website: the API still serves SARIMA's "
-                            "raw p10-p90 band"),
+        "evaluation_only": ("nothing here changes the API or the website; the narrowed SARIMA band both "
+                            "serve comes from scripts/calibrate_sarima_2026.py "
+                            "(docs/sarima_calibration_2026.json), not from this file"),
         "method": {
             "scaling": "lower' = f - k (f - lower), upper' = f + k (upper - f), f = the point forecast",
             "k_grid": f"{K_GRID[0]:.2f} to {K_GRID[-1]:.2f} in steps of 0.01",

@@ -2,6 +2,7 @@
 # One command to rerun the README's reproduce commands and check that the outputs did not change.
 #
 #   bash scripts/reproduce_all.sh          # the fast set: EDA, E001, the evidence scripts, the
+#                                          # Jan-Jun 2026 scoring and band calibration, the
 #                                          # significance tests (about 3-6 min; window_forecasts.py
 #                                          # is most of it)
 #   bash scripts/reproduce_all.sh --full   # also the long benchmark chain first: feature
@@ -71,9 +72,17 @@ run uv run python scripts/ets_baseline.py --feature-store "$STORE"
 run uv run python scripts/pooled_baseline.py --feature-store "$STORE"
 run uv run python scripts/band_scaling.py
 run uv run python scripts/growth_flag_check.py
-# These two only read the files written above, so they run last.
+# Jan-Jun 2026: score the frozen forecast, the alternatives and the band calibration. They read
+# BART's 2026 workbooks from data/raw/bart/ if present, otherwise data/actuals_2026.csv (the ZIP
+# has no workbooks). weekday_adjustment.py refits SARIMA on 50 stations (about 20 s).
+run uv run python scripts/score_frozen_2026.py
+run uv run python scripts/score_2026_alternatives.py
+run uv run python scripts/calibrate_sarima_2026.py
+run uv run python scripts/weekday_adjustment.py
+# These three only read the files written above, so they run last.
 run uv run python scripts/significance.py
 run uv run python scripts/ensemble_check.py
+run uv run python scripts/wape_difference_ci.py
 
 # 5. Compare. The covariate table is written outside the tracked folders, so compare it directly.
 echo; echo "=== Comparing outputs with the copy taken before the run ==="

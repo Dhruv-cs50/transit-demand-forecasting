@@ -57,7 +57,12 @@ same functions `benchmarks.py` scores (`fit_station` / `predict_station` in
   `interval_method` for SARIMA. At `as_of` 2025-06-30 the P50, P10 and P90
   equal `website/data/forecasts_sarima.json` to within two riders (the site
   rounds to whole riders, and fits differ slightly between machines; the
-  largest difference measured is 1.03).
+  largest difference measured is 1.03). This tolerance is part of the contract:
+  the API runs Python 3.11 with pandas 2.2 and statsmodels 0.14.4, while the
+  benchmark that wrote the site's forecasts runs Python 3.14 with pandas 3 and
+  statsmodels 0.15, so the served P50 can differ from the site's by up to 2
+  riders. `tests/test_api.py` (`test_backtest_equals_the_websites_sarima_forecasts`)
+  enforces that bound.
 - A NaN or infinite bound comes back as `null`, with a line in `warnings`.
 
 ## Response

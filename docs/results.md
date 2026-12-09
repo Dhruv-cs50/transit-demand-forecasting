@@ -99,7 +99,7 @@ which are committed for the test window only.
 
 Jul–Dec 2024 is not a clean holdout: Prophet's `yearly_fourier_order` and
 SARIMA's airline order were both selected by inspecting it
-(`configs/model.yaml`). On the two clean windows SARIMA has the lowest WAPE;
+(`configs/model.yaml`). On the two untuned windows SARIMA has the lowest WAPE;
 on the tuned window Prophet is a point lower. Coverage here uses each model's
 own uncalibrated band, because the calibrators are fit on data to Jun 2025 and
 applying them to 2024 would leak.
@@ -131,8 +131,9 @@ narrowed by one width factor and checked once on Jan–Jun 2026 (below).
   narrows it around P50 by one width factor, k = 0.75, fitted on the three
   backtest windows pooled. It covers 93.7% on the test window (in-sample: that
   window is one of the three) and 83.7% on the frozen Jan–Jun 2026 forecast,
-  inside 75–85%. The site publishes this narrowed band; the API serves the own
-  band, and every API response says so.
+  inside 75–85%. The site and, since 2026-12-09, the API publish this narrowed
+  band; the API also returns the own band as `p10_raw`/`p90_raw`, and every
+  response's `interval` says which band `p10`/`p90` is.
 - Calibration never touches the point forecast: WAPE and MAE are identical with
   or without it.
 
@@ -141,8 +142,9 @@ measuring. The comparison, the validation numbers each choice rests on, and why
 an earlier Prophet MCMC attempt failed are in
 [interval-calibration.md](interval-calibration.md).
 
-**What is published where.** The API serves SARIMA's own band and labels it in
-each response. `website/data/forecasts_sarima.json` carries SARIMA's test
+**What is published where.** The API serves SARIMA's band narrowed by k = 0.75
+as `p10`/`p90`, with the own band as `p10_raw`/`p90_raw`, and labels it in each
+response. `website/data/forecasts_sarima.json` carries SARIMA's test
 forecasts (the site's default view) with the band narrowed by k = 0.75 as
 `p10`/`p90` and the own band as `p10_raw`/`p90_raw`;
 `website/data/forecasts.json` carries Chronos-1's bias-shifted band behind a

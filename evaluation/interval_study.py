@@ -4,7 +4,7 @@ evaluation/interval_study.py
 Validation-only comparison of ways to make the P10/P90 bands usable as 80%
 intervals. Produces the tables in docs/interval-calibration.md.
 
-The test split (after data.val_end) is the clean holdout, so this script never
+The test split (after data.val_end) is the test window, so this script never
 loads it: the feature store is cut at val_end on read, and every scored
 timestamp is asserted to be on or before val_end.
 

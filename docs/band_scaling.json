@@ -9,7 +9,7 @@
     "website/data/forecasts_prophet.json",
     "website/data/model_comparison.json"
   ],
-  "evaluation_only": "nothing here changes the API or the website: the API still serves SARIMA's raw p10-p90 band",
+  "evaluation_only": "nothing here changes the API or the website; the narrowed SARIMA band both serve comes from scripts/calibrate_sarima_2026.py (docs/sarima_calibration_2026.json), not from this file",
   "method": {
     "scaling": "lower' = f - k (f - lower), upper' = f + k (upper - f), f = the point forecast",
     "k_grid": "0.30 to 2.00 in steps of 0.01",
@@ -471,7 +471,7 @@
       }
     }
   },
-  "reading_rule": "Interim rule until a calibration method passes validation for SARIMA: read the served P10-P90 band as a wide band that contains roughly 91-97% of actuals on recent windows (bootstrap range 84-99%), not as an 80% band. It covered 91.0% (95% interval 84.0-97.0%) in 2025-H1 and 96.7% (95% interval 93.3-99.0%) in 2025-H2; even narrowed by k = 0.87 (chosen on data to June 2025) it still covered 87.7% (95% interval 80.3-94.3%) and 95.3% (95% interval 91.3-98.3%). So an actual outside the band is uncommon and worth a look, and the band overstates the real uncertainty. In 2024-H2 the same band covered 80.3%, so coverage moves more between half-years than these station-level intervals show.",
+  "reading_rule": "This rule is for SARIMA's raw P10-P90 band (k = 1; p10_raw/p90_raw in the API). The published band is the raw band narrowed by k = 0.75, which passed validation on Jan-Jun 2026 (83.7% coverage; see docs/sarima_calibration_2026.json). Read the raw band as a wide band that contains roughly 91-97% of actuals on recent windows (bootstrap range 84-99%), not as an 80% band. It covered 91.0% (95% interval 84.0-97.0%) in 2025-H1 and 96.7% (95% interval 93.3-99.0%) in 2025-H2; even narrowed by k = 0.87 (chosen on data to June 2025) it still covered 87.7% (95% interval 80.3-94.3%) and 95.3% (95% interval 91.3-98.3%). So an actual outside the band is uncommon and worth a look, and the band overstates the real uncertainty. In 2024-H2 the same band covered 80.3%, so coverage moves more between half-years than these station-level intervals show.",
   "prophet_comparison": {
     "test_window": "2025-H2",
     "n": 300,

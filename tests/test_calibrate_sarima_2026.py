@@ -1,7 +1,7 @@
 """Tests for scripts/calibrate_sarima_2026.py: the choice of k on hand-built rows, the pass rule,
 the input checks, and that the committed docs/sarima_calibration_2026.json agrees with the
-committed backtest CSV. The full rerun needs BART's 2026 workbooks (gitignored) and is skipped
-without them."""
+committed backtest CSV. The full rerun reads BART's 2026 workbooks if they are in data/raw/bart/
+(gitignored) and data/actuals_2026.csv otherwise; a second rerun forces the CSV."""
 import importlib.util
 import json
 from pathlib import Path
@@ -16,7 +16,6 @@ cs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cs)
 
 COMMITTED = ROOT / "docs" / "sarima_calibration_2026.json"
-WORKBOOKS = ROOT / "data" / "raw" / "bart"
 
 
 def _rows(misses, window, model="SARIMA", n_stations=10) -> pd.DataFrame:
@@ -146,9 +145,21 @@ def test_committed_pass_flag_follows_the_rule(committed):
     assert lo <= v["scaled"]["coverage_pct"] <= hi
 
 
-@pytest.mark.skipif(not all((WORKBOOKS / f"Ridership_2026{m:02d}.xlsx").exists() for m in range(1, 7)),
-                    reason="BART's 2026 workbooks are gitignored; put them in data/raw/bart/ to run")
 def test_rerun_writes_the_committed_bytes(tmp_path):
+    """The default run: the workbooks if present (checked against the CSV), otherwise the CSV."""
     out = tmp_path / "rerun.json"
     assert cs.main(["--out", str(out)]) == 0
     assert out.read_bytes() == COMMITTED.read_bytes()
+
+
+def test_rerun_from_the_csv_alone_writes_the_committed_bytes(tmp_path):
+    """No workbooks (as in the submission ZIP): data/actuals_2026.csv gives the same bytes."""
+    out = tmp_path / "rerun.json"
+    assert cs.main(["--workbooks", str(tmp_path / "no_workbooks"), "--out", str(out)]) == 0
+    assert out.read_bytes() == COMMITTED.read_bytes()
+
+
+def test_no_workbooks_and_no_csv_is_refused(tmp_path):
+    with pytest.raises(SystemExit, match="Neither"):
+        cs.main(["--workbooks", str(tmp_path / "no_workbooks"),
+                 "--actuals-csv", str(tmp_path / "missing.csv"), "--out", str(tmp_path / "out.json")])

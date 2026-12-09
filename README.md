@@ -29,8 +29,7 @@ Reproduce the results the report relies on:
 
 ```bash
 uv sync
-uv run pytest -q                               # 788 passed, 3 skipped (80 subtests)
-uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # 788 passed, 3 skipped (80 subtests)
+uv run pytest -q                               # 794 passed, 2 skipped (80 subtests)
 uv run python scripts/eda_claims.py            # docs/exploration/: claim table, summary, figures
 uv run python scripts/baseline_experiment.py   # experiments/E001-baseline-rule/: 10.75% vs 7.41% WAPE (--record also logs to experiments/records.csv)
 uv run python scripts/significance.py          # docs/significance.json: Wilcoxon tests, per-origin baselines; SARIMA vs Prophet, station level: p = 3.0e-13
@@ -39,7 +38,7 @@ uv run python scripts/significance.py          # docs/significance.json: Wilcoxo
 Or run every reproduce command in this README in one go, and check the outputs:
 
 ```bash
-bash scripts/reproduce_all.sh          # EDA, E001, Additional evidence, significance (about 2-6 min)
+bash scripts/reproduce_all.sh          # EDA, E001, Additional evidence, the Jan–Jun 2026 scoring and calibration, significance (about 3-6 min)
 bash scripts/reproduce_all.sh --full   # also the benchmark chain and Caltrain first (about 5-11 min more)
 ```
 
@@ -56,9 +55,11 @@ output was byte-identical. `--full`, run from a fresh checkout of commit `d561fa
 every other output was byte-identical, and in `forecasts_sarima.json` 14 values in 6 rows moved by
 1 trip, so it exited 0.
 
-A bare `uv run pytest` skips `tests/test_api.py` and `tests/assistant/` when their packages are
-not installed (`tests/conftest.py`); they need their own Python 3.11 environments (see Tests
-below). The explicit `--ignore` line runs the same set.
+`uv run pytest` runs the main suite on Python 3.14. It skips `tests/test_api.py` and
+`tests/assistant/` (`tests/conftest.py`), because the API and route-assistant tests need their
+own Python 3.11 environments, as in CI: the API job runs 86 tests (`tests/test_api.py`,
+`tests/test_api_serving_store.py`, `tests/test_ingest_gate.py`) plus 1 in
+`tests/test_cloud_ingest.py`, and the assistant job runs 492 (see Tests below).
 
 Saved results: the leaderboard's WAPE and MAE are the `2025-H2` rows of
 `website/data/backtest_windows.json` (two decimals), which also holds the other two origins. Its
@@ -121,6 +122,8 @@ monthly trips 2022–25, Embarcadero against Pittsburg Center;
   ridership page; git ignores the folder), and otherwise `data/actuals_2026.csv`, the same
   station-month numbers written from them; either way the JSON is the same. Their sha256 hashes
   are in `data/MANIFEST.md`, in the CSV and in `workbooks_sha256` in the JSON.
+  `score_2026_alternatives.py`, `calibrate_sarima_2026.py` and `weekday_adjustment.py` read the
+  2026 actuals the same way, so they also run from the ZIP, which has no workbooks.
   - After the fact (run Dec 9 after the 2026 workbooks entered the project, data through Dec 2025 only, no settings chosen on 2026; only SARIMA was frozen in advance), the other models on the same months: pooled 4.43% (SARIMA better at 29/50 stations, Wilcoxon p = 0.11), ETS 5.04% (31/50, p = 0.057), Prophet 6.41% (42/50, p = 1.4e-8); the SARIMA+pooled average, 4.10%, beats SARIMA at 36/50 (p = 0.12, not significant). See `docs/alternatives_2026_score.json` (`uv run python scripts/score_2026_alternatives.py`).
   - Weekday-count test (after the fact: designed once the March and June misses were seen; nothing deployed changed): SARIMA fitted on trips per working weekday (Mon–Fri minus federal holidays) and scaled back cuts March 6.90% → 5.16% and June 6.84% → 4.10%, the two months with one more weekday than in 2025, but January and May, with one fewer, get worse (2.40% → 6.16%, 2.90% → 7.88%), so Jan–Jun WAPE rises 4.21% → 4.83% (worse at 34 of 50 stations, Wilcoxon p = 0.006), and it is worse in all three backtest windows too. See `docs/weekday_adjustment.json` (`uv run python scripts/weekday_adjustment.py`).
 - **SARIMA is best on the test window.** It beats Prophet at 46, persistence at
@@ -165,7 +168,7 @@ monthly trips 2022–25, Embarcadero against Pittsburg Center;
 - **Honest about intervals.** Point forecasts were never tuned on the test
   window; the interval calibration methods were revised after looking at it,
   so treat the coverage column with care. SARIMA's own band is over-wide; the
-  site narrows it by a width factor k = 0.75 chosen by a rule committed before
+  site and the API narrow it by a width factor k = 0.75 chosen by a rule committed before
   the check, and validated once on Jan–Jun 2026 (83.7% coverage, target 75–85%).
   Reproduce with `uv run python scripts/calibrate_sarima_2026.py`.
 
@@ -353,7 +356,7 @@ uv run python scripts/growth_flag_check.py   # docs/growth_flag_check.json: flag
 uv run python scripts/ensemble_check.py   # docs/ensemble_check.json (after-the-fact, equal weights, nothing tuned): (SARIMA + pooled) / 2 has test WAPE 3.12% vs SARIMA 3.21%, better at 29 of 50 stations, Wilcoxon p = 0.072
 (cd forecasts/frozen && shasum -a 256 -c bart_2026H1_sarima.json.sha256)       # verify the frozen Jan–Jun 2026 forecast: "OK" (run this before any rerun)
 uv run python scripts/freeze_forecast.py --created-at 2026-12-09T05:52:20Z   # rebuilds forecasts/frozen/ (overwrites both files; do not commit a rerun)
-uv run python scripts/score_frozen_2026.py   # score it against BART's 2026 workbooks (download by hand into data/raw/bart/; hashes in data/MANIFEST.md) -> docs/frozen_2026_score.json: WAPE 4.21%, seasonal naive 12.56%
+uv run python scripts/score_frozen_2026.py   # score it against BART's 2026 workbooks (download by hand into data/raw/bart/; hashes in data/MANIFEST.md), or data/actuals_2026.csv without them -> docs/frozen_2026_score.json: WAPE 4.21%, seasonal naive 12.56%
 ```
 
 The covariate experiment reads the enriched store, so run `Processing/feature_engineering.py`
@@ -371,13 +374,13 @@ covariate table compared with `docs/covariate_experiment.csv`).
 Tests:
 
 ```bash
-uv run pytest -q                                                                      # 788 passed, 3 skipped (80 subtests)
-uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # pipeline, models, ingest, export: 788 passed, 3 skipped (80 subtests)
+uv run pytest -q   # pipeline, models, ingest, export: 794 passed, 2 skipped (80 subtests)
 ```
 
-CI (`.github/workflows/ci.yml`) runs the explicit `--ignore` command on Python 3.14, installing
-`requirements-lock.txt` with pip. It runs the two excluded suites in separate Python 3.11
-jobs:
+This skips the API and route-assistant suites, which need their own Python 3.11 environments.
+CI (`.github/workflows/ci.yml`) runs the same set on Python 3.14 (as
+`python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant`, installing
+`requirements-lock.txt` with pip), and the two excluded suites in separate Python 3.11 jobs:
 - `tests/test_api.py` with `Dockerfile.api`'s pins; see
   [docs/api.md](docs/api.md#run-and-test-locally);
 - `tests/assistant` with the route assistant's pins; see [Route assistant](#route-assistant)

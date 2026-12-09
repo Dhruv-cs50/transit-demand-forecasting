@@ -38,8 +38,11 @@ exact two-sided Wilcoxon signed-rank test with one pair per station (adjusted mi
 WAPE; negative = the adjustment helped), done as scripts/significance.py does it (its functions are
 reused).
 
-Run from the repository root, with BART's six 2026 workbooks in data/raw/bart/ (about 1-2 minutes):
+Run from the repository root (about 20 seconds on a laptop):
     uv run python scripts/weekday_adjustment.py
+The 2026 actuals come from score_frozen_2026.load_actuals: BART's six 2026 workbooks in
+data/raw/bart/ if they are there (and data/actuals_2026.csv must then agree with them exactly),
+otherwise data/actuals_2026.csv, which ships in the submission ZIP. Both give the same JSON.
 Writes docs/weekday_adjustment.json. SARIMA refits can move single forecasts by about a trip; the
 JSON holds 2-decimal WAPEs and station counts, which do not move.
 """
@@ -296,14 +299,16 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--workbooks", type=Path, default=sf.WORKBOOKS)
+    parser.add_argument("--actuals-csv", type=Path, default=sf.ACTUALS_CSV,
+                        help="read when the workbooks are absent (default data/actuals_2026.csv)")
     parser.add_argument("--out", type=Path, default=OUT)
     args = parser.parse_args(argv)
 
     sf.check_frozen_hash()
     payload = json.loads(sf.ff.OUT_JSON.read_text())
-    actuals = sf.load_2026_actuals(args.workbooks)
+    # The workbooks (checked against BART's Grand Total row and the CSV), or the CSV without them.
+    actuals, _, _ = sf.load_actuals(args.workbooks, args.actuals_csv)
     sf.check_stations(actuals, list(payload["forecasts"]))
-    sf.check_against_bart_totals(actuals, sf.bart_grand_totals(args.workbooks))
 
     df = pd.read_parquet(STORE)
     df["timestamp"] = pd.to_datetime(df["timestamp"])

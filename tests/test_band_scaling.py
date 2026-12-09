@@ -204,3 +204,14 @@ def test_committed_json_intervals_contain_their_point_estimates():
     assert p["simple_k_pooled_2024H2_2025H1"]["coverage_pct"] == 76.0
     assert p["simple_k_2025H1_only"]["coverage_pct"] == 73.67
     assert isinstance(d["reading_rule"], str) and "not as an 80% band" in d["reading_rule"]
+
+
+def test_reading_rule_points_to_the_published_calibration():
+    """The rule names the published k and its 2026 coverage; both must be the ones in
+    docs/sarima_calibration_2026.json, so the two files cannot disagree."""
+    rule = json.loads((ROOT / "docs" / "band_scaling.json").read_text(encoding="utf-8"))["reading_rule"]
+    cal = json.loads((ROOT / "docs" / "sarima_calibration_2026.json").read_text(encoding="utf-8"))
+    assert cal["pass"] is True
+    assert f"narrowed by k = {cal['k']:.2f}" in rule
+    assert f"({cal['validation_2026']['scaled']['coverage_pct']:.1f}% coverage;" in rule
+    assert "docs/sarima_calibration_2026.json" in rule and "Interim" not in rule

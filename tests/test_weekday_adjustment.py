@@ -2,7 +2,8 @@
 
 No SARIMA is fitted and the BART 2026 workbooks (not in git) are not read: the weekday counts are
 checked against a calendar, the wrapper against a stand-in for run_arima_all_stations, run() with
-a stand-in forecaster, and the committed JSON against the published numbers."""
+a stand-in forecaster, main() without workbooks against data/actuals_2026.csv, and the committed
+JSON against the published numbers."""
 
 import importlib.util
 import json
@@ -125,6 +126,32 @@ def test_run_stops_when_the_plain_refit_does_not_reproduce_the_published_wape(mo
     df["timestamp"] = pd.to_datetime(df["timestamp"])
     with pytest.raises(SystemExit, match="published"):
         wa.run(df, benchmarks.load_config(), saved, backtest, {}, {}, pd.DataFrame(), forecaster=off_by_ten_percent)
+
+
+# ── Without the workbooks: data/actuals_2026.csv ──────────────────────────────
+
+class _Stop(Exception):
+    """Raised by the stand-in run() so main() stops before any SARIMA is fitted."""
+
+
+def test_main_without_workbooks_reads_the_csv(monkeypatch, tmp_path):
+    seen = {}
+
+    def fake_run(*args, **kwargs):
+        seen["actuals"] = args[-1]
+        raise _Stop
+
+    monkeypatch.setattr(wa, "run", fake_run)
+    with pytest.raises(_Stop):
+        wa.main(["--workbooks", str(tmp_path / "no_workbooks"), "--out", str(tmp_path / "out.json")])
+    pd.testing.assert_frame_equal(seen["actuals"], wa.sf.actuals_from_csv(), check_exact=True)
+    assert not (tmp_path / "out.json").exists()
+
+
+def test_main_without_workbooks_or_csv_is_refused(tmp_path):
+    with pytest.raises(SystemExit, match="Neither"):
+        wa.main(["--workbooks", str(tmp_path / "no_workbooks"),
+                 "--actuals-csv", str(tmp_path / "missing.csv"), "--out", str(tmp_path / "out.json")])
 
 
 # ── The committed JSON ────────────────────────────────────────────────────────

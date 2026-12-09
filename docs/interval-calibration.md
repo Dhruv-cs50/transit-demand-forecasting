@@ -4,7 +4,8 @@
 width factor k = 0.75, fitted on the three half-year windows 2024-H2, 2025-H1 and 2025-H2 and
 validated once on the frozen Jan–Jun 2026 forecast: 83.7% coverage (95% station-bootstrap interval
 78.0–89.0%), inside 75–85%. The plan was committed before the computation. The website publishes
-this band; the API and the leaderboard still use SARIMA's own band. Plan, result and caveats:
+this band, and so does the API (since later on 2026-12-09; the own band is in `p10_raw`/`p90_raw`);
+the leaderboard still scores SARIMA's own band. Plan, result and caveats:
 [sarima-calibration-2026.md](sarima-calibration-2026.md).
 
 **Status (Sprint 6).** A band re-centred on a recency-weighted estimate of

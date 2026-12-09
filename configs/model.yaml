@@ -27,9 +27,12 @@ data:
   # naive baseline across every test month while the others forecast only
   # `forecast_horizon_steps` ahead, which is not a like-for-like ranking.
   #
-  # 2025-H2 is a clean holdout: Prophet's yearly_fourier_order and SARIMA's
-  # airline order were both selected by inspecting 2024-H2, so that window
-  # can no longer serve as a test set. Tune on validation only.
+  # 2025-H2 is the test window; point-forecast settings were not tuned on it,
+  # but it was used to choose the deployed model and to calibrate bands. The
+  # clean test is the frozen Jan-Jun 2026 forecast (docs/frozen_2026_score.json).
+  # Prophet's yearly_fourier_order and SARIMA's airline order were both
+  # selected by inspecting 2024-H2, so that window can no longer serve as a
+  # test set. Tune on validation only.
 
 # ── Chronos (chronos-t5-small) ────────────────────────────────────────────────
 # The config key stays `chronos2` because code reads cfg["chronos2"]; the
@@ -82,8 +85,9 @@ prophet:
 # interval score; a model with no qualifier keeps its entry. SARIMA and
 # Chronos-1 had none. Sprint 6 (the same test, SARIMA and Chronos-1 only,
 # per model) found a bias-shifted band for Chronos-1; SARIMA still has
-# none. See docs/interval-calibration.md. A model not listed keeps its own
-# band.
+# none here. See docs/interval-calibration.md. A model not listed keeps its own
+# band. SARIMA's served band is narrowed instead by the width factor k in
+# interval_scale below, which passed validation on Jan-Jun 2026.
 calibration:
   level: 0.8
   models:

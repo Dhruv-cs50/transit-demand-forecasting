@@ -14,7 +14,8 @@ Inputs
     docs/window_forecasts.csv                  SARIMA's backtest forecasts (as scripts/band_scaling.py)
     forecasts/frozen/bart_2026H1_sarima.json   the frozen 2026 forecast (sha256 checked)
     data/raw/bart/Ridership_2026{01..06}.xlsx  BART's 2026 workbooks (gitignored), read and checked
-                                               exactly as scripts/score_frozen_2026.py does
+                                               exactly as scripts/score_frozen_2026.py does; without
+    data/actuals_2026.csv                      them, the same Jan-Jun rows from this committed CSV
 Checks before anything is written
     - raw (k = 1) backtest coverage equals website/data/backtest_windows.json (80.33/91.00/96.67);
     - raw 2026 coverage equals docs/frozen_2026_score.json, overall and per month;
@@ -23,10 +24,12 @@ Checks before anything is written
 The scaling, the choice of k and the station-cluster bootstrap are band_scaling.py's own functions
 (same grid, 2,000 resamples, seed 163, one shared table of draws), so the two scripts cannot drift.
 
-Run from the repository root, with the six workbooks in data/raw/bart/:
+Run from the repository root:
     uv run python scripts/calibrate_sarima_2026.py
 Writes docs/sarima_calibration_2026.json. Nothing in it carries a timestamp, so reruns write the
-same bytes.
+same bytes. The 2026 actuals come from score_frozen_2026.load_actuals: the six workbooks in
+data/raw/bart/ if they are there (and data/actuals_2026.csv must then agree with them exactly),
+otherwise data/actuals_2026.csv, which ships in the submission ZIP. Both give the same bytes.
 
 Applying k to the website (only if the validation passed)
     uv run python scripts/calibrate_sarima_2026.py --apply-website
@@ -65,6 +68,8 @@ PLAN = "docs/sarima-calibration-2026.md"
 WINDOW_FORECASTS = ROOT / "docs" / "window_forecasts.csv"
 BACKTEST_JSON = ROOT / "website" / "data" / "backtest_windows.json"
 FROZEN_SCORE = ROOT / "docs" / "frozen_2026_score.json"
+# Read when the workbooks are absent (as scripts/score_frozen_2026.py does).
+ACTUALS_CSV = ROOT / "data" / "actuals_2026.csv"
 OUT = ROOT / "docs" / "sarima_calibration_2026.json"
 COMMAND = "uv run python scripts/calibrate_sarima_2026.py"
 
@@ -245,14 +250,16 @@ def apply_website(data_dir: Path, result_path: Path = OUT) -> dict:
 
 # ── Loading the real inputs ────────────────────────────────────────────────────
 
-def load_2026_rows(workbooks: Path) -> pd.DataFrame:
-    """The frozen forecast joined to BART's 2026 actuals, with every check score_frozen_2026.py makes."""
+def load_2026_rows(workbooks: Path, actuals_csv: Path = ACTUALS_CSV) -> pd.DataFrame:
+    """The frozen forecast joined to BART's 2026 actuals, with every check score_frozen_2026.py makes.
+
+    The actuals are read by score_frozen_2026.load_actuals: the workbooks if all six are present
+    (checked against BART's Grand Total row and against the CSV), otherwise data/actuals_2026.csv."""
     sf = _load_script("score_frozen_2026")
     sf.check_frozen_hash()
     payload = json.loads(sf.ff.OUT_JSON.read_text())
-    actuals = sf.load_2026_actuals(workbooks)
+    actuals, _, _ = sf.load_actuals(workbooks, actuals_csv)
     sf.check_stations(actuals, list(payload["forecasts"]))
-    sf.check_against_bart_totals(actuals, sf.bart_grand_totals(workbooks))
     committed = pd.read_parquet(sf.COMMITTED_STORE)
     history = committed[committed["period"] <= pd.Timestamp("2025-12-01")]
     return frozen_rows(sf.score_table(payload, actuals, history))
@@ -261,6 +268,8 @@ def load_2026_rows(workbooks: Path) -> pd.DataFrame:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--workbooks", type=Path, default=ROOT / "data" / "raw" / "bart")
+    parser.add_argument("--actuals-csv", type=Path, default=ACTUALS_CSV,
+                        help="read when the workbooks are absent (default data/actuals_2026.csv)")
     parser.add_argument("--out", type=Path, default=OUT)
     parser.add_argument("--apply-website", action="store_true",
                         help="apply the validated k to website/data (forecasts_sarima.json, model_comparison.json)")
@@ -273,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     backtest_rows = bs.load_rows(WINDOW_FORECASTS)
-    rows_2026 = load_2026_rows(args.workbooks)
+    rows_2026 = load_2026_rows(args.workbooks, args.actuals_csv)
     backtest = json.loads(BACKTEST_JSON.read_text(encoding="utf-8"))
     frozen_score = json.loads(FROZEN_SCORE.read_text(encoding="utf-8"))
     result = run(backtest_rows, rows_2026, backtest, frozen_score)
