@@ -59,6 +59,37 @@ the closest pair here is Sharks on test (3.19 against 3.21), which fails (2) reg
   better and 22 worse), and fails (3) (4.63 against 4.27).
 - **Both:** fails all three, and is the worst row on both windows.
 
+## Check on relative errors (post-hoc)
+
+The paired test above is in riders, so a station with 60,000 riders a month moves it far more than
+one with 5,000. Added on 2026-12-09, after the result above was known, this check asks the same
+question with every station weighted the same. It is reported only. It is not part of the
+pre-registered rule and does not change any verdict.
+
+For each station, its own WAPE over the window, 100 × Σ|error| / Σ riders, for SARIMA and for the arm
+(forecasts clipped at 0, as above). d = SARIMA's WAPE − the arm's WAPE, in percentage points;
+positive d means the arm is better. Then two tests on the 50 pairs: a paired t-test, and a Wilcoxon
+signed-rank test, which uses only the ranks of d so that no single station can dominate it. Code:
+`station_relative_test` in `models/baselines/covariate_experiment.py`; columns
+`relative_mean_d_pp`, `relative_t_p`, `relative_wilcoxon_p` of the saved table.
+
+| Window | Model | Mean d (pp) | Paired t p | Wilcoxon p |
+|---|---|---:|---:|---:|
+| test | SARIMAX + weather (observed) | −0.53 | **< 0.0001** (3.6e-7) | **< 0.0001** (1.4e-6) |
+| test | SARIMAX + Sharks games | −0.00 | 0.98 | 0.80 |
+| test | SARIMAX + weather (observed) + Sharks games | −0.98 | **< 0.0001** (5.5e-6) | **< 0.0001** (1.3e-9) |
+| validation | SARIMAX + weather (observed) | −0.51 | 0.12 | **< 0.0001** (1.1e-6) |
+| validation | SARIMAX + Sharks games | −0.38 | 0.22 | **0.024** |
+| validation | SARIMAX + weather (observed) + Sharks games | −1.09 | **0.007** | **< 0.0001** (1.2e-6) |
+
+Which decision this supports: **the same one, no improvement.** The mean d is negative in all six
+rows, so no arm is better on relative error either. Weather is worse on both tests on the test
+window, as in riders. The Sharks arm's +23-rider gain on the test window disappears once stations
+weigh the same (−0.001 points, p = 0.98 and 0.80). On validation the Wilcoxon test finds every arm
+worse, Sharks included (p = 0.024), which the riders-based test did not. The count of stations where
+the arm is better is the same as in the first table, because a station's WAPE difference is its
+riders difference divided by its mean ridership, which never changes the sign.
+
 ## What this does and does not show
 
 - **The weather rows are a best case and still lose.** They use the weather later observed in each
@@ -123,9 +154,10 @@ python models/baselines/benchmarks.py                # the unchanged leaderboard
 | `evaluation/outputs/covariate_experiment_stations.csv` | `57894d4ef6a01f2f8f598f5883a2a886ecb0458328ed1dcc3403becb6296f702` |
 
 **Saved copy of the result table: [`docs/covariate_experiment.csv`](covariate_experiment.csv)**,
-sha256 `f113fbec722ee31b1e58ef78e37bbc5b6a64588dc610dc0e198df35d8076155f`. It is
-`evaluation/outputs/covariate_experiment.csv` (gitignored) from a run on 2026-12-08 on the
-committed store (`6cde32d4…`), enriched by `Processing/feature_engineering.py`
+sha256 `9363e996c4f387bde3a14bba79e6ef17d303c52eb1c674fb45b89cdef28fee2e`. It is
+`evaluation/outputs/covariate_experiment.csv` (gitignored) from a run on 2026-12-09, with the three
+relative-error columns added at the end; its first 23 columns are byte-identical to the 2026-12-08
+copy (sha256 `f113fbec…`). Both runs used the committed store (`6cde32d4…`), enriched by `Processing/feature_engineering.py`
 (`feature_store_enriched.parquet` sha256 `978e6072af8ccdbe211e2053e5d085d5015a8c91ed0b09b0cecdd69dfd3b9b26`),
 in the locked environment (`uv.lock`, Python 3.14.0). It needs no workbooks and takes about half a
 minute:
@@ -134,7 +166,7 @@ minute:
 uv sync
 uv run python Processing/feature_engineering.py
 uv run python models/baselines/covariate_experiment.py
-shasum -a 256 evaluation/outputs/covariate_experiment.csv   # f113fbec…
+shasum -a 256 evaluation/outputs/covariate_experiment.csv   # 9363e996…
 ```
 
 Every figure in the tables above is the same in that run (test: SARIMA 3.21, weather 3.79, Sharks

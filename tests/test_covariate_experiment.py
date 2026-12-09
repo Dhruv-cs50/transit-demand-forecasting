@@ -33,6 +33,7 @@ from models.baselines.covariate_experiment import (  # noqa: E402
     decide_verdict,
     run_experiment,
     station_clustered_test,
+    station_relative_test,
 )
 
 
@@ -90,6 +91,48 @@ def test_clustered_test_known_values():
     assert per["d"].to_dict() == pytest.approx(_D_S)
     assert per.loc["A", "mae_control"] == pytest.approx(15.0)
     assert per.loc["A", "mae_arm"] == pytest.approx(5.0)
+
+
+# Per-station WAPE % of the same _CASES, by hand: 100 * sum|e| / sum(y).
+#   A: control 30/200 = 15,  arm 10/200 = 5      -> d = 10
+#   B: control  8/100 = 8,   arm 12/100 = 12     -> d = -4
+#   C: control 10/20  = 50,  arm  4/20  = 20     -> d = 30   (p50 -4 clipped to 0)
+#   D: control  6/60  = 10,  arm  2/60  = 3.33   -> d = 6.67
+#   E: control  4/40  = 10,  arm  4/40  = 10     -> d = 0
+_WAPE_CONTROL = {"A": 15.0, "B": 8.0, "C": 50.0, "D": 10.0, "E": 10.0}
+_WAPE_ARM = {"A": 5.0, "B": 12.0, "C": 20.0, "D": 100 * 2 / 60, "E": 10.0}
+
+
+def test_relative_test_known_values():
+    actual, control, arm = _frames()
+    res = station_relative_test(actual, control, arm)
+    assert res["n_stations"] == 5
+    assert res["wape_control"].to_dict() == pytest.approx(_WAPE_CONTROL)
+    assert res["wape_arm"].to_dict() == pytest.approx(_WAPE_ARM)
+    d = np.array([_WAPE_CONTROL[s] - _WAPE_ARM[s] for s in sorted(_WAPE_CONTROL)])
+    assert res["mean_d_pp"] == pytest.approx(d.mean())
+    assert res["t_p"] == pytest.approx(float(stats.ttest_1samp(d, 0).pvalue))
+    # Wilcoxon drops E (difference exactly 0) and ranks the other four.
+    assert res["wilcoxon_p"] == pytest.approx(float(stats.wilcoxon(d[d != 0]).pvalue))
+
+
+def test_relative_test_weighs_small_stations_like_big_ones():
+    # Big station: arm 10 riders better per month (1 % of 1000).
+    # Small station: arm 5 riders worse per month (50 % of 10).
+    # In riders the arm wins on average; in WAPE it loses.
+    months = _MONTHS
+    actual = pd.DataFrame({"timestamp": list(months) * 2, "station_id": ["BIG"] * 2 + ["SMALL"] * 2,
+                           "ridership": [1000.0, 1000.0, 10.0, 10.0]})
+    control = actual.drop(columns="ridership").assign(p50=[1020.0, 1020.0, 10.0, 10.0])
+    arm = actual.drop(columns="ridership").assign(p50=[1010.0, 1010.0, 15.0, 15.0])
+    assert station_clustered_test(actual, control, arm)["mean_d"] > 0
+    assert station_relative_test(actual, control, arm)["mean_d_pp"] < 0
+
+
+def test_relative_test_raises_on_incomplete_pairing():
+    actual, control, arm = _frames()
+    with pytest.raises(ValueError, match="pair"):
+        station_relative_test(actual, control, arm.iloc[1:])
 
 
 def test_clustered_test_ignores_row_order():
@@ -320,6 +363,10 @@ def test_run_experiment_end_to_end(tmp_path, monkeypatch):
         assert sharks["covariates"] == "hours_to_event"
         assert 0 <= sharks["clustered_p"] <= 1
         assert sharks["stations_arm_better"] + sharks["stations_control_better"] <= 3
+        # Post-hoc relative check: filled where the clustered test ran, else NaN.
+        assert np.isfinite(sharks["relative_mean_d_pp"])
+        assert 0 <= sharks["relative_t_p"] <= 1
+        assert np.isnan(ctl["relative_mean_d_pp"]) and np.isnan(ctl["relative_t_p"])
 
     for label, _ in ARMS[1:]:
         assert by.loc[("test", label), "verdict"] in (IMPROVES, NO_IMPROVEMENT, NOT_SCORED)
