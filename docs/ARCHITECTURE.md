@@ -189,6 +189,25 @@ Sharks data therefore cannot change a forecast; a new BART workbook can. The
 benchmarks, `export_website_data.py` and the website keep reading the committed
 `data/processed/feature_store.parquet` (through the enriched store built from it), not the cloud store.
 
+**Why a daily cloud ingest at all.** Since new weather and Sharks data cannot change a forecast,
+the daily job is not there to improve forecasts. The reasons given in
+[cloud-ingestion-design.md](cloud-ingestion-design.md) are:
+- it keeps the covariate columns complete for months BART adds later;
+- it means the API serves a store that was built, validated by the gate and published in the
+  cloud, and `/health` names that store;
+- it is the path a new BART month takes. Today the path is: upload the workbook by hand, the job
+  rebuilds and gates the store, and the API picks it up within 10 minutes. Each new closed month
+  of weather and Sharks data changes the job's inputs, so the rebuild, the gate, the publish
+  step and the API's store swap run about once a month, and are kept working rather than left
+  untested until a BART month arrives. Most daily runs find nothing new and stop early. If bart.gov ever stops answering automated downloads with HTTP 403, a BART fetcher
+  could be added to this job, and the rest of the path would not change.
+
+The cost is real, though small in money. The design estimates $0–0.30 a month (mostly free-tier
+Cloud Run runs, about 30 short no-op runs a month). The larger cost is complexity: a Cloud Run
+Job, Cloud Scheduler, a versioned bucket, three service accounts, the gate, and the code and
+tests for all of them. A simpler design would fit this project as it stands: add each month by
+hand, rebuild the feature store locally, and publish it (or redeploy the API) once a month.
+
 ## Artifact Contracts
 
 ### Feature Store Schema (minimum required columns)
