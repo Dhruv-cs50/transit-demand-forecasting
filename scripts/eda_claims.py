@@ -69,6 +69,9 @@ def checks(df: pd.DataFrame, split: dict) -> dict:
     monthly["rel"] = monthly["trips"] / monthly.groupby(monthly.index.year)["trips"].transform("mean")
     s["seasonal_index"] = {int(k): round(float(v), 3)
                            for k, v in monthly.groupby(monthly.index.month)["rel"].mean().items()}
+    jan = monthly[monthly.index.month == 1]["rel"]
+    s["january_ratio"] = {"by_year": {int(k.year): round(float(v), 3) for k, v in jan.items()},
+                          "mean": round(float(jan.mean()), 3), "median": round(float(jan.median()), 3)}
 
     w = win.sort_values(["station_id", "period"]).copy()
     w["last_year"] = w.groupby("station_id")["ridership"].shift(12)
@@ -125,6 +128,7 @@ def claim_table(s: dict, split: dict) -> str:
     sy = s["system_by_year_millions"]
     si = s["seasonal_index"]
     sm = s["station_mean"]
+    jr = s["january_ratio"]
     yoy = s["yoy"]
     rows = [
         ("Is the time range continuous and fully covered?",
@@ -157,7 +161,8 @@ def claim_table(s: dict, split: dict) -> str:
          "Growth may slow down or reverse after 2025.",
          "Keep the time split. Expect seasonal naive to forecast too low (negative bias)."),
         ("Is there a yearly pattern?",
-         f"Mean monthly trips relative to each year's average: January {si[1]}, October {si[10]}, "
+         f"Mean monthly trips relative to each year's average: January {si[1]} (mean of {len(jr['by_year'])} years; "
+         f"median {jr['median']}; by year {jr['by_year']}), October {si[10]}, "
          f"December {si[12]}",
          "A clear yearly pattern: January is the lowest month and October the highest.",
          "Only four years of history after the gap.",
