@@ -46,7 +46,7 @@ def test_yoy_is_this_month_minus_the_same_month_last_year():
     train, _ = pooled.window_frames(df, CFG, pooled.WINDOWS[0])
     logp = pooled.log_panel(train)
     g = pooled.yoy(logp)
-    jan23, jan22 = pd.Period("2023-01", "M"), pd.Period("2022-01", "M")
+    jan23 = pd.Period("2023-01", "M")
     a = df[df["station_id"] == "A"].set_index("timestamp")["ridership"]
     assert g.at["A", jan23] == pytest.approx(np.log(a["2023-01-01"]) - np.log(a["2022-01-01"]))
     assert g[[pd.Period(f"2022-{m:02d}", "M") for m in range(1, 13)]].isna().all().all()

@@ -27,7 +27,7 @@ from assistant.config import DISPLAY_TZ, Settings
 from assistant.fakes import FakeContext, FakeGemini, FakeRouting, fake_options
 from assistant.guardrails import RateLimiter, RoutingCache
 from assistant.service import Services, create_app, real_services
-from assistant.types import Alert, Context, FollowUp, OutOfScope, TripQuery
+from assistant.types import Context, FollowUp, TripQuery
 
 PT = ZoneInfo(DISPLAY_TZ)
 NOW = datetime(2026, 11, 10, 17, 30, tzinfo=PT)

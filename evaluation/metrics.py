@@ -563,7 +563,7 @@ def print_report(results: dict) -> None:
 
     if "per_station" in results and not results["per_station"].empty:
         df = results["per_station"]
-        print(f"\n🚉 Per-Station WAPE (5 best / 5 worst)")
+        print("\n🚉 Per-Station WAPE (5 best / 5 worst)")
         print("  BEST:")
         for _, row in df.head(5).iterrows():
             print(f"    {row['station_id']:10s}  WAPE={row['WAPE_%']:.1f}%")

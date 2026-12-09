@@ -70,7 +70,7 @@ sys.path.insert(0, str(ROOT))
 
 from evaluation.metrics import coverage  # noqa: E402
 from models.baselines import benchmarks  # noqa: E402
-from models.baselines.backtest_windows import PUBLISHED_WINDOW, WINDOWS, check_windows, window_frames  # noqa: E402
+from models.baselines.backtest_windows import WINDOWS, check_windows, window_frames  # noqa: E402
 
 # scripts/ is not a package, so load ets_baseline.py by path (it loads significance.py the same way).
 _spec = importlib.util.spec_from_file_location("ets_baseline", ROOT / "scripts" / "ets_baseline.py")

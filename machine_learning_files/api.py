@@ -540,7 +540,7 @@ if _FASTAPI_AVAILABLE:
             # Also CalibratorUnavailable (a RuntimeError): the config names a
             # calibration method but its saved calibrator is missing or stale.
             raise HTTPException(status_code=503, detail=str(e))
-        except Exception as e:
+        except Exception:
             log.exception("Forecast failed")
             raise HTTPException(status_code=500, detail="Internal forecast error")
 

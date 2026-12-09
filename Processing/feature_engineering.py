@@ -692,8 +692,6 @@ def build_features(
 # ── Standalone script ──────────────────────────────────────────────────────────
 
 def main():
-    import yaml
-
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -772,11 +770,11 @@ def main():
 
     # Print feature summary
     print(f"\n{'─'*60}")
-    print(f"Feature Engineering Summary")
+    print("Feature Engineering Summary")
     print(f"{'─'*60}")
     print(f"Input rows      : {len(df):,}")
     print(f"Output columns  : {len(df_enriched.columns)}")
-    print(f"\nFeature groups:")
+    print("\nFeature groups:")
     groups = {
         "Time":    [c for c in df_enriched.columns if any(x in c for x in ["hour", "day", "week", "month", "peak", "weekend", "holiday", "sin", "cos"])],
         "Weather": [c for c in df_enriched.columns if any(x in c for x in ["precip", "rain", "temp", "wind", "weather", "discomfort"])],
