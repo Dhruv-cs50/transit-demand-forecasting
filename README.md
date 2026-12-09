@@ -12,6 +12,7 @@ Google Cloud.
 | 🗺 **Live map demo** | https://cs-163-final-project-tra-f1136.web.app/transit-demo.html |
 | ⚡ **API playground** | https://cs-163-final-project-tra-f1136.web.app/api-demo.html |
 | 🔌 **Forecast API** | https://transit-api-308878596074.us-west2.run.app/docs |
+| 🧭 **Route assistant** | https://transit-assistant-308878596074.us-west2.run.app (`POST /chat`; see [docs/assistant.md](docs/assistant.md)) |
 
 ---
 
@@ -28,23 +29,26 @@ Reproduce the results the report relies on:
 
 ```bash
 uv sync
-uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # 605 passed, 2 skipped
+uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # 619 passed, 2 skipped (80 subtests)
 uv run python scripts/eda_claims.py            # docs/exploration/: claim table, summary, figures
 uv run python scripts/baseline_experiment.py   # experiments/E001-baseline-rule/: 10.75% vs 7.41% WAPE
+uv run python scripts/significance.py          # docs/significance.json: Wilcoxon tests, per-origin baselines
 ```
 
 Saved results: the leaderboard and three-origin comparison are in
-`website/data/model_comparison.json` and `website/data/backtest_windows.json`. EDA output is in
-`docs/exploration/`, and experiment E001 in `experiments/`. Data rules are in
+`website/data/model_comparison.json` and `website/data/backtest_windows.json`; the significance
+tests and the persistence baseline at all three origins are in `docs/significance.json`. EDA output
+is in `docs/exploration/`, and experiment E001 in `experiments/`. Data rules are in
 `docs/data-pipeline-checklist.md`, `data/README.md` and `data/MANIFEST.md`.
 
 ## Collaborators and AI use
 
 - **Dhruv Punit Shah**: author and owner of the project, its decisions and its results.
 - **Claude (Anthropic), through Claude Code**: AI collaborator. It helped plan, write and review
-  code, tests and documentation.
-- Every result is checked by automated tests and CI, by the publish gate and byte-identical rebuilds
-  of the published numbers, and by independent reviews and live checks of the deployed services.
+  code, tests and documentation; most of the tests were written with it.
+- Results are checked by automated tests and CI, by the publish gate, by rebuilds that reproduce
+  the published metrics, by review passes run in separate Claude sessions, and by live checks of
+  the deployed services.
 
 In December 2026 the commit history was rewritten to remove automated `Co-Authored-By` lines.
 Only commit messages changed; every file is identical. Commit IDs written in older documents refer
@@ -55,7 +59,9 @@ new one.
 
 Scored on **Jul–Dec 2025**, a holdout no model or setting was chosen on: 300
 station-months (50 stations × 6 months ahead), the same 300 for every model.
-WAPE is the main metric because stations differ in size by about 100×.
+WAPE is the main metric because stations differ in size by about 27× (mean
+monthly trips 2022–25, Embarcadero against Pittsburg Center;
+`docs/exploration/claims.md`).
 
 | Model | WAPE | MAE (trips/month) | P10–P90 coverage (target 80%) |
 | --- | ---: | ---: | ---: |
@@ -64,9 +70,13 @@ WAPE is the main metric because stations differ in size by about 100×.
 | Chronos-1 zero-shot (`chronos-t5-small`) | 9.70% | 9,321 | 84.7% |
 | Seasonal naive ("same month last year") | 10.75% | 10,333 | 83.7% |
 
-- **SARIMA is best on the test window.** It beats Prophet at 46 and seasonal
-  naive at 48 of 50 stations, and its error does not grow with the horizon
-  (2.6 / 2.5 / 3.3 / 3.5 / 4.4 / 2.9% for months 1–6).
+- **SARIMA is best on the test window.** It beats Prophet at 46, persistence at
+  48 and seasonal naive at 48 of 50 stations. Against Prophet, a two-sided
+  Wilcoxon signed-rank test with the station as the unit (n = 50) gives
+  p = 3.0e-13; the row-level test (n = 300 dependent station-months) gives
+  8.0e-21 and overstates the evidence. See `docs/significance.json`.
+- **No clear growth of error with the horizon** on this one window: under 4.5%
+  at every step (2.6 / 2.5 / 3.3 / 3.5 / 4.4 / 2.9% for months 1–6).
 - **All four models, three half-years.** Each model refit at each origin and
   scored on the same 300 station-months (WAPE, lower is better):
 
@@ -76,11 +86,18 @@ WAPE is the main metric because stations differ in size by about 100×.
   | Prophet | **5.36%** | 4.58% | 5.75% |
   | Chronos-1 zero-shot | 8.92% | 9.60% | 9.70% |
   | Seasonal naive | 6.62% | 8.17% | 10.75% |
+  | Persistence ² | 9.06% | 13.93% | 7.41% |
 
   ¹ Prophet's Fourier order and SARIMA's airline order were both chosen by
   looking at Jul–Dec 2024, so it is not a clean holdout. SARIMA has the lowest
-  WAPE on both clean windows; Prophet edges it on the tuned one.
-- **Read it as 3–6%, not 3%.** 3.21% is SARIMA's best of the three half-years.
+  WAPE on both untuned windows; Prophet edges it on the tuned one. On Jan–Jun
+  2025 SARIMA (4.27%) beats Prophet (4.58%) at only 25 of 50 stations.
+
+  ² The last observed month carried forward, computed from the actuals by
+  `scripts/significance.py`. Which simple rule is better depends on the
+  forecast origin: seasonal naive from Jun 2024 and Dec 2024, persistence from
+  Jun 2025.
+- **Read it as 3–6.4%, not 3%.** 3.21% is SARIMA's best of the three half-years.
 - **A small statistical model beat a foundation model.** With about 40 monthly
   points per station and strong yearly seasonality, the "airline" SARIMA
   (one trend difference, one seasonal difference, two parameters) outperforms
@@ -110,11 +127,13 @@ superseded figures: [docs/results.md](docs/results.md).
 - **Covariates:** Open-Meteo weather (hourly, aggregated to months) and San Jose
   Sharks home games (NHL API), joined by month. Months no archive covers are
   stored as unknown, not as zero.
-- **What the data shows** (from the EDA notebook,
-  `transit_eda/notebooks/eda_complete.ipynb`): ridership is still recovering —
-  yearly totals were 35.0%, 40.5%, 43.1% and 47.3% of 2019 for 2022–2025 — and
-  demand is concentrated: Embarcadero, Powell and Montgomery lead, and the four
-  busiest stations carry 29.2% of all 2022–25 trips.
+- **What the data shows** (`uv run python scripts/eda_claims.py`, which writes
+  `docs/exploration/`): ridership is still recovering — yearly totals were
+  35.0%, 40.5%, 43.1% and 47.3% of 2019 for 2022–2025 — and demand is
+  concentrated: Embarcadero, Powell and Montgomery lead, and the four busiest
+  stations carry 29.2% of all 2022–25 trips (the five busiest 32.7%). The
+  original notebook, `transit_eda/notebooks/eda_complete.ipynb`, needs Jupyter
+  and IPython, which the locked environment does not include.
 
 bart.gov blocks automated downloads (HTTP 403), so the BART workbooks are
 downloaded by hand; their hashes are pinned in [data/MANIFEST.md](data/MANIFEST.md).
@@ -220,43 +239,76 @@ The data plan (what is committed, where raw data and credentials are kept) is in
 Reproduce the leaderboard from the committed feature store:
 
 ```bash
-python Processing/feature_engineering.py      # enriched store + splits
-python models/baselines/benchmarks.py         # 4 models -> evaluation/outputs/
-python scripts/export_website_data.py --feature-store data/processed/feature_store_enriched.parquet
+uv run python Processing/feature_engineering.py      # enriched store + splits
+uv run python models/baselines/benchmarks.py         # 4 models -> evaluation/outputs/ (about 8 min)
+uv run python models/baselines/backtest_windows.py   # 4 models x 3 origins -> evaluation/outputs/
+uv run python scripts/export_website_data.py --feature-store data/processed/feature_store_enriched.parquet
+uv run python scripts/significance.py                # docs/significance.json from website/data
 ```
 
-`benchmarks.py` writes `evaluation/outputs/benchmark_leaderboard.csv`; the export
-regenerates `website/data/*.json`, which should come out byte-identical to the
-committed files. The export is all-or-nothing: if any file fails, none is
+The first Chronos-1 run downloads the `amazon/chronos-t5-small` weights from Hugging Face into
+the local Hugging Face cache, so it needs network access once.
+
+`benchmarks.py` writes `evaluation/outputs/benchmark_leaderboard.csv`.
+`backtest_windows.py` checks its Jul–Dec 2025 rows against that leaderboard and writes
+`evaluation/outputs/backtest_windows.csv`. The export reads both and regenerates
+`website/data/*.json`. Every metric should match the committed files exactly. One small caveat:
+in `forecasts_sarima.json`, up to six Orinda rows can differ by ±1 trip between fits, with metrics
+still identical to two decimals. The export is all-or-nothing: if any file fails, none is
 replaced. Rebuilding the feature store itself needs the raw BART workbooks
 (`machine_learning_files/bart_od_from_xlsx.py`, then `merge_pipeline.py`; see
-[data/MANIFEST.md](data/MANIFEST.md)). `scripts/run_pipeline.sh` runs the whole
-chain, including the standalone model scripts.
+[data/MANIFEST.md](data/MANIFEST.md)).
 
-Tests (CI runs the same on every push, see `.github/workflows/ci.yml`):
+Tests:
 
 ```bash
-python -m pytest --ignore=tests/test_api.py   # pipeline, models, ingest, export
+uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # pipeline, models, ingest, export
 ```
 
-The API and its tests run on Python 3.11 with `Dockerfile.api`'s pins; see
-[docs/api.md](docs/api.md#run-and-test-locally).
+CI (`.github/workflows/ci.yml`) runs this same command on Python 3.14, installing
+`requirements-lock.txt` with pip. It runs the two excluded suites in separate Python 3.11
+jobs:
+- `tests/test_api.py` with `Dockerfile.api`'s pins; see
+  [docs/api.md](docs/api.md#run-and-test-locally);
+- `tests/assistant` with the route assistant's pins; see [Route assistant](#route-assistant)
+  below.
+
+## Route assistant
+
+A trip planner for BART, VTA and Caltrain riders: "Mountain View Caltrain to SAP Center
+tonight". It runs as its own Cloud Run service at
+https://transit-assistant-308878596074.us-west2.run.app (`POST /chat`, streamed NDJSON) and
+uses Gemini, Google Routes and the same station data as the forecasts. Code is in `assistant/`,
+and the scripted live evaluation is in `eval/`. Deployment, limits (10 questions an hour per
+address) and the saved evaluation are in [docs/assistant.md](docs/assistant.md).
+
+Its tests need Python 3.11 and the assistant's own pins, as in CI:
+
+```bash
+python3.11 -m venv .venv311
+.venv311/bin/python -m pip install -r assistant/requirements.txt -r assistant/requirements-dev.txt
+.venv311/bin/python -m pytest tests/assistant -q   # 492 passed
+```
 
 ## Repository layout
 
 ```text
+assistant/               route assistant service (Cloud Run, Python 3.11)
 configs/                 model.yaml (splits, horizon, quantiles), ingest.yaml (cloud job), sources.yaml
 data/                    MANIFEST.md, processed/feature_store.parquet (committed)
+eval/                    live evaluation of the route assistant (questions, runner, saved results)
+experiments/             experiment E001 (seasonal naive vs persistence) and records.csv
 machine_learning_files/  ingestion, merge pipeline, FastAPI service, cloud ingest job + gate
 Processing/              feature engineering
-models/baselines/        SARIMA, Prophet, seasonal naive, benchmark runner, covariate experiment
+models/baselines/        SARIMA, Prophet, seasonal naive, benchmark runner, backtest windows, covariate experiment
 models/chronos2/         Chronos-1 zero-shot prediction
 evaluation/              metrics, interval calibration, data validation
-scripts/                 website export, pipeline runner, live cloud smoke test
+scripts/                 website export, EDA claims, E001, significance tests, live cloud smoke test
 website/                 static site, map demo, API playground
-transit_eda/             EDA notebook (legacy/ holds a superseded script)
-tests/                   pytest suite
+transit_eda/             EDA notebook and legacy CSVs (see data/README.md; legacy/ holds a superseded script)
+tests/                   pytest suite (tests/assistant runs on Python 3.11)
 docs/                    results, deployment, API, design and audit documents
+updates/                 dated progress notes, June–October 2026
 ```
 
 ## Documentation
