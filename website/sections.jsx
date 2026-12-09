@@ -214,7 +214,7 @@ const Method = () => {
       head:'Monthly BART ridership, joined with weather and a Sharks schedule.',
       bullets:[
         "Ridership: BART's public ridership reports (bart.gov workbooks, 2019 + 2022–2025; none published for 2020–21), downloaded by hand because bart.gov blocks automated downloads.",
-        'Open-Meteo weather, aggregated to months, covers every month in the store. The Sharks home-game schedule starts in September 2019, so January–May 2019 games are missing.',
+        'Open-Meteo weather, aggregated to months, covers every month in the store. The Sharks home-game schedule starts in September 2019, so January–August 2019 have no game data and are stored as unknown.',
       ],
       flow,
       details:'A daily Cloud Run job, triggered by Cloud Scheduler, fetches the weather and the schedule into Cloud Storage and rebuilds the station-month feature store (Parquet) from the files in the bucket. It publishes the store only if all 10 checks pass — among them that ridership matches the committed store exactly and that the SARIMA backtest reproduces its published score.' },
