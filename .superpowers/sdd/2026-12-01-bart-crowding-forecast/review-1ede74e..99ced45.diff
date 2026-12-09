@@ -1,0 +1,65 @@
+# Review package: 1ede74e..HEAD
+
+## Commits
+99ced45 docs(crowding): say which tables History matches the old results for
+
+## Files changed
+ crowding/source.py | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+## Diff
+diff --git a/crowding/source.py b/crowding/source.py
+index d52647b..8fb785a 100644
+--- a/crowding/source.py
++++ b/crowding/source.py
+@@ -543,21 +543,23 @@ def _riders_by_day(trips: pd.DataFrame) -> pd.DataFrame:
+ 
+ 
+ @dataclass(frozen=True, eq=False)
+ class History:
+     """Ridership as known at a cutoff. Create it with `History.until`.
+ 
+     Later rows and the open day are filtered out while the files are read, so this
+     object never holds them. It keeps no path, so it cannot read more later.
+ 
+     Each month is kept packed (see `_pack`), and `trips` unpacks only the rows asked for.
+-    Results are the same as joining every month into one table, as this used to do.
++    For tables from `normalise`, results are the same as joining every month into one
++    table, as this used to do. Others can differ: `-0.0` riders come back as `0.0`, and
++    errors from adding up daily riders are raised by `until`.
+     """
+     cutoff: date
+     last_full_day: date
+     _first_day: date = field(repr=False)
+     _months: tuple[pd.DataFrame, ...] = field(repr=False)   # packed, in month order
+     _empty: pd.DataFrame = field(repr=False)    # no rows, with the joined table's types
+     _daily: pd.DataFrame = field(repr=False)    # `_riders_by_day` of each month, joined
+ 
+     @classmethod
+     def until(cls, root: Path, cutoff: date) -> History:
+@@ -590,22 +592,23 @@ class History:
+         # One month is unpacked at a time. `del` frees it before the next one is read.
+         packed, empty, daily = [], [], []
+         for month in months:
+             trips = _with_trip_types(pd.read_parquet(root / "trips" / f"{month}.parquet",
+                                                      columns=TRIP_COLUMNS, filters=filters))
+             packed.append(_pack(trips))
+             daily.append(_riders_by_day(trips))
+             del trips
+             # No rows, from the packed month: a file's own category lists can't come along.
+             empty.append(_unpack(packed[-1], np.zeros(len(packed[-1]), dtype=bool)))
+-            # Arrow keeps freed read buffers for reuse. Over 12 made-up months that came to
+-            # about 100 MB more footprint, and it kept growing with each month.
++            # Arrow keeps freed read buffers for reuse. On 12 made-up months, releasing them
++            # lowered the peak footprint from 522 to 480 MB, and the footprint after `until`
++            # from 499 to 389-398 MB. No test checks this.
+             pa.default_memory_pool().release_unused()
+         # Joining the months used to give every column one type for all of them.
+         joined = pd.concat(empty, ignore_index=True)
+         for i, template in enumerate(empty):
+             if template["riders"].dtype != joined["riders"].dtype:
+                 # Sum this month's riders in the joined type, as before. Rare: `normalise`
+                 # always gives int64.
+                 rows = _unpack(packed[i], np.ones(len(packed[i]), dtype=bool))
+                 rows["riders"] = pd.concat([joined["riders"], rows["riders"]],
+                                            ignore_index=True)

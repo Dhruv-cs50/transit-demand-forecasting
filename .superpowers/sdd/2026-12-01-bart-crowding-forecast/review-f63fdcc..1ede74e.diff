@@ -1,0 +1,704 @@
+# Review package: f63fdcc..HEAD
+
+## Commits
+1ede74e perf(crowding): give Arrow's freed read buffers back after each month
+6e111bc feat(crowding): keep History's months in a compact form
+
+## Files changed
+ crowding/source.py              |  86 ++++++++++--
+ tests/crowding_old_history.py   | 108 ++++++++++++++
+ tests/test_crowding_sections.py |  23 +++
+ tests/test_crowding_source.py   | 301 ++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 508 insertions(+), 10 deletions(-)
+
+## Diff
+diff --git a/crowding/source.py b/crowding/source.py
+index 2b7ebce..d52647b 100644
+--- a/crowding/source.py
++++ b/crowding/source.py
+@@ -1,17 +1,18 @@
+ """Check BART's hourly files, store them by service month, and read them back without leaks.
+ 
+ The raw format is an assumption (configs/crowding.yaml, source_contract).
+ Raw file -> `normalise` -> `combine` -> `write_months` -> `History`.
+ 
+ For the full data, use `combine_and_write` instead of `combine` and `write_months`.
+-It gives the same results but holds only one yearly table at a time.
++For tables from `normalise`, it gives the same results but holds only one yearly table
++at a time.
+ 
+ Model code must read ridership only through `History`.
+ 
+ Trip frames have TRIP_COLUMNS. Dates are midnight datetime64[us]. Stations are
+ two-letter codes in one fixed category type, which keeps millions of rows small.
+ """
+ from __future__ import annotations
+ 
+ import gzip
+ import hashlib
+@@ -503,31 +504,67 @@ def station_days(trips: pd.DataFrame, days: list[date]) -> pd.DataFrame:
+     return totals.reindex(every, fill_value=0).reset_index()
+ 
+ 
+ # --- History -----------------------------------------------------------------
+ 
+ 
+ def _days_between(first: date, last: date) -> list[date]:
+     return [first + timedelta(days=i) for i in range((last - first).days + 1)]
+ 
+ 
++_STATION_COLUMNS = ("origin", "destination")
++
++
++def _pack(trips: pd.DataFrame) -> pd.DataFrame:
++    """Store every column as a category: about 7 bytes a row instead of 34.
++
++    Pass only rows that are already filtered. The categories are built from them, so they
++    can't hold later values. The station columns already have the fixed STATION_DTYPE.
++    """
++    return pd.DataFrame({
++        column: trips[column].array if column in _STATION_COLUMNS
++        else pd.Categorical(trips[column]).remove_unused_categories()
++        for column in TRIP_COLUMNS})
++
++
++def _unpack(month: pd.DataFrame, rows: np.ndarray) -> pd.DataFrame:
++    """These rows (a boolean mask) of a packed month, with the types they were read with."""
++    out = {}
++    for column in TRIP_COLUMNS:
++        values = month[column].array[rows]
++        out[column] = values if column in _STATION_COLUMNS else values.astype(
++            values.categories.dtype)
++    return pd.DataFrame(out)
++
++
++def _riders_by_day(trips: pd.DataFrame) -> pd.DataFrame:
++    """Riders by service date and origin: all that `station_days` needs."""
++    return (trips.groupby(["service_date", "origin"], observed=True)["riders"].sum()
++            .reset_index())
++
++
+ @dataclass(frozen=True, eq=False)
+ class History:
+     """Ridership as known at a cutoff. Create it with `History.until`.
+ 
+     Later rows and the open day are filtered out while the files are read, so this
+     object never holds them. It keeps no path, so it cannot read more later.
++
++    Each month is kept packed (see `_pack`), and `trips` unpacks only the rows asked for.
++    Results are the same as joining every month into one table, as this used to do.
+     """
+     cutoff: date
+     last_full_day: date
+     _first_day: date = field(repr=False)
+-    _trips: pd.DataFrame = field(repr=False)
++    _months: tuple[pd.DataFrame, ...] = field(repr=False)   # packed, in month order
++    _empty: pd.DataFrame = field(repr=False)    # no rows, with the joined table's types
++    _daily: pd.DataFrame = field(repr=False)    # `_riders_by_day` of each month, joined
+ 
+     @classmethod
+     def until(cls, root: Path, cutoff: date) -> History:
+         root = Path(root)
+         meta = _read_meta(root)
+         if meta is None:
+             raise SourceError(f"meta {root / 'meta.json'} does not exist")
+         stored = sorted(p.stem for p in (root / "trips").glob(
+             "[0-9][0-9][0-9][0-9]-[0-9][0-9].parquet"))
+         last_month = f"{cutoff:%Y-%m}"
+@@ -543,41 +580,70 @@ class History:
+         if meta["date_meaning"] == "calendar":
+             # Only the cutoff's own month may have an open last day.
+             still_open = [m for m in months[:-1] if meta["last_day_complete"].get(m) is not True]
+             if still_open:
+                 raise SourceError(f"open_day {', '.join(still_open)}: last day is not known to "
+                                   "be complete; combine the yearly files before writing months")
+             # The cutoff day's 12-3 AM trips are dated the next day, so it is still open.
+             last_full_day = cutoff - timedelta(days=1)
+             filters.append(("calendar_date", "<=", pd.Timestamp(cutoff)))
+         filters.append(("service_date", "<=", pd.Timestamp(last_full_day)))
+-        trips = pd.concat(
+-            [_with_trip_types(pd.read_parquet(root / "trips" / f"{month}.parquet",
+-                                              columns=TRIP_COLUMNS, filters=filters))
+-             for month in months], ignore_index=True)
+-        return cls(cutoff, last_full_day, month_days(months[0])[0], trips)
++        # One month is unpacked at a time. `del` frees it before the next one is read.
++        packed, empty, daily = [], [], []
++        for month in months:
++            trips = _with_trip_types(pd.read_parquet(root / "trips" / f"{month}.parquet",
++                                                     columns=TRIP_COLUMNS, filters=filters))
++            packed.append(_pack(trips))
++            daily.append(_riders_by_day(trips))
++            del trips
++            # No rows, from the packed month: a file's own category lists can't come along.
++            empty.append(_unpack(packed[-1], np.zeros(len(packed[-1]), dtype=bool)))
++            # Arrow keeps freed read buffers for reuse. Over 12 made-up months that came to
++            # about 100 MB more footprint, and it kept growing with each month.
++            pa.default_memory_pool().release_unused()
++        # Joining the months used to give every column one type for all of them.
++        joined = pd.concat(empty, ignore_index=True)
++        for i, template in enumerate(empty):
++            if template["riders"].dtype != joined["riders"].dtype:
++                # Sum this month's riders in the joined type, as before. Rare: `normalise`
++                # always gives int64.
++                rows = _unpack(packed[i], np.ones(len(packed[i]), dtype=bool))
++                rows["riders"] = pd.concat([joined["riders"], rows["riders"]],
++                                           ignore_index=True)
++                daily[i] = _riders_by_day(rows)
++                del rows
++        return cls(cutoff, last_full_day, month_days(months[0])[0], tuple(packed), joined,
++                   pd.concat(daily, ignore_index=True))
+ 
+     @property
+     def first_day(self) -> date:
+         """The first stored service day."""
+         return self._first_day
+ 
+     def trips(self, start: date, end: date) -> pd.DataFrame:
+         """Trips on service days from `start` to `end`, inclusive, without the open day."""
+         if max(start, end) > self.cutoff:
+             raise LeakError(f"asked for {start} to {end}, but the cutoff is {self.cutoff}")
+-        wanted = self._trips["service_date"].between(pd.Timestamp(start), pd.Timestamp(end))
+-        return self._trips[wanted].reset_index(drop=True)
++        parts = []
++        for month in self._months:
++            # By the dates in the month, not its file name: a file can hold any month's rows.
++            days = month["service_date"].array
++            wanted = np.flatnonzero((days.categories >= pd.Timestamp(start))
++                                    & (days.categories <= pd.Timestamp(end)))
++            if len(wanted):
++                parts.append(_unpack(month, np.isin(days.codes, wanted)))
++        # Always join with `_empty`, so every column gets the type it had in the joined table.
++        return pd.concat([self._empty, *parts], ignore_index=True)
+ 
+     def station_days(self) -> pd.DataFrame:
+         """Station-day riders from the first stored day to `last_full_day`."""
+-        return station_days(self._trips, _days_between(self._first_day, self.last_full_day))
++        return station_days(self._daily, _days_between(self._first_day, self.last_full_day))
+ 
+     def complete_weeks(self, n: int) -> list[date]:
+         """Every day in the last `n` full Monday-Sunday weeks, oldest first."""
+         if n < 1:
+             raise ValueError(f"n must be at least 1, got {n}")
+         sunday = self.last_full_day - timedelta(days=(self.last_full_day.weekday() + 1) % 7)
+         monday = sunday - timedelta(days=7 * n - 1)
+         if monday < self._first_day:
+             raise ValueError(f"fewer than {n} complete weeks between {self._first_day} "
+                              f"and {self.last_full_day}")
+diff --git a/tests/crowding_old_history.py b/tests/crowding_old_history.py
+new file mode 100644
+index 0000000..ba2dfd1
+--- /dev/null
++++ b/tests/crowding_old_history.py
+@@ -0,0 +1,108 @@
++"""A copy of `History` as it was before S12-05c, for comparisons only.
++
++It holds every month as one big table. The tests check that the compact `History` gives
++exactly the same results. Nothing outside the tests may use this.
++"""
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from datetime import date, timedelta
++from pathlib import Path
++
++import pandas as pd
++
++from crowding.contract import month_days
++from crowding.source import (
++    TRIP_COLUMNS,
++    LeakError,
++    SourceError,
++    _read_meta,
++    _with_trip_types,
++    station_days,
++)
++
++
++def _days_between(first: date, last: date) -> list[date]:
++    return [first + timedelta(days=i) for i in range((last - first).days + 1)]
++
++
++@dataclass(frozen=True, eq=False)
++class OldHistory:
++    cutoff: date
++    last_full_day: date
++    _first_day: date = field(repr=False)
++    _trips: pd.DataFrame = field(repr=False)
++
++    @classmethod
++    def until(cls, root: Path, cutoff: date) -> OldHistory:
++        root = Path(root)
++        meta = _read_meta(root)
++        if meta is None:
++            raise SourceError(f"meta {root / 'meta.json'} does not exist")
++        stored = sorted(p.stem for p in (root / "trips").glob(
++            "[0-9][0-9][0-9][0-9]-[0-9][0-9].parquet"))
++        last_month = f"{cutoff:%Y-%m}"
++        if not stored or last_month < stored[0]:
++            raise SourceError(f"missing_month no stored months up to {last_month}")
++        months = [str(m) for m in pd.period_range(stored[0], last_month, freq="M")]
++        missing = sorted(set(months) - set(stored))
++        if missing:
++            raise SourceError(f"missing_month {', '.join(missing)}")
++
++        last_full_day = cutoff
++        filters = []
++        if meta["date_meaning"] == "calendar":
++            still_open = [m for m in months[:-1] if meta["last_day_complete"].get(m) is not True]
++            if still_open:
++                raise SourceError(f"open_day {', '.join(still_open)}: last day is not known to "
++                                  "be complete; combine the yearly files before writing months")
++            last_full_day = cutoff - timedelta(days=1)
++            filters.append(("calendar_date", "<=", pd.Timestamp(cutoff)))
++        filters.append(("service_date", "<=", pd.Timestamp(last_full_day)))
++        trips = pd.concat(
++            [_with_trip_types(pd.read_parquet(root / "trips" / f"{month}.parquet",
++                                              columns=TRIP_COLUMNS, filters=filters))
++             for month in months], ignore_index=True)
++        return cls(cutoff, last_full_day, month_days(months[0])[0], trips)
++
++    @property
++    def first_day(self) -> date:
++        return self._first_day
++
++    def trips(self, start: date, end: date) -> pd.DataFrame:
++        if max(start, end) > self.cutoff:
++            raise LeakError(f"asked for {start} to {end}, but the cutoff is {self.cutoff}")
++        wanted = self._trips["service_date"].between(pd.Timestamp(start), pd.Timestamp(end))
++        return self._trips[wanted].reset_index(drop=True)
++
++    def station_days(self) -> pd.DataFrame:
++        return station_days(self._trips, _days_between(self._first_day, self.last_full_day))
++
++    def complete_weeks(self, n: int) -> list[date]:
++        if n < 1:
++            raise ValueError(f"n must be at least 1, got {n}")
++        sunday = self.last_full_day - timedelta(days=(self.last_full_day.weekday() + 1) % 7)
++        monday = sunday - timedelta(days=7 * n - 1)
++        if monday < self._first_day:
++            raise ValueError(f"fewer than {n} complete weeks between {self._first_day} "
++                             f"and {self.last_full_day}")
++        return _days_between(monday, sunday)
++
++
++def assert_same_table(got: pd.DataFrame, want: pd.DataFrame) -> None:
++    """Exactly equal: rows, order, index, types, categories and their order, and bytes."""
++    pd.testing.assert_frame_equal(got, want, check_exact=True, check_index_type=True,
++                                  check_column_type=True, check_categorical=True,
++                                  check_flags=True)
++    assert type(got.index) is type(want.index) and got.index.equals(want.index)
++    assert list(got.columns) == list(want.columns)
++    assert list(got.dtypes) == list(want.dtypes)
++    assert got.attrs == want.attrs == {}
++    for column in want:
++        if isinstance(want[column].dtype, pd.CategoricalDtype):
++            assert got[column].cat.categories.equals(want[column].cat.categories)
++            assert got[column].cat.categories.dtype == want[column].cat.categories.dtype
++            assert got[column].cat.ordered == want[column].cat.ordered
++        values = [table[column].to_numpy() for table in (got, want)]
++        if values[1].dtype.kind in "biufmM":   # bit for bit, so -0.0 and NaN show too
++            assert values[0].tobytes() == values[1].tobytes(), column
+diff --git a/tests/test_crowding_sections.py b/tests/test_crowding_sections.py
+index 6dffb8c..0e0deb4 100644
+--- a/tests/test_crowding_sections.py
++++ b/tests/test_crowding_sections.py
+@@ -4,20 +4,21 @@ import math
+ import pickle
+ import random
+ from collections import defaultdict
+ from dataclasses import replace
+ from datetime import date, timedelta
+ from pathlib import Path
+ 
+ import numpy as np
+ import pandas as pd
+ import pytest
++from crowding_old_history import OldHistory, assert_same_table
+ 
+ from crowding import sections as sections_module
+ from crowding import stations as stations_module
+ from crowding.contract import cutoff_for, day_type, load_config, month_days
+ from crowding.network import DAY_TYPES, NoPath, assign, load_network
+ from crowding.sections import (
+     NoShares,
+     UnassignedRiders,
+     baseline_sections,
+     reconstruct,
+@@ -707,10 +708,32 @@ def test_nothing_after_the_cutoff_changes_any_result(tmp_path):
+ 
+     def assert_unchanged():
+         for got, want in zip(everything(root), before, strict=True):
+             assert len(want)
+             pd.testing.assert_frame_equal(got, want, check_exact=True)
+ 
+     assert_unchanged()
+     for month in ("2026-10", "2026-11", "2026-12"):
+         (root / "trips" / f"{month}.parquet").unlink()
+     assert_unchanged()
++
++
++def test_forecasts_and_baselines_match_the_old_history(tmp_path):
++    """The compact History gives exactly the results that one big table gave."""
++    root = write_root(tmp_path / "root", ROWS)
++    sarima = next(spec for spec in candidates(CFG) if spec.kind == "sarima")
++    short = {**CFG, "history_start": "2026-07-01"}   # a shorter fit, to keep this fast
++    results = []
++    for cls in (History, OldHistory):
++        h = cls.until(root, CUTOFF)
++        share_rows = [shares(h, weeks, alpha, CFG) for weeks, alpha in ((1, 0), (4, 1), (8, 0.25))]
++        stations = forecast_stations(h, DAYS, sarima, short)
++        forecast = section_forecast(stations.rows, share_rows[1], NETWORK, CFG)
++        results.append([
++            *share_rows, stations.rows, pd.Series(stations.warnings).to_frame(), forecast.sections,
++            pd.DataFrame({"same_station": [forecast.same_station],
++                          "clamped": [forecast.clamped], "unassigned": [forecast.unassigned]}),
++            *(baseline_stations(h, DAYS, n, CFG) for n in (4, 8)),
++            *(baseline_sections(h, DAYS, n, NETWORK, CFG) for n in (4, 8))])
++    for got, want in zip(*results, strict=True):
++        assert len(want)
++        assert_same_table(got, want)
+diff --git a/tests/test_crowding_source.py b/tests/test_crowding_source.py
+index 3a4e0ad..8efd538 100644
+--- a/tests/test_crowding_source.py
++++ b/tests/test_crowding_source.py
+@@ -4,28 +4,30 @@ import gc
+ import gzip
+ import hashlib
+ import json
+ import logging
+ import shutil
+ import stat
+ import sys
+ import tempfile
+ import traceback
+ import tracemalloc
++import types
+ import weakref
+ from datetime import date, timedelta
+ from pathlib import Path
+ 
+ import numpy as np
+ import pandas as pd
+ import pyarrow.parquet as pq
+ import pytest
++from crowding_old_history import OldHistory, assert_same_table
+ 
+ from crowding import source
+ from crowding.contract import load_config, service_slot
+ from crowding.source import (
+     History,
+     LeakError,
+     SourceError,
+     combine,
+     normalise,
+     station_days,
+@@ -1320,10 +1322,309 @@ def test_complete_weeks_end_by_the_last_full_day(root):
+     assert max(History.until(root, date(2026, 11, 1)).complete_weeks(1)) == date(2026, 10, 25)
+     assert max(History.until(root, date(2026, 11, 2)).complete_weeks(1)) == date(2026, 11, 1)
+ 
+ 
+ def test_complete_weeks_needs_enough_history(root):
+     h = History.until(root, date(2026, 10, 31))   # August 1 was a Saturday
+     assert h.complete_weeks(12)[0] == date(2026, 8, 3)
+     for n in (13, 0, -1):
+         with pytest.raises(ValueError):
+             h.complete_weeks(n)
++
++
++# --- The compact History matches the old one -----------------------------------
++
++
++def random_trips(first, last, seed, per_day=30, riders="small", stations=CODES):
++    """Made-up trips (COLUMNS) on every service day, with no repeated keys."""
++    rng = np.random.default_rng(seed)
++    days = pd.date_range(first, last, unit="us").to_numpy()
++    n = len(days) * per_day
++    if riders == "large":       # too big for a float to hold exactly
++        values = rng.integers(10**14, 10**15, n)
++        values[::7] = 2**53 + 1
++    elif riders == "distinct":  # more than int16 category codes can number
++        values = rng.permutation(n).astype("int64") * 3 + 1
++    else:
++        values = rng.integers(0, 40, n)
++    trips = pd.DataFrame({
++        "service_date": np.repeat(days, per_day),
++        "origin": pd.Categorical(rng.choice(stations, n), dtype=source.STATION_DTYPE),
++        "destination": pd.Categorical(rng.choice(stations, n), dtype=source.STATION_DTYPE),
++        "service_hour": rng.integers(3, 27, n),
++        "riders": values})
++    trips = trips.drop_duplicates(["service_date", "service_hour", "origin", "destination"])
++    trips["calendar_date"] = trips.service_date + pd.to_timedelta(trips.service_hour // 24,
++                                                                  unit="D")
++    return trips[COLUMNS].reset_index(drop=True)
++
++
++def made_root(path, meaning):
++    """August to November 2026, plus December 1 so November is complete.
++
++    Every month has different rider values: September's are too big for a float, and
++    October has over 32,767 of them.
++    """
++    trips = pd.concat([
++        random_trips(date(2026, 8, 1), date(2026, 8, 31), 1),
++        random_trips(date(2026, 9, 1), date(2026, 9, 30), 2, riders="large"),
++        random_trips(date(2026, 10, 1), date(2026, 10, 31), 3, per_day=1200, riders="distinct"),
++        random_trips(date(2026, 11, 1), date(2026, 12, 1), 4, stations=["EM", "MT", "12"])],
++        ignore_index=True)
++    write_months(trips, path, date_meaning=meaning)
++    return path
++
++
++def variants(base, tmp_path):
++    """The made-up root, and copies with misfiled months or different types."""
++    roots = {"plain": base}
++    for name, source_month, target_month in [("later_as_earlier", "2026-11", "2026-09"),
++                                             ("earlier_twice", "2026-08", "2026-09")]:
++        roots[name] = shutil.copytree(base, tmp_path / name)
++        shutil.copy(base / "trips" / f"{source_month}.parquet",
++                    roots[name] / "trips" / f"{target_month}.parquet")
++    # Float riders and int32 hours in August: today's table turns every month's riders
++    # into floats, so September's big riders are summed as floats too.
++    roots["mixed_types"] = shutil.copytree(base, tmp_path / "mixed_types")
++    path = roots["mixed_types"] / "trips" / "2026-08.parquet"
++    august = pd.read_parquet(path)
++    august.assign(riders=august.riders / 2, service_hour=august.service_hour.astype("int32")
++                  ).to_parquet(path, index=False)
++    return roots
++
++
++def ranges_to_read(h):
++    first, cutoff, last = h.first_day, h.cutoff, h.last_full_day
++    spans = [(date(2000, 1, 1), cutoff), (first, last), (first, first), (last, last),
++             (cutoff, cutoff), (last, cutoff), (date(2000, 1, 1), date(2000, 1, 9)),
++             (first + timedelta(days=5), first),                       # empty: start > end
++             (date(2026, 9, 30), date(2026, 10, 1)), (date(2026, 10, 1), date(2026, 10, 1)),
++             (date(2026, 8, 3), date(2026, 10, 20)), (date(2026, 9, 1), date(2026, 9, 30))]
++    return ([span for span in spans if max(span) <= cutoff]
++            + [(cutoff, cutoff + timedelta(days=1)), (cutoff + timedelta(days=40),) * 2])
++
++
++def assert_same_result(new, old):
++    """Run both, and check they give the same table, value or error."""
++    try:
++        want = old()
++    except Exception as error:
++        with pytest.raises(type(error)) as caught:
++            new()
++        assert str(caught.value) == str(error)
++        return
++    got = new()
++    if isinstance(want, pd.DataFrame):
++        assert_same_table(got, want)
++    else:
++        assert got == want
++
++
++def assert_same_history(root, cutoff):
++    new = old = None
++
++    def until(cls):
++        nonlocal new, old
++        h = cls.until(root, cutoff)
++        new, old = (h, old) if cls is History else (new, h)
++        return h.cutoff, h.last_full_day, h.first_day, repr(h).removeprefix("Old")
++
++    assert_same_result(lambda: until(History), lambda: until(OldHistory))
++    if old is None:
++        return
++    assert_same_result(new.station_days, old.station_days)
++    for start, end in ranges_to_read(old):
++        assert_same_result(lambda: new.trips(start, end), lambda: old.trips(start, end))
++    for n in (1, 2, 9, 0):
++        assert_same_result(lambda: new.complete_weeks(n), lambda: old.complete_weeks(n))
++
++
++@pytest.fixture(scope="module", params=["calendar", "service"])
++def made_roots(request, tmp_path_factory):
++    folder = tmp_path_factory.mktemp(request.param)
++    return variants(made_root(folder / "base", request.param), folder)
++
++
++@pytest.mark.parametrize("name", ["plain", "later_as_earlier", "earlier_twice", "mixed_types"])
++def test_history_matches_the_old_one(made_roots, name):
++    for cutoff in (date(2026, 7, 31), date(2026, 8, 1), date(2026, 8, 2), date(2026, 9, 1),
++                   date(2026, 9, 30), date(2026, 10, 15), date(2026, 11, 30)):
++        assert_same_history(made_roots[name], cutoff)
++
++
++def test_history_matches_the_old_one_for_months_from_normalise(root):
++    for cutoff in (date(2026, 8, 2), date(2026, 10, 31), date(2026, 12, 31)):
++        assert_same_history(root, cutoff)
++
++
++# --- The compact History keeps nothing it shouldn't ----------------------------
++
++
++def held_objects(history):
++    """Everything the object can reach, apart from classes, modules and functions."""
++    skip = (type, types.ModuleType, types.FunctionType, types.BuiltinFunctionType,
++            types.MethodType)
++    seen, todo = {}, [history]
++    while todo:
++        obj = todo.pop()
++        if id(obj) not in seen and not isinstance(obj, skip):
++            seen[id(obj)] = obj
++            todo.extend(gc.get_referents(obj))
++    return list(seen.values())
++
++
++LATER = 7_654_321   # riders on the open day and later. Earlier rows have fewer than 40.
++
++
++def test_packed_history_has_no_later_values(tmp_path):
++    cutoff = date(2026, 10, 15)
++    trips = random_trips(date(2026, 8, 1), date(2026, 12, 1), 5)
++    later = trips.service_date >= pd.Timestamp(cutoff)
++    trips.loc[later, "riders"] = LATER + np.arange(later.sum())
++    root = tmp_path / "root"
++    write_months(trips, root, date_meaning="calendar")
++    # A file that holds only later rows, filed as an earlier month.
++    shutil.copy(root / "trips" / "2026-11.parquet", root / "trips" / "2026-09.parquet")
++    h = History.until(root, cutoff)
++
++    rows = everything(h)
++    assert rows.riders.max() < 40 and rows.calendar_date.max() == pd.Timestamp(cutoff)
++    assert rows.service_date.max() == pd.Timestamp(h.last_full_day)
++    assert len(h._months) == 3 and len(h._months[1]) == 0   # the misfiled month is empty
++    for month in h._months:
++        for column in ("calendar_date", "service_date", "service_hour", "riders"):
++            categories = month[column].cat.categories
++            assert set(categories) == set(month[column])   # only values that are there
++    assert h._daily.service_date.max() == pd.Timestamp(h.last_full_day)
++
++    held = held_objects(h)
++    arrays = [obj for obj in held if isinstance(obj, np.ndarray)]
++    dates = np.concatenate([a.ravel() for a in arrays if a.dtype.kind == "M"])
++    numbers = np.concatenate([a.ravel() for a in arrays if a.dtype.kind in "iuf"])
++    assert dates.max() == np.datetime64(cutoff)   # calendar dates of the 12-3 AM rows
++    assert not np.isin(numbers, trips.riders[later]).any()
++    for unit in ("us", "ns"):   # later dates kept as plain numbers, as an index can
++        limits = [pd.Timestamp(day).as_unit(unit).value for day in (cutoff, date(2026, 12, 2))]
++        assert not ((numbers > limits[0]) & (numbers <= limits[1])).any()
++    assert np.datetime64(h.last_full_day) in dates and np.int64(39) in numbers   # data seen
++    assert not [obj for obj in held if isinstance(obj, (Path, str)) and "root" in str(obj)]
++    assert not [obj for obj in held if isinstance(obj, (pd.Timestamp, date))
++                and pd.Timestamp(obj) > pd.Timestamp(cutoff)]
++
++
++
++def test_category_lists_saved_in_a_file_are_not_kept(tmp_path):
++    """A file's own category list can hold values from rows that the filter removes."""
++    cutoff = date(2026, 10, 15)
++    trips = random_trips(date(2026, 10, 1), date(2026, 10, 31), 7)
++    root = tmp_path / "root"
++    write_months(trips, root, date_meaning="calendar")
++    path = root / "trips" / "2026-10.parquet"
++    stored = pd.read_parquet(path)
++    hours = stored.service_hour.astype(str).where(
++        stored.service_date < pd.Timestamp(cutoff), "later only")
++    stored.assign(service_hour=hours.astype("category")).to_parquet(path, index=False)
++    h = History.until(root, cutoff)
++    kept = [obj for obj in held_objects(h) if isinstance(obj, pd.CategoricalDtype)]
++    assert kept and not [dtype for dtype in kept if "later only" in dtype.categories]
++    assert everything(h).service_hour.isin([str(hour) for hour in range(3, 27)]).all()
++
++
++def test_files_changed_after_until_change_nothing(root, monkeypatch):
++    h = History.until(root, date(2026, 10, 31))
++
++    def results():
++        return [everything(h), h.station_days(), h.trips(date(2026, 9, 3), date(2026, 9, 3)),
++                h.trips(date(2026, 10, 30), date(2026, 10, 31)), pd.DataFrame(h.complete_weeks(4))]
++
++    before = results()
++    for path in (root / "trips").glob("*.parquet"):
++        trips = pd.read_parquet(path)
++        trips.assign(riders=trips.riders * 7 + 1000).to_parquet(path, index=False)
++    (root / "meta.json").write_text('{"date_meaning": "service", "last_day_complete": {}}')
++    assert not everything(History.until(root, date(2026, 10, 31))).equals(before[0])
++    for got, want in zip(results(), before, strict=True):
++        assert_same_table(got, want)
++
++    shutil.rmtree(root)
++    monkeypatch.setattr(pd, "read_parquet", lambda *args, **kwargs: pytest.fail("read a file"))
++    for got, want in zip(results(), before, strict=True):
++        assert_same_table(got, want)
++
++
++def test_changing_any_returned_table_changes_nothing(root):
++    h = History.until(root, date(2026, 10, 31))
++    calls = [everything, lambda h: h.trips(date(2026, 9, 1), date(2026, 9, 30)),
++             lambda h: h.trips(date(2026, 9, 3), date(2026, 9, 3)),
++             lambda h: h.trips(date(2000, 1, 1), date(2000, 1, 1)), History.station_days]
++    before = [call(h) for call in calls]
++    for call in calls:
++        got = call(h)
++        got["added"] = 1
++        if len(got):
++            got.loc[0, got.columns[1]] = got.loc[1, got.columns[1]]   # a station on its own
++            got.iloc[0, 0] = pd.Timestamp("2030-01-01")
++            got.iloc[:, -2] = 0
++    for call, want in zip(calls, before, strict=True):
++        assert_same_table(call(h), want)
++
++
++def test_trips_unpacks_only_matching_months(made_roots, monkeypatch):
++    unpacked = []
++    real = source._unpack
++    monkeypatch.setattr(source, "_unpack", lambda month, rows: (
++        unpacked.append(set(real(month, rows).service_date.dt.date)) or real(month, rows)))
++    h = History.until(made_roots["earlier_twice"], date(2026, 11, 30))   # August twice
++    old = OldHistory.until(made_roots["earlier_twice"], date(2026, 11, 30))
++    for start, end, parts in [
++            (date(2026, 10, 3), date(2026, 10, 5), [days_between(date(2026, 10, 3),
++                                                                 date(2026, 10, 5))]),
++            (date(2026, 10, 30), date(2026, 11, 2), [[date(2026, 10, 30), date(2026, 10, 31)],
++                                                     [date(2026, 11, 1), date(2026, 11, 2)]]),
++            (date(2026, 8, 7), date(2026, 8, 7), [[date(2026, 8, 7)]] * 2),
++            (date(2026, 9, 7), date(2026, 9, 7), []),   # its file holds August
++            (date(2000, 1, 1), date(2000, 1, 9), [])]:
++        unpacked.clear()
++        got = h.trips(start, end)
++        assert unpacked == [set(days) for days in parts]
++        assert_same_table(got, old.trips(start, end))
++
++
++def test_each_month_is_freed_before_the_next_is_read(tmp_path, monkeypatch):
++    """Rows a loop variable or a zero-row view still holds would show up here."""
++    root = tmp_path / "root"
++    (root / "trips").mkdir(parents=True)
++    (root / "meta.json").write_text('{"date_meaning": "service"}')
++    for month in ("2026-08", "2026-09", "2026-10", "2026-11"):
++        trips = random_trips(f"{month}-01", f"{month}-28", 6, per_day=1000)
++        trips.to_parquet(root / "trips" / f"{month}.parquet", index=False)
++    size = int(trips.memory_usage(index=False).sum())
++    real_read, real_types = pd.read_parquet, source._with_trip_types
++    frames, alive, used = [], [], []
++
++    def numpy_bytes():
++        wanted = tracemalloc.DomainFilter(True, np.lib.tracemalloc_domain)
++        return sum(t.size for t in tracemalloc.take_snapshot().filter_traces([wanted]).traces)
++
++    def read(*args, **kwargs):
++        alive.append([ref() is not None for ref in frames])
++        used.append(numpy_bytes())
++        return real_read(*args, **kwargs).copy(deep=True)   # memory that NumPy traces
++
++    def with_types(trips):
++        out = real_types(trips)
++        frames.append(weakref.ref(out))
++        return out
++
++    monkeypatch.setattr(pd, "read_parquet", read)
++    monkeypatch.setattr(source, "_with_trip_types", with_types)
++    gc.disable()   # rows that are only freed by garbage collection could stay too long
++    tracemalloc.start()
++    try:
++        History.until(root, date(2026, 11, 30))
++    finally:
++        tracemalloc.stop()
++        gc.enable()
++    assert size > 900_000 and len(used) == 4
++    assert alive == [[], [False], [False, False], [False, False, False]]
++    # Each month adds its packed rows (about a fifth of the unpacked size) and daily totals.
++    assert max(np.diff(used)) < size / 2

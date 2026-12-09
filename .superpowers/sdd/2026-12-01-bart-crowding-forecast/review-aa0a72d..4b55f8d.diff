@@ -1,0 +1,1557 @@
+# Review package: aa0a72d..HEAD
+
+## Commits
+4b55f8d feat(crowding): labels and serving table
+
+## Files changed
+ crowding/evaluate.py            | 105 +++++++--
+ crowding/table.py               | 367 +++++++++++++++++++++++++++++++
+ tests/test_crowding_evaluate.py |  64 +++++-
+ tests/test_crowding_table.py    | 474 ++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 985 insertions(+), 25 deletions(-)
+
+## Diff
+diff --git a/crowding/evaluate.py b/crowding/evaluate.py
+index c9e1117..fcce761 100644
+--- a/crowding/evaluate.py
++++ b/crowding/evaluate.py
+@@ -5,20 +5,22 @@ The station method ships only if all three of its rules hold:
+ 
+ 1. Its pooled comparison WAPE is at least `min_improvement` (5%) lower than the baseline's.
+ 2. It wins at least `min_wins` of the comparison months. A tie is not a win.
+ 3. Its pooled test WAPE is no higher than the baseline's.
+ 
+ Otherwise the baseline ships. WAPEs are pooled: absolute errors and actuals are added up
+ over all months, never averaged by month. The only allowance is for floating-point
+ rounding, and it is relative: 1e-12 of the value compared against.
+ 
+ Section actuals are reconstructed from trips through the schedule. Nobody measured them.
++Reports also say how often the forecast's crowding label matches the reconstructed
++actual's label, over the same cells, with thresholds from each month's own cutoff.
+ 
+ This file also has the guards that keep stage reports fixed once written, the
+ evaluation periods, the three stages, the replay and the command line:
+ 
+     python -m crowding.evaluate {selection,comparison,test} --data ROOT --network PATH \
+         --out evaluation/outputs/crowding [--workers 4] [--config configs/crowding.yaml]
+     python -m crowding.evaluate replay --target 2026-12 --cutoff 2026-10-31 --data ROOT \
+         --network PATH --method configs/crowding_method.json --out PATH
+ 
+ The stages run once each, in order: `selection` chooses the settings, `comparison`
+@@ -42,20 +44,21 @@ from dataclasses import dataclass, field, replace
+ from datetime import date, datetime, timezone
+ from pathlib import Path
+ from typing import Literal
+ 
+ import numpy as np
+ import pandas as pd
+ import yaml
+ 
+ from crowding import sections as section_methods
+ from crowding import stations as station_methods
++from crowding import table as crowding_table
+ from crowding.contract import (
+     cutoff_for,
+     day_type,
+     is_sunday_service,
+     load_config,
+     month_days,
+     other_holidays,
+     require_confirmed,
+ )
+ from crowding.network import FIRST_HOUR, LAST_HOUR, Network, load_network
+@@ -201,20 +204,43 @@ def outside_share(frame: pd.DataFrame, network: Network, cfg: dict) -> float:
+     info = _day_info(pd.DatetimeIndex(cells["service_date"]), cfg)
+     cells = cells.merge(info[["service_date", "day_type"]], on="service_date")
+     inside = _operating_cells(network, sorted(set(info["day_type"]))).assign(inside=True)
+     cells = cells.merge(inside, on=["day_type", "section", "service_hour"], how="left")
+     total = _sum(cells["riders"])
+     if total == 0:
+         raise ValueError("no riders, so there is no share")
+     return _sum(cells.loc[cells["inside"].isna(), "riders"]) / total
+ 
+ 
++def label_counts(errors: pd.DataFrame, cuts: dict) -> dict:
++    """How many cells' forecast level matches the reconstructed actual's level.
++
++    `errors` has `section, forecast, actual`, one row per scored cell (as from
++    `section_errors`). `cuts` are `table.thresholds` from the forecast's cutoff. Returns
++    `{"matched": int, "cells": int}`. Raises ValueError if a section has no thresholds.
++    """
++    sections = pd.Index(errors["section"]).astype("str")
++    used = sorted(set(sections))
++    missing = [s for s in used if s not in cuts]
++    if missing:
++        raise ValueError(f"no label thresholds for section {missing[0]}")
++    low = np.array([cuts[s][0] for s in used], dtype="float64")
++    high = np.array([cuts[s][1] for s in used], dtype="float64")
++    if not (np.isfinite(low) & np.isfinite(high) & (low <= high)).all():
++        raise ValueError("label thresholds must be finite, with p33 at or below p67")
++    position = pd.Index(used).get_indexer(sections)
++    levels = [crowding_table.level_codes(_read_amounts(errors[name], name),
++                                         low[position], high[position])
++              for name in ("forecast", "actual")]
++    return {"matched": int((levels[0] == levels[1]).sum()), "cells": len(errors)}
++
++
+ def station_errors(forecast_rows: pd.DataFrame, actual_rows: pd.DataFrame) -> pd.DataFrame:
+     """Station-day errors: `service_date, station, forecast, actual, abs_err`.
+ 
+     Both inputs have `service_date, station, riders` and must cover exactly the same
+     station-days.
+     """
+     forecast = _read_station_days(forecast_rows, "forecast")
+     actual = _read_station_days(actual_rows, "actual")
+     keys = [pd.MultiIndex.from_frame(rows[_STATION_DAY]) for rows in (forecast, actual)]
+     if not keys[0].sort_values().equals(keys[1].sort_values()):
+@@ -654,43 +680,58 @@ def _outside_block(found: dict[str, dict]) -> dict:
+     def share(t: dict) -> float | None:
+         return t["outside"] / t["riders"] if t["riders"] else None
+ 
+     months = sorted(found)
+     pooled = {key: math.fsum(found[m][key] for m in months) for key in ("outside", "riders")}
+     return {"share": share(pooled),
+             "by_month": [{"month": m, "share": share(found[m])} for m in months]}
+ 
+ 
+ def _section_month(forecast: pd.DataFrame, actual: pd.DataFrame, network: Network,
+-                   cfg: dict) -> dict:
+-    """One month's section totals, by day type and holiday, and the forecast's riders
+-    outside operating cells."""
++                   cfg: dict, cuts: dict) -> dict:
++    """One month's section totals, by day type and holiday, the forecast's riders
++    outside operating cells, and how many scored cells' labels match (`cuts` are the
++    thresholds from the month's cutoff)."""
+     errors = section_errors(forecast, actual, network, cfg)
+     return {"total": _totals(errors),
+             "day_type": {str(k): _totals(g) for k, g in errors.groupby("day_type", sort=True)},
+             "holiday": {bool(k): _totals(g) for k, g in errors.groupby("holiday", sort=True)},
+-            "outside": _outside(forecast, network, cfg)}
++            "outside": _outside(forecast, network, cfg),
++            "labels": label_counts(errors, cuts)}
+ 
+ 
+ def _section_block(found: dict[str, dict]) -> dict:
+     kinds, holidays = {}, {}
+     for month in sorted(found):
+         for kind, totals in found[month]["day_type"].items():
+             kinds.setdefault(kind, []).append(totals)
+         for holiday, totals in found[month]["holiday"].items():
+             holidays.setdefault(holiday, []).append(totals)
+     return {**_by_month({m: s["total"] for m, s in found.items()}),
+             "by_day_type": [{"day_type": k, **_rates(_pool(kinds[k]))} for k in sorted(kinds)],
+             "by_holiday": [{"holiday": k, **_rates(_pool(holidays[k]))}
+                            for k in sorted(holidays)]}
+ 
+ 
++def _label_rate(counts: dict) -> dict:
++    cells = counts["cells"]
++    return {**counts, "share": counts["matched"] / cells if cells else None}
++
++
++def _label_block(found: dict[str, dict]) -> dict:
++    """Pooled label matches, then by month, from each month's `_section_month`."""
++    months = sorted(found)
++    pooled = {key: sum(found[m]["labels"][key] for m in months) for key in ("matched", "cells")}
++    return {**_label_rate(pooled),
++            "by_month": [{"month": m, **_label_rate(found[m]["labels"])} for m in months]}
++
++
+ def _od_rows(frame: pd.DataFrame) -> list[dict]:
+     return [{"month": str(r.month), "day_type": str(r.day_type), "abs_err": float(r.abs_err),
+              "actual": float(r.actual), "wape": float(r.wape)} for r in frame.itertuples()]
+ 
+ 
+ def _past_peaks(history: History) -> pd.Series:
+     """Each station's largest station-day riders in the history."""
+     return history.station_days().groupby("station")["riders"].max()
+ 
+ 
+@@ -812,47 +853,57 @@ class _Stage:
+                 candidate.warnings[f"{station}: {note}"] += 1
+         candidate.add_largest(rows, peaks)
+         return rows
+ 
+     def split(self, history: History, rows: pd.DataFrame, weeks: int,
+               alpha: float) -> pd.DataFrame:
+         """The station method's trips. Raises NoShares."""
+         table = section_methods.shares(history, weeks, alpha, self.cfg)
+         return section_methods.split(rows, table, self.cfg)
+ 
++    def thresholds(self, history: History) -> dict:
++        """Label thresholds from the month's own forecast History, at its cutoff."""
++        return crowding_table.thresholds(history, self.network, self.cfg)
++
+     def score_trips(self, candidate: _Candidate, month: str, trips: pd.DataFrame,
+-                    actual: _Actual) -> None:
++                    actual: _Actual, cuts: dict) -> None:
+         trips = _on_days(trips, actual.days)
+         found = section_methods.reconstruct(trips, self.network, self.cfg).sections
+         candidate.sections[month] = _section_month(_on_days(found, actual.days),
+-                                                   actual.sections, self.network, self.cfg)
++                                                   actual.sections, self.network, self.cfg,
++                                                   cuts)
+         candidate.od += _od_rows(od_errors(trips, actual.trips, self.cfg))
+ 
+     def baseline(self, candidate: _Candidate, history: History, month: str, n: int,
+-                 actual: _Actual, peaks: pd.Series) -> None:
++                 actual: _Actual, peaks: pd.Series, cuts: dict) -> None:
+         days = month_days(month)
+         rows = _on_days(station_methods.baseline_stations(history, days, n, self.cfg),
+                         actual.days)
+         candidate.station_days[month] = _totals(station_errors(rows, actual.stations))
+         candidate.add_largest(rows, peaks)
+         found = section_methods.baseline_sections(history, days, n, self.network, self.cfg)
+         candidate.sections[month] = _section_month(_on_days(found, actual.days),
+-                                                   actual.sections, self.network, self.cfg)
++                                                   actual.sections, self.network, self.cfg,
++                                                   cuts)
+ 
+ 
+ def _method_scores(model: _Candidate, base: _Candidate) -> dict:
+     return {"stations": {"station_day": _by_month(model.station_days),
+                          "section": _section_block(model.sections), "od_hour": model.od},
+             "baseline": {"station_day": _by_month(base.station_days),
+                          "section": _section_block(base.sections)}}
+ 
+ 
++def _label_match(model: _Candidate, base: _Candidate) -> dict:
++    return {"stations": _label_block(model.sections), "baseline": _label_block(base.sections)}
++
++
+ def _outside_shares(model: _Candidate, base: _Candidate, actual: dict) -> dict:
+     return {"stations": _outside_block({m: s["outside"] for m, s in model.sections.items()}),
+             "baseline": _outside_block({m: s["outside"] for m, s in base.sections.items()}),
+             "actual": _outside_block(actual)}
+ 
+ 
+ def _selection(stage: _Stage, months: list[str]) -> dict:
+     """D7: choose the station model, then the shares, then the baseline's n."""
+     cfg = stage.cfg
+     specs = station_methods.candidates(cfg)
+@@ -883,33 +934,34 @@ def _selection(stage: _Stage, months: list[str]) -> dict:
+     splits = [_Candidate(f"share_weeks={w} share_alpha={a}") for w, a in settings]
+     ns = list(cfg["candidates"]["baseline_days"])
+     bases = [_Candidate(f"baseline_days={n}") for n in ns]
+     actual_outside = {}
+     for month in months:
+         log.info("selection, shares and baselines: %s", month)
+         actual = stage.actual(month, sections=True)
+         actual_outside[month] = _outside(actual.sections, stage.network, cfg)
+         history = stage.history(month)
+         peaks = _past_peaks(history)
++        cuts = stage.thresholds(history)
+         for j, (weeks, alpha) in enumerate(settings):
+             if splits[j].removed is None:
+                 try:
+                     trips = stage.split(history, chosen_rows[month], weeks, alpha)
+                 except NoShares as e:       # only this removes a share candidate
+                     splits[j].removed = str(e)
+                     continue
+-                stage.score_trips(splits[j], month, trips, actual)
++                stage.score_trips(splits[j], month, trips, actual, cuts)
+                 del trips
+         for k, n in enumerate(ns):
+-            stage.baseline(bases[k], history, month, n, actual, peaks)
++            stage.baseline(bases[k], history, month, n, actual, peaks, cuts)
+         # The month's actual trips and sections go with its History, before the next.
+-        del history, actual, peaks
++        del history, actual, peaks, cuts
+     share = _best(splits, "section_wape", "share")
+     if not bases:
+         raise RuntimeError("no baseline candidate is left: baseline_days is empty")
+     base = _best(bases, "section_wape", "baseline")
+ 
+     model = models[best]
+     # The chosen station method: pass A's station-day scores, pass B's section scores.
+     joined = replace(splits[share], station_days=model.station_days, largest=model.largest)
+     weeks, alpha = settings[share]
+     return {
+@@ -919,50 +971,52 @@ def _selection(stage: _Stage, months: list[str]) -> dict:
+                          for spec, c in zip(specs, models)],
+             "shares": [{"share_weeks": w, "share_alpha": a, "removed": c.removed,
+                         "section_wape": None if c.removed else c.section_wape()}
+                        for (w, a), c in zip(settings, splits)],
+             "baseline_days": [{"baseline_days": n, "section_wape": c.section_wape(),
+                                "station_day_wape": c.station_wape()}
+                               for n, c in zip(ns, bases)]},
+         "chosen": {"station_spec": _spec_dict(specs[best]), "share_weeks": weeks,
+                    "share_alpha": alpha, "baseline_days": ns[base]},
+         "scores": _method_scores(joined, bases[base]),
++        "label_match": _label_match(joined, bases[base]),
+         "outside_share": _outside_shares(joined, bases[base], actual_outside),
+         "largest_forecast": _largest_list([*models, *bases]),
+         "warnings": _warnings([*models, *splits, *bases]),
+     }
+ 
+ 
+ def _fixed(stage: _Stage, months: list[str], chosen: dict
+            ) -> tuple[_Candidate, _Candidate, dict]:
+     """D8: the selected settings on each month, with no search."""
+     spec = StationSpec(chosen["station_spec"]["kind"], chosen["station_spec"]["params"])
+     weeks, alpha, n = chosen["share_weeks"], chosen["share_alpha"], chosen["baseline_days"]
+     model = _Candidate(f"{_spec_label(spec)} share_weeks={weeks} share_alpha={alpha}")
+     base = _Candidate(f"baseline_days={n}")
+     actual_outside = {}
+     for month in months:
+         log.info("%s", month)
+         actual = stage.actual(month, sections=True)
+         actual_outside[month] = _outside(actual.sections, stage.network, stage.cfg)
+         history = stage.history(month)
+         peaks = _past_peaks(history)
++        cuts = stage.thresholds(history)
+         try:
+             rows = stage.forecast(model, history, month, spec, actual, peaks)
+             trips = stage.split(history, rows, weeks, alpha)
+         except (FitFailed, NoShares) as e:
+             raise RuntimeError(f"the selected settings failed for {month}, so no candidate "
+                                f"is left: {e}") from e
+-        stage.score_trips(model, month, trips, actual)
++        stage.score_trips(model, month, trips, actual, cuts)
+         del trips
+-        stage.baseline(base, history, month, n, actual, peaks)
+-        del history, actual, peaks, rows
++        stage.baseline(base, history, month, n, actual, peaks, cuts)
++        del history, actual, peaks, rows, cuts
+     return model, base, actual_outside
+ 
+ 
+ def _monthly(model: _Candidate, base: _Candidate) -> pd.DataFrame:
+     def totals(c: _Candidate) -> pd.DataFrame:
+         return pd.DataFrame([(m, s["total"]["abs_err"], s["total"]["actual"])
+                              for m, s in sorted(c.sections.items())],
+                             columns=["month", "abs_err", "actual"])
+     return paired_months(totals(model), totals(base))
+ 
+@@ -1070,20 +1124,21 @@ def run_stage(stage: str, *, data: Path, network: Path, out: Path, workers: int,
+     context = _Stage(data, net, config, workers, actuals, actuals.station_days())
+     if stage == "selection":
+         part = _selection(context, months)
+     else:
+         chosen = {key: earlier["selection"][0]["chosen"][key] for key in _SETTINGS}
+         model, base, actual_outside = _fixed(context, months, chosen)
+         monthly = _monthly(model, base)
+         rule = config["ship_rule"]
+         part = {"settings": chosen, "monthly": _records(monthly),
+                 "scores": _method_scores(model, base),
++                "label_match": _label_match(model, base),
+                 "outside_share": _outside_shares(model, base, actual_outside),
+                 "largest_forecast": _largest_list([model, base]),
+                 "warnings": _warnings([model, base])}
+         if stage == "comparison":
+             _check_months(monthly, rule["comparison_months"], "comparison")
+             part.update(_comparison_rules(monthly, rule))
+         else:
+             comparison = pd.DataFrame(earlier["comparison"][0]["monthly"])[_MONTH_COLUMNS]
+             decision = ship_decision(comparison, monthly, rule)
+             part["decision"] = {"method": decision.method, "rules": dict(decision.rules),
+@@ -1093,72 +1148,72 @@ def run_stage(stage: str, *, data: Path, network: Path, out: Path, workers: int,
+     if _data_files(data, last_month) != files:
+         raise RuntimeError("the data files changed during the run, so nothing was written")
+ 
+     payload = {
+         "stage": stage, "kind": REPORT_KIND, "generated_at": _now(),
+         "months": [_month_entry(m, actuals) for m in months],
+         "actuals_cutoff": ACTUALS_CUTOFF.isoformat(),
+         "inputs": {"data_files": files, "network_sha256": net.sha256,
+                    "config_sha256": config_sha, **identity},
+         "earlier_reports": {name: sha for name, (_, sha) in earlier.items()},
+-        "label_match": None,   # Task 7
+         **part}
+     out.mkdir(parents=True, exist_ok=True)
+     report_sha = write_report(report_path, payload)
+     if stage == "test":
+         write_report(method_out, {
+             "method": payload["decision"]["method"], **chosen,
+             "network_sha256": net.sha256, "code_commit": identity["code_commit"],
+             "reports_sha256": {**payload["earlier_reports"], "test": report_sha}})
+     return payload
+ 
+ 
+ # --- Replay ----------------------------------------------------------------------
+ 
+ 
+ def _replay_scores(data: Path, target: str, rows: pd.DataFrame, sections: pd.DataFrame,
+-                   trips: pd.DataFrame | None, network: Network, cfg: dict
+-                   ) -> tuple[dict | None, dict]:
+-    """Scores against the reconstructed actuals, and the data files read for them.
++                   trips: pd.DataFrame | None, network: Network, cfg: dict, cuts: dict
++                   ) -> tuple[dict | None, dict | None, dict]:
++    """Scores and label matches against the reconstructed actuals, and the data files
++    read for them. `cuts` are the label thresholds from the replay's cutoff.
+ 
+     R59: the target is scored from its own file, read through its last day, and never
+     from a later month's. With calendar dates that day stays open, so it is left out
+     and the scores cover the days before it. The later full-month score is Task 8's,
+-    never a new replay. Returns `(None, {})` only if the target's file is missing.
++    never a new replay. Returns `(None, None, {})` only if the target's file is missing.
+     """
+     if not (data / "trips" / f"{target}.parquet").exists():
+-        return None, {}
++        return None, None, {}
+     files = _data_files(data, target)
+     actuals = History.until(data, month_days(target)[-1])
+     days = _replay_days(target, actuals)
+     actual = _Actual(days, _on_days(actuals.station_days(), days),
+                      _on_days(actuals.trips(days[0], days[-1]), days))
+     del actuals
+     found = section_methods.reconstruct(actual.trips, network, cfg).sections
+     actual_sections = _on_days(found, days)
+     station = _totals(station_errors(_on_days(rows, days), actual.stations))
+-    month = _section_month(_on_days(sections, days), actual_sections, network, cfg)
++    month = _section_month(_on_days(sections, days), actual_sections, network, cfg, cuts)
+     block = _section_block({target: month})
+     scored = set(days)
+     scores = {"days_covered": len(days), "first_day": days[0].isoformat(),
+               "last_day": days[-1].isoformat(),
+               "left_out": [d.isoformat() for d in month_days(target) if d not in scored],
+               "station_day": _rates(station),
+               "section": {**_rates(month["total"]), "by_day_type": block["by_day_type"],
+                           "by_holiday": block["by_holiday"]},
+               "outside_share": {
+                   "forecast": _outside_block({target: month["outside"]}),
+                   "actual": _outside_block({target: _outside(actual_sections, network,
+                                                              cfg)})}}
+     if trips is not None:
+         scores["od_hour"] = _od_rows(od_errors(_on_days(trips, days), actual.trips, cfg))
+-    return scores, files
++    return scores, _label_block({target: month}), files
+ 
+ 
+ def replay(target: str, cutoff: date, *, data: Path, network: Path, method: Path | dict,
+            out: Path, cfg: Path | str | None = None, repo: Path | None = None) -> dict:
+     """Forecast `target` from data up to `cutoff` with the shipped method's settings.
+ 
+     Never searches. Writes `<out>/replay-<target>.json` ("kind": "backtest") and the
+     station and section forecasts as `-stations.parquet` and `-sections.parquet`, all new
+     files. Scores them against the target's own file (R59): with calendar dates its
+     last day is still open, so it is left out and listed in `scores.left_out`. Only if
+@@ -1204,37 +1259,39 @@ def replay(target: str, cutoff: date, *, data: Path, network: Path, method: Path
+             for note in notes:
+                 found.warnings[f"{station}: {note}"] += 1
+         trips = section_methods.split(rows, section_methods.shares(
+             history, settings["share_weeks"], settings["share_alpha"], config), config)
+         sections = section_methods.reconstruct(trips, net, config).sections
+     else:
+         n = settings["baseline_days"]
+         rows = station_methods.baseline_stations(history, days, n, config)
+         sections = section_methods.baseline_sections(history, days, n, net, config)
+     found.add_largest(rows, _past_peaks(history))
++    cuts = crowding_table.thresholds(history, net, config)
+     del history
+-    scores, scored_files = _replay_scores(data, target, rows, sections, trips, net, config)
++    scores, labels, scored_files = _replay_scores(data, target, rows, sections, trips, net,
++                                                  config, cuts)
+     if (_data_files(data, f"{cutoff:%Y-%m}") != files
+             or (scored_files and _data_files(data, target) != scored_files)):
+         raise RuntimeError("the data files changed during the replay, so nothing was written")
+ 
+     payload = {
+         "kind": REPLAY_KIND, "target": target, "cutoff": cutoff.isoformat(),
+         "generated_at": _now(), "method": chosen["method"], "settings": settings,
+         "inputs": {"data_files": {**files, **scored_files}, "network_sha256": net.sha256,
+                    "config_sha256": config_sha, "method_sha256": method_sha, **identity},
+         "forecast": {"first_day": days[0].isoformat(), "last_day": days[-1].isoformat(),
+                      "station_riders": _sum(rows["riders"]),
+                      "section_riders": _sum(sections["riders"]),
+                      "largest_forecast": found.largest, "warnings": _warnings([found])},
+         "status": "scored" if scores is not None else WAITING, "scores": scores,
+-        "label_match": None}   # Task 7
++        "label_match": labels}
+     # M8: every file's bytes first, so a payload that isn't JSON leaves no file.
+     contents = {"report": _report_bytes(payload)}
+     for name, frame in (("stations", rows), ("sections", sections)):
+         buffer = io.BytesIO()
+         frame.to_parquet(buffer, index=False)
+         contents[name] = buffer.getvalue()
+     out.mkdir(parents=True, exist_ok=True)
+     for name in ("stations", "sections", "report"):
+         _write_new(paths[name], contents[name])
+     return payload
+diff --git a/crowding/table.py b/crowding/table.py
+new file mode 100644
+index 0000000..a452750
+--- /dev/null
++++ b/crowding/table.py
+@@ -0,0 +1,367 @@
++"""Crowding labels and the serving table that the assistant reads.
++
++A label compares one section-hour's estimated riders with the same section and direction
++across the hours it operates in a normal week:
++
++- **Thresholds:** the 33rd and 67th percentiles (`numpy.percentile`, linear) of that
++  section-direction's reconstructed hourly riders over the `WEEKS` complete Monday-Sunday
++  weeks before the cutoff. Every operating hour of those weeks counts, and an hour with no
++  riders counts as 0. Days listed in `disruptions` are left out of the thresholds only,
++  never out of any score.
++- **Level:** `quieter` at or below the 33rd percentile, `busy` above the 67th, otherwise
++  `moderate`.
++
++Section riders are estimates from the schedule. Nobody measured them, and they are not
++seats or a live count.
++
++The serving table is JSON version 1 (see `build_table`). Its bytes come from
++`table_bytes`, so two builds with the same inputs and `created_at` are byte-identical.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++import re
++from datetime import date, datetime
++from typing import Literal
++
++import numpy as np
++import pandas as pd
++
++from crowding.contract import day_type
++from crowding.network import DAY_TYPES, FIRST_HOUR, LAST_HOUR, Network
++from crowding.sections import reconstruct
++from crowding.source import DATE_DTYPE, History
++from machine_learning_files.bart_stations import CODE_TO_NAME
++
++VERSION = 1
++# Complete Monday-Sunday weeks before the cutoff that the thresholds use.
++WEEKS = 12
++# The most days after `data_through` a table may cover. Equals `stale_days` in
++# configs/crowding.yaml (a test checks this).
++STALE_DAYS = 62
++LEVELS = ("quieter", "moderate", "busy")
++FORECAST_TYPES = ("month_ahead", "refreshed")
++METHODS = ("stations", "baseline")
++# Start minutes are rounded to six decimals, as in the network file. Its times are whole
++# or half seconds, so this changes no time by as much as a millisecond.
++MINUTE_DECIMALS = 6
++
++_META = ("forecast_type", "method", "data_through", "created_at", "day_types")
++_CREATED_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
++_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
++_CELL = ["service_date", "section", "service_hour"]
++_ONE_WEEK = 7
++
++
++# --- Labels ----------------------------------------------------------------------
++
++
++def _check_cuts(p33: float, p67: float, name: str = "thresholds") -> None:
++    if not (math.isfinite(p33) and math.isfinite(p67) and p33 <= p67):
++        raise ValueError(f"{name} must be finite, with the 33rd percentile at or below "
++                         "the 67th")
++
++
++def level(riders: float, p33: float, p67: float) -> Literal["quieter", "moderate", "busy"]:
++    """`quieter` at or below `p33`, `moderate` at or below `p67`, otherwise `busy`."""
++    _check_cuts(p33, p67)
++    if not (math.isfinite(riders) and riders >= 0):
++        raise ValueError("riders must be finite and not negative")
++    if riders <= p33:
++        return "quieter"
++    if riders <= p67:
++        return "moderate"
++    return "busy"
++
++
++def level_codes(riders: np.ndarray, p33: np.ndarray, p67: np.ndarray) -> np.ndarray:
++    """`level` for many values at once, as positions in LEVELS (0, 1 or 2).
++
++    The inputs must already be checked: finite riders that are not negative, and
++    `p33 <= p67` in every row.
++    """
++    riders = np.asarray(riders, dtype="float64")
++    return ((riders > p33).astype("int8") + (riders > p67)).astype("int8")
++
++
++# --- Thresholds ------------------------------------------------------------------
++
++
++def _disruption_days(cfg: dict) -> set[date]:
++    """The dates in `disruptions`. YAML gives a date or, if quoted, its ISO text."""
++    days = set()
++    for entry in cfg.get("disruptions") or []:
++        value = entry.get("date") if isinstance(entry, dict) else None
++        if isinstance(value, date) and not isinstance(value, datetime):
++            days.add(value)
++        elif isinstance(value, str) and _ISO_DATE.fullmatch(value):
++            days.add(date.fromisoformat(value))
++        else:
++            raise ValueError("every disruption needs a date, as YYYY-MM-DD")
++    return days
++
++
++def _operating_grid(network: Network, kind: str) -> pd.DataFrame:
++    cells = sorted(network.operating(kind))
++    return pd.DataFrame({"section": pd.Index([c[0] for c in cells], dtype="str"),
++                         "service_hour": np.array([c[1] for c in cells], dtype="int64")})
++
++
++def _week_values(history: History, week: list[date], network: Network, cfg: dict,
++                 grids: dict[str, pd.DataFrame]) -> pd.DataFrame:
++    """`section, riders` for every operating cell on these days, with no riders as 0."""
++    stamps = pd.DatetimeIndex(week).as_unit("us")
++    trips = history.trips(week[0], week[-1])
++    trips = trips[trips["service_date"].isin(stamps)].reset_index(drop=True)
++    found = reconstruct(trips, network, cfg).sections if len(trips) else None
++    del trips
++    grid = pd.concat([grids[day_type(day, cfg)].assign(service_date=stamp)
++                      for day, stamp in zip(week, stamps)], ignore_index=True)
++    if found is None or found.empty:
++        grid["riders"] = 0.0
++    else:
++        grid = grid.merge(found.astype({"service_date": DATE_DTYPE}), on=_CELL, how="left")
++        grid["riders"] = grid["riders"].fillna(0.0)
++    return grid[["section", "riders"]]
++
++
++def thresholds(history: History, network: Network, cfg: dict) -> dict[str, tuple[float, float]]:
++    """The 33rd and 67th percentiles of each section-direction's reconstructed hourly
++    riders, over every operating hour of the `WEEKS` complete weeks before the cutoff.
++
++    Keyed by section ("EM>MT"), across all day types. Hours with no riders count as 0.
++    Days in `cfg["disruptions"]` are left out. Reads and reconstructs one week at a time,
++    so it holds no more than a week of trips. Riders outside operating hours don't count.
++
++    Raises ValueError if the weeks start before `history_start`, if every day is left
++    out, or if a section that operates on some day type has no hours left.
++    """
++    days = history.complete_weeks(WEEKS)
++    start = date.fromisoformat(str(cfg["history_start"]))
++    if days[0] < start:
++        raise ValueError(f"the last {WEEKS} complete weeks start on {days[0]}, before "
++                         f"history_start, {start}")
++    left_out = _disruption_days(cfg)
++    kept = [day for day in days if day not in left_out]
++    if not kept:
++        raise ValueError(f"every day of the last {WEEKS} complete weeks is left out as a "
++                         "disruption")
++    grids = {kind: _operating_grid(network, kind) for kind in DAY_TYPES}
++    parts = []
++    for i in range(0, len(days), _ONE_WEEK):
++        week = [day for day in days[i:i + _ONE_WEEK] if day not in left_out]
++        if week:
++            parts.append(_week_values(history, week, network, cfg, grids))
++    values = pd.concat(parts, ignore_index=True)
++    del parts
++    cuts = {}
++    for section, group in values.groupby("section", sort=True):
++        p33, p67 = np.percentile(group["riders"].to_numpy(dtype="float64"), [33, 67])
++        cuts[str(section)] = (float(p33), float(p67))
++    expected = {s for kind in DAY_TYPES for s, _ in network.operating(kind)}
++    missing = sorted(expected - set(cuts))
++    if missing:
++        raise ValueError(f"section {missing[0]} has no operating hours left in the last "
++                         f"{WEEKS} complete weeks")
++    return cuts
++
++
++# --- The serving table -----------------------------------------------------------
++
++
++def table_bytes(table: dict) -> bytes:
++    """Canonical JSON: sorted keys, no spaces, a final newline, no NaN."""
++    return (json.dumps(table, sort_keys=True, separators=(",", ":"), allow_nan=False)
++            + "\n").encode("utf-8")
++
++
++def forecast_id(table: dict) -> str:
++    """`<created_at as YYYYMMDDTHHMMSSZ>-<first 8 hex of a sha256>` (ruling R6).
++
++    The sha256 is of `table_bytes` of the table without its `forecast_id` key, which
++    can't hash itself. Every other key is covered.
++    """
++    created = _read_created_at(table["created_at"])
++    content = {key: value for key, value in table.items() if key != "forecast_id"}
++    return f"{created:%Y%m%dT%H%M%SZ}-{hashlib.sha256(table_bytes(content)).hexdigest()[:8]}"
++
++
++def _read_created_at(value: object) -> datetime:
++    if not isinstance(value, str) or not _CREATED_AT.fullmatch(value):
++        raise ValueError("created_at must be UTC, as YYYY-MM-DDTHH:MM:SSZ")
++    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
++
++
++def _read_iso_date(value: object, name: str) -> date:
++    if not isinstance(value, str) or not _ISO_DATE.fullmatch(value):
++        raise ValueError(f"{name} must be a date, as YYYY-MM-DD")
++    try:
++        return date.fromisoformat(value)
++    except ValueError:
++        raise ValueError(f"{name} must be a date, as YYYY-MM-DD") from None
++
++
++def _read_meta(meta: dict) -> tuple[date, dict[date, str]]:
++    """Check `meta`. Returns `data_through` and the target days with their day types."""
++    if not isinstance(meta, dict) or set(meta) != set(_META):
++        raise ValueError(f"meta must have exactly these keys: {', '.join(_META)}")
++    if meta["forecast_type"] not in FORECAST_TYPES:
++        raise ValueError(f"forecast_type must be one of {', '.join(FORECAST_TYPES)}")
++    if meta["method"] not in METHODS:
++        raise ValueError(f"method must be one of {', '.join(METHODS)}")
++    _read_created_at(meta["created_at"])
++    through = _read_iso_date(meta["data_through"], "data_through")
++    if not isinstance(meta["day_types"], dict) or not meta["day_types"]:
++        raise ValueError("day_types must map at least one target day to its day type")
++    kinds = {}
++    for text, kind in meta["day_types"].items():
++        day = _read_iso_date(text, "every target day")
++        if kind not in DAY_TYPES:
++            raise ValueError(f"unknown day type for {day}")
++        if not 0 < (day - through).days <= STALE_DAYS:
++            raise ValueError(f"{day} is not 1 to {STALE_DAYS} days after data_through, "
++                             f"{through}")
++        kinds[day] = kind
++    return through, kinds
++
++
++def _read_cuts(cuts: dict, sections: list[str]) -> tuple[np.ndarray, np.ndarray]:
++    """The thresholds of each of `sections`, in order."""
++    low, high = [], []
++    for section in sections:
++        if section not in cuts:
++            raise ValueError(f"no thresholds for section {section}")
++        p33, p67 = (float(p) for p in cuts[section])
++        _check_cuts(p33, p67, f"the thresholds for {section}")
++        low.append(p33)
++        high.append(p67)
++    return np.array(low, dtype="float64"), np.array(high, dtype="float64")
++
++
++def _read_forecast(sections: pd.DataFrame, names: list[str],
++                   kinds: dict[date, str]) -> pd.DataFrame:
++    """Check the forecast's section riders: `service_date, section, service_hour, riders`."""
++    days = pd.DatetimeIndex(sections["service_date"]).astype(DATE_DTYPE)
++    if (days != days.normalize()).any():     # this also catches missing dates
++        raise ValueError("every service_date must be a date with no time of day")
++    targets = pd.DatetimeIndex(sorted(kinds)).as_unit("us")
++    if not days.isin(targets).all():
++        raise ValueError("sections has a date that is not one of the target days")
++    if sections["section"].isna().any():
++        raise ValueError("sections has a missing section")
++    section = pd.Index(sections["section"]).astype("str")
++    if not section.isin(names).all():
++        raise ValueError("sections has a section that the network doesn't run on the "
++                         "target days")
++    hours = sections["service_hour"].to_numpy(dtype="float64", na_value=np.nan)
++    if not np.isin(hours, np.arange(FIRST_HOUR, LAST_HOUR + 1)).all():
++        raise ValueError(f"service_hour must be a whole number from {FIRST_HOUR} to {LAST_HOUR}")
++    riders = sections["riders"].to_numpy(dtype="float64", na_value=np.nan)
++    if not (np.isfinite(riders) & (riders >= 0)).all():
++        raise ValueError("riders must be finite and not negative")
++    frame = pd.DataFrame({"service_date": days, "section": section,
++                          "service_hour": hours.astype("int64"), "riders": riders})
++    if frame.duplicated(_CELL).any():
++        raise ValueError("sections has a repeated service_date, section, service_hour")
++    return frame
++
++
++def _days_block(forecast: pd.DataFrame, kinds: dict[date, str], names: list[str],
++                network: Network, cuts: dict) -> dict:
++    """Every operating cell of every target day, with its riders and level."""
++    index = {name: i for i, name in enumerate(names)}
++    cells = []
++    for day, kind in sorted(kinds.items()):
++        for section, hour in network.operating(kind):
++            cells.append((pd.Timestamp(day), section, hour))
++    grid = pd.DataFrame(cells, columns=_CELL).astype(
++        {"service_date": DATE_DTYPE, "section": "str", "service_hour": "int64"})
++    grid = grid.merge(forecast, on=_CELL, how="left")
++    riders = grid["riders"].fillna(0.0).to_numpy(dtype="float64")
++    used = sorted(set(grid["section"]))
++    low, high = _read_cuts(cuts, used)
++    position = pd.Index(used).get_indexer(grid["section"])
++    codes = level_codes(riders, low[position], high[position])
++    # Rounded only now, after the level is set: half a rider rounds up.
++    rounded = np.floor(riders + 0.5).astype("int64")
++    order = np.lexsort((grid["section"].map(index).to_numpy(),
++                        grid["service_hour"].to_numpy(),
++                        grid["service_date"].to_numpy()))
++    days: dict[str, dict[str, list]] = {}
++    dates = grid["service_date"].dt.strftime("%Y-%m-%d").to_numpy()
++    sections = grid["section"].to_numpy()
++    hours = grid["service_hour"].to_numpy()
++    for i in order:
++        days.setdefault(str(dates[i]), {}).setdefault(str(int(hours[i])), []).append(
++            [index[sections[i]], int(rounded[i]), LEVELS[int(codes[i])]])
++    for day in kinds:
++        days.setdefault(day.isoformat(), {})
++    return days
++
++
++def _direct_block(network: Network, stations: list[str], names: list[str],
++                  kinds: list[str]) -> dict:
++    """Each pair's sections without a transfer, with minutes from boarding, by day type."""
++    index = {name: i for i, name in enumerate(names)}
++    out = {}
++    for kind in kinds:
++        pairs = {}
++        for origin in stations:
++            for destination in stations:
++                if origin == destination:
++                    continue
++                found = network.direct(origin, destination, kind)
++                if found is not None:
++                    pairs[f"{origin}>{destination}"] = [
++                        [index[section], round(float(minutes), MINUTE_DECIMALS)]
++                        for section, minutes in found]
++        out[kind] = pairs
++    return out
++
++
++def build_table(sections: pd.DataFrame, cuts: dict, network: Network, meta: dict) -> dict:
++    """The serving table, JSON version 1, for the target days in `meta["day_types"]`.
++
++    - `sections`: the forecast's section riders, with `AssignResult.sections` columns,
++      on target days only. Riders outside operating cells are dropped. An operating
++      cell with no row has 0 riders.
++    - `cuts`: `thresholds` from the forecast's own cutoff.
++    - `meta`: exactly `forecast_type` (month_ahead or refreshed), `method` (stations or
++      baseline), `data_through` (the cutoff, YYYY-MM-DD), `created_at` (UTC,
++      YYYY-MM-DDTHH:MM:SSZ) and `day_types` (each target day, YYYY-MM-DD, to its day
++      type). Every target day must be 1 to STALE_DAYS days after `data_through`.
++
++    `days[date][hour]` lists `[section index, riders, level]` for every operating cell,
++    sorted by section index. The level is set on the unrounded riders; riders are then
++    rounded to whole numbers. `direct[day type]["A>B"]` lists `[section index, start
++    minute]` for each pair with a direct pattern, for the day types in the table.
++    `sections` is every section that runs on those day types, sorted, and `stations`
++    every station on them, with its name. `forecast_id` is described in `forecast_id`.
++
++    Raises ValueError for any bad input. Write it with `table_bytes`.
++    """
++    through, kinds = _read_meta(meta)
++    used_kinds = sorted(set(kinds.values()))
++    names = sorted({s for kind in used_kinds for s in network.sections(kind)})
++    stations = sorted({code for name in names for code in name.split(">")})
++    unknown = [code for code in stations if code not in CODE_TO_NAME]
++    if unknown:
++        raise ValueError(f"the network has a station that isn't a BART station: {unknown[0]}")
++    forecast = _read_forecast(sections, names, kinds)
++    table = {
++        "version": VERSION,
++        "forecast_type": meta["forecast_type"],
++        "method": meta["method"],
++        "data_through": through.isoformat(),
++        "created_at": meta["created_at"],
++        "network_sha256": network.sha256,
++        "stations": {code: CODE_TO_NAME[code] for code in stations},
++        "sections": names,
++        "day_types": {day.isoformat(): kind for day, kind in sorted(kinds.items())},
++        "days": _days_block(forecast, kinds, names, network, cuts),
++        "direct": _direct_block(network, stations, names, used_kinds),
++    }
++    table["forecast_id"] = forecast_id(table)
++    return table
+diff --git a/tests/test_crowding_evaluate.py b/tests/test_crowding_evaluate.py
+index d156cf8..af256e9 100644
+--- a/tests/test_crowding_evaluate.py
++++ b/tests/test_crowding_evaluate.py
+@@ -21,33 +21,36 @@ from pathlib import Path
+ from types import SimpleNamespace
+ 
+ import numpy as np
+ import pandas as pd
+ import pytest
+ import yaml
+ 
+ from crowding import evaluate as evaluate_module
+ from crowding import sections as section_methods
+ from crowding import stations as station_methods
++from crowding import table as table_module
+ from crowding.contract import (
+     UnconfirmedSource,
+     cutoff_for,
++    day_type,
+     load_config,
+     month_days,
+     require_confirmed,
+ )
+ from crowding.evaluate import (
+     ACTUALS_CUTOFF,
+     STAGES,
+     Decision,
+     bias,
+     code_identity,
++    label_counts,
+     main,
+     month_totals,
+     od_errors,
+     outside_share,
+     paired_months,
+     replay,
+     require_committed,
+     run_identity,
+     run_stage,
+     scored_days,
+@@ -953,26 +956,32 @@ class Spy:
+ 
+     def __init__(self, mp, fail_k=FAILING_K):
+         self.stage = None
+         self.untils = defaultdict(list)       # stage -> cutoffs, in order
+         self.open_before = []                 # live Histories when each one is opened
+         self.most_open = 0
+         self.spans = []                       # every History.trips (start, end)
+         self.specs = defaultdict(list)        # stage -> (cutoff, spec) forecast
+         self.scored = defaultdict(lambda: defaultdict(set))   # stage -> function -> dates
+         self.actuals_before = []              # live month actuals when each one is made
++        self.cuts = defaultdict(list)         # stage -> cutoffs that thresholds came from
+         live = weakref.WeakSet()
+         live_actuals = weakref.WeakSet()
+         real_until = History.until.__func__
+         real_trips = History.trips
+         real_forecast = station_methods.forecast_stations
+         real_actual = evaluate_module._Stage.actual
++        real_thresholds = table_module.thresholds
++
++        def thresholds(history, network, cfg):
++            self.cuts[self.stage].append(history.cutoff)
++            return real_thresholds(history, network, cfg)
+ 
+         def actual(stage, month, sections):
+             gc.collect()
+             self.actuals_before.append(len(live_actuals))
+             found = real_actual(stage, month, sections)
+             live_actuals.add(found)
+             return found
+ 
+         def until(cls, root, cutoff):
+             gc.collect()
+@@ -990,20 +999,21 @@ class Spy:
+         def forecast(history, days, spec, cfg, workers=1):
+             self.specs[self.stage].append((history.cutoff, spec))
+             if spec.kind == "sarima" and spec.params["fourier_k"] == fail_k:
+                 raise FitFailed("EM", "LinAlgError")
+             return real_forecast(history, days, spec, cfg, workers)
+ 
+         mp.setattr(History, "until", classmethod(until))
+         mp.setattr(History, "trips", trips)
+         mp.setattr(evaluate_module._Stage, "actual", actual)
+         mp.setattr(station_methods, "forecast_stations", forecast)
++        mp.setattr(table_module, "thresholds", thresholds)
+         for name in ("section_errors", "station_errors", "od_errors"):
+             def scoring(*args, _real=getattr(evaluate_module, name), _name=name, **kwargs):
+                 for frame in args[:2]:
+                     self.scored[self.stage][_name].update(
+                         pd.DatetimeIndex(frame["service_date"]).date)
+                 return _real(*args, **kwargs)
+             mp.setattr(evaluate_module, name, scoring)
+ 
+ 
+ @pytest.fixture(scope="module")
+@@ -1035,21 +1045,21 @@ def pipeline(tmp_path_factory, stage_data):
+ 
+ 
+ def test_stages_run_in_order_and_each_writes_one_report(pipeline):
+     assert sorted(p.name for p in pipeline.out.iterdir()) == [
+         "comparison.json", "selection.json", "test.json"]
+     for stage in STAGES:
+         content = (pipeline.out / f"{stage}.json").read_bytes()
+         report = json.loads(content)
+         assert report == pipeline.runs[stage]
+         assert (report["stage"], report["kind"]) == (stage, "evaluation")
+-        assert report["label_match"] is None
++        assert set(report["label_match"]) == {"stations", "baseline"}
+         # Canonical: sorted keys, 2-space indent, a final newline.
+         assert content == (json.dumps(report, sort_keys=True, indent=2) + "\n").encode()
+     comparison = read_json(pipeline.out / "comparison.json")
+     test = read_json(pipeline.out / "test.json")
+     selection_sha = file_sha(pipeline.out / "selection.json")
+     assert comparison["earlier_reports"] == {"selection": selection_sha}
+     assert test["earlier_reports"] == {
+         "selection": selection_sha, "comparison": file_sha(pipeline.out / "comparison.json")}
+ 
+ 
+@@ -1206,20 +1216,67 @@ def test_selection_reports_each_candidate_and_its_choices(pipeline):
+     assert [c["baseline_days"] for c in baselines] == [2, 4]
+     assert chosen["baseline_days"] == min(
+         baselines, key=lambda c: c["section_wape"])["baseline_days"]
+     assert selection["scores"]["baseline"]["section"]["wape"] == min(
+         c["section_wape"] for c in baselines)
+     assert selection["scores"]["stations"]["section"]["wape"] == best["section_wape"]
+     labels = {c["candidate"] for c in selection["largest_forecast"]}
+     assert len(labels) == 1 + 2      # the kept station model and both baselines
+ 
+ 
++def test_label_counts_compare_the_forecast_and_actual_levels():
++    errors = pd.DataFrame({"section": ["A>B", "A>B", "A>B", "B>C", "B>C"],
++                           "forecast": [10.0, 50.0, 60.0, 0.0, 0.0],
++                           "actual": [20.0, 80.0, 59.0, 5.0, 0.0]})
++    cuts = {"A>B": (20.0, 60.0), "B>C": (0.0, 0.0), "C>D": (1.0, 2.0)}
++    # quieter/quieter, moderate/busy, moderate/moderate, quieter/busy, quieter/quieter
++    assert label_counts(errors, cuts) == {"matched": 3, "cells": 5}
++    with pytest.raises(ValueError, match="B>C"):
++        label_counts(errors, {"A>B": (20.0, 60.0)})
++
++
++def scored_operating_cells(month_entry, cfg):
++    first = date.fromisoformat(month_entry["first_scored"])
++    last = date.fromisoformat(month_entry["last_scored"])
++    left_out = set(month_entry["left_out"])
++    network = load_network(SMALL_NETWORK)
++    return sum(len(network.operating(day_type(d, cfg))) for d in _days(first, last)
++               if d.isoformat() not in left_out)
++
++
++def test_label_match_counts_every_scored_operating_cell(pipeline):
++    cfg = small_config()
++    for stage in STAGES:
++        report = read_json(pipeline.out / f"{stage}.json")
++        cells = {m["month"]: scored_operating_cells(m, cfg) for m in report["months"]}
++        for method in ("stations", "baseline"):
++            block = report["label_match"][method]
++            assert [m["month"] for m in block["by_month"]] == stage_months(stage, cfg)
++            for month in block["by_month"]:
++                assert month["cells"] == cells[month["month"]]
++                assert 0 <= month["matched"] <= month["cells"]
++                assert month["share"] == month["matched"] / month["cells"]
++            assert block["cells"] == sum(m["cells"] for m in block["by_month"])
++            assert block["matched"] == sum(m["matched"] for m in block["by_month"])
++            assert block["share"] == block["matched"] / block["cells"]
++            assert 0 < block["share"] <= 1
++
++
++def test_label_match_uses_thresholds_from_each_months_cutoff(pipeline):
++    """Once per month, from the month's own forecast History: selection's second pass
++    only, since its first pass has no sections."""
++    cfg = small_config()
++    for stage in (*STAGES, "again"):
++        months = stage_months("selection" if stage == "again" else stage, cfg)
++        assert pipeline.spy.cuts[stage] == [cutoff_for(m) for m in months]
++
++
+ def test_the_decision_follows_the_ship_rule_from_both_reports(pipeline):
+     comparison = read_json(pipeline.out / "comparison.json")
+     test = read_json(pipeline.out / "test.json")
+ 
+     def frame(rows):
+         return pd.DataFrame(rows)[["month", "abs_err_model", "abs_err_baseline", "actual"]]
+ 
+     d = ship_decision(frame(comparison["monthly"]), frame(test["monthly"]),
+                       small_config()["ship_rule"])
+     assert test["decision"] == {**dataclasses.asdict(d)}
+@@ -1645,20 +1702,21 @@ def method_as(pipeline, tmp_path, kind):
+ 
+ @pytest.mark.parametrize("kind", ["stations", "baseline"])
+ def test_replay_waits_only_for_a_month_with_no_file(pipeline, tmp_path, kind):
+     """Task 15: December from October's cutoff, before December's file exists."""
+     out = tmp_path / "replay"
+     method = method_as(pipeline, tmp_path, kind)
+     assert not (pipeline.data / "trips/2026-12.parquet").exists()
+     report = replay("2026-12", date(2026, 10, 31), **replay_args(pipeline, out, method=method))
+     assert report["kind"] == "backtest"
+     assert (report["status"], report["scores"]) == ("waiting for data", None)
++    assert report["label_match"] is None
+     assert report["method"] == kind
+     assert sorted(p.name for p in out.iterdir()) == [
+         "replay-2026-12-sections.parquet", "replay-2026-12-stations.parquet",
+         "replay-2026-12.json"]
+     assert read_json(out / "replay-2026-12.json") == report
+     stations = pd.read_parquet(out / "replay-2026-12-stations.parquet")
+     assert len(stations) == 31 * len(STATIONS)
+     assert report["inputs"]["network_sha256"] == NETWORK_SHA
+     assert report["inputs"]["method_sha256"] == file_sha(method)
+     assert set(report["inputs"]["data_files"]) == {
+@@ -1688,20 +1746,24 @@ def test_replay_scores_a_month_from_its_own_file_like_the_test_stage(pipeline, t
+     assert scores["left_out"] == ["2026-10-31"]
+     assert set(report["inputs"]["data_files"]) == {
+         "meta.json", *[f"trips/{m}.parquet" for m in DATA_MONTHS]}
+     assert ("od_hour" in scores) == (kind == "stations")
+     test = read_json(pipeline.out / "test.json")
+     for level in ("station_day", "section"):
+         october = test["scores"][kind][level]["by_month"][1]
+         assert october["month"] == "2026-10"
+         for key in ("abs_err", "actual", "forecast"):
+             assert scores[level][key] == october[key], (level, key)
++    # Labels too: the same forecast, the same cutoff's thresholds, the same cells.
++    october = test["label_match"][kind]["by_month"][1]
++    assert report["label_match"] == {**{k: october[k] for k in ("matched", "cells", "share")},
++                                     "by_month": [october]}
+     # The forecast itself covers the whole month.
+     assert (report["forecast"]["first_day"], report["forecast"]["last_day"]) == (
+         "2026-10-01", "2026-10-31")
+ 
+ 
+ def test_replay_never_reads_the_month_after_its_target(pipeline, tmp_path):
+     """I1 (R59): September is scored from files up to September's alone, even though
+     October's is stored, so its last day stays open."""
+     out = tmp_path / "replay"
+     method = method_as(pipeline, tmp_path, "baseline")
+diff --git a/tests/test_crowding_table.py b/tests/test_crowding_table.py
+new file mode 100644
+index 0000000..2c50a9c
+--- /dev/null
++++ b/tests/test_crowding_table.py
+@@ -0,0 +1,474 @@
++"""Crowding labels and the serving table. All ridership here is made up."""
++import hashlib
++import json
++import re
++from datetime import date, timedelta
++from pathlib import Path
++
++import numpy as np
++import pandas as pd
++import pytest
++
++from crowding import evaluate as evaluate_module
++from crowding.contract import day_type, load_config, month_days
++from crowding.network import DAY_TYPES, load_network
++from crowding.sections import reconstruct
++from crowding.source import DATE_DTYPE, STATION_DTYPE, TRIP_COLUMNS, History, write_months
++from crowding.table import (
++    LEVELS,
++    STALE_DAYS,
++    WEEKS,
++    build_table,
++    forecast_id,
++    level,
++    level_codes,
++    table_bytes,
++    thresholds,
++)
++from machine_learning_files.bart_stations import CODE_TO_NAME, CODES
++
++CFG = load_config()
++NETWORK_FILE = Path("tests/fixtures/crowding/gtfs_small_network.json")
++NETWORK = load_network(NETWORK_FILE)
++# The only stations with riders. Every pair has a path in the small network.
++RIDING = ["12", "CL", "EM", "MT", "OA"]
++HOURS = (6, 8, 9, 17, 25)          # 25 is 1 AM on the next calendar day
++FIRST, LAST = date(2026, 6, 1), date(2026, 10, 31)
++CUTOFF = date(2026, 9, 30)         # a Wednesday; calendar-dated, so September 30 is open
++WINDOW_FIRST, WINDOW_LAST = date(2026, 7, 6), date(2026, 9, 27)   # Monday .. Sunday
++CELL = ["service_date", "section", "service_hour"]
++
++
++def days_between(first, last):
++    return [first + timedelta(days=i) for i in range((last - first).days + 1)]
++
++
++def make_trips(seed=3, first=FIRST, last=LAST, changes=None):
++    """Calendar-dated trips between the RIDING stations. `changes` maps a service date to
++    a factor that multiplies that day's riders."""
++    days = pd.DatetimeIndex(days_between(first, last)).as_unit("us")
++    weekly = np.select([days.dayofweek < 5, days.dayofweek == 5], [1.0, 0.6], 0.4)
++    rng = np.random.default_rng(seed)
++    frames = []
++    for i, origin in enumerate(RIDING):
++        for destination in RIDING:
++            if destination == origin:
++                continue
++            for hour in HOURS:
++                level_ = (10 + 4 * i) * weekly * (3.0 if hour == 8 else 1.0)
++                frames.append(pd.DataFrame({
++                    "service_date": days, "origin": origin, "destination": destination,
++                    "service_hour": hour, "riders": rng.poisson(level_)}))
++    frame = pd.concat(frames, ignore_index=True)
++    for day, factor in (changes or {}).items():
++        on_day = frame["service_date"] == pd.Timestamp(day)
++        frame.loc[on_day, "riders"] = frame.loc[on_day, "riders"] * factor
++    frame = frame.astype({"origin": STATION_DTYPE, "destination": STATION_DTYPE,
++                          "service_hour": "int64", "riders": "int64"})
++    frame["calendar_date"] = frame.service_date + pd.to_timedelta(
++        frame.service_hour // 24, unit="D")
++    return frame[TRIP_COLUMNS]
++
++
++def history_from(path, trips, cutoff=CUTOFF):
++    write_months(trips, path, date_meaning="calendar")
++    return History.until(path, cutoff)
++
++
++@pytest.fixture(scope="module")
++def trips():
++    return make_trips()
++
++
++@pytest.fixture(scope="module")
++def history(tmp_path_factory, trips):
++    return history_from(tmp_path_factory.mktemp("history"), trips)
++
++
++def operating_values(trips, days, cfg=CFG):
++    """Every operating section-hour on `days`, with no riders as 0: worked out the long
++    way, with the whole window reconstructed at once."""
++    wanted = trips["service_date"].isin(pd.DatetimeIndex(days).as_unit("us"))
++    found = reconstruct(trips[wanted].reset_index(drop=True), NETWORK, cfg).sections
++    riders = {(r.service_date.date(), r.section, r.service_hour): r.riders
++              for r in found.itertuples()}
++    values = {}
++    for day in days:
++        for section, hour in NETWORK.operating(day_type(day, cfg)):
++            values.setdefault(section, []).append(riders.get((day, section, hour), 0.0))
++    return values
++
++
++def expected_cuts(values):
++    return {section: tuple(float(p) for p in np.percentile(v, [33, 67]))
++            for section, v in values.items()}
++
++
++# --- Labels ----------------------------------------------------------------------
++
++
++def test_level_boundaries():
++    assert level(33, 33, 67) == "quieter"
++    assert level(67, 33, 67) == "moderate"
++    assert level(67.1, 33, 67) == "busy"
++    assert level(0, 0, 0) == "quieter"
++    assert level(33.0001, 33, 67) == "moderate"
++
++
++def test_level_codes_match_level_exactly_at_the_edges():
++    riders = np.array([0.0, 32.999, 33.0, 33.0001, 50.0, 67.0, 67.0001, 1e9])
++    low, high = np.full(len(riders), 33.0), np.full(len(riders), 67.0)
++    assert [LEVELS[c] for c in level_codes(riders, low, high)] == [
++        level(r, 33.0, 67.0) for r in riders]
++    assert LEVELS == ("quieter", "moderate", "busy")
++
++
++@pytest.mark.parametrize("riders,p33,p67", [
++    (float("nan"), 33, 67), (-1.0, 33, 67), (10, 67, 33), (10, float("nan"), 67),
++    (10, 33, float("inf"))])
++def test_level_refuses_bad_numbers(riders, p33, p67):
++    with pytest.raises(ValueError):
++        level(riders, p33, p67)
++
++
++# --- Thresholds ------------------------------------------------------------------
++
++
++def test_thresholds_use_twelve_complete_weeks_and_all_operating_hours(history, trips):
++    assert WEEKS == 12
++    assert history.complete_weeks(WEEKS) == days_between(WINDOW_FIRST, WINDOW_LAST)
++    values = operating_values(trips, days_between(WINDOW_FIRST, WINDOW_LAST))
++    cuts = thresholds(history, NETWORK, CFG)
++    assert cuts == expected_cuts(values)
++    # Every section that operates on any day type has thresholds, keyed by direction.
++    assert set(cuts) == {s for kind in DAY_TYPES for s, _ in NETWORK.operating(kind)}
++    assert all(isinstance(p, float) for pair in cuts.values() for p in pair)
++    # Sections with no riders at all still get thresholds, from their zeros.
++    quiet = [s for s, v in values.items() if not any(v)]
++    assert quiet and all(cuts[s] == (0.0, 0.0) for s in quiet)
++    # Hours without riders count as 0: leaving them out would give other thresholds.
++    without_zeros = {s: [x for x in v if x] for s, v in values.items()}
++    assert any(cuts[s] != expected_cuts({s: v})[s]
++               for s, v in without_zeros.items() if v)
++    # A section-direction's two directions are kept apart.
++    assert cuts["EM>MT"] != cuts["MT>EM"]
++
++
++def test_thresholds_ignore_days_outside_the_twelve_weeks(tmp_path, history):
++    cuts = thresholds(history, NETWORK, CFG)
++    # The Sunday before the window, and the last full day after it (not a full week).
++    outside = make_trips(changes={date(2026, 7, 5): 9, date(2026, 9, 29): 9})
++    assert thresholds(history_from(tmp_path / "outside", outside), NETWORK, CFG) == cuts
++    inside = make_trips(changes={date(2026, 8, 4): 9})
++    assert thresholds(history_from(tmp_path / "inside", inside), NETWORK, CFG) != cuts
++
++
++def test_future_data_does_not_change_the_thresholds(tmp_path, history, trips):
++    cuts = thresholds(history, NETWORK, CFG)
++    later = make_trips(seed=99, first=date(2026, 10, 1), last=date(2026, 12, 31))
++    # The open cutoff day changes too: its riders are not known at the cutoff.
++    changed = make_trips(changes={CUTOFF: 9})
++    kept = changed[changed["service_date"] < pd.Timestamp("2026-10-01")]
++    future = pd.concat([kept, later], ignore_index=True)
++    assert thresholds(history_from(tmp_path / "future", future), NETWORK, CFG) == cuts
++
++
++def test_thresholds_read_one_week_at_a_time(history, monkeypatch):
++    spans = []
++    real = History.trips
++
++    def spy(self, start, end):
++        spans.append((start, end))
++        return real(self, start, end)
++
++    monkeypatch.setattr(History, "trips", spy)
++    thresholds(history, NETWORK, CFG)
++    assert len(spans) == WEEKS
++    assert all((end - start).days <= 6 for start, end in spans)
++    assert spans[0][0] == WINDOW_FIRST and spans[-1][1] == WINDOW_LAST
++
++
++def disrupted(*days, as_text=False):
++    cfg = {**CFG, "disruptions": [
++        {"date": d.isoformat() if as_text else d, "reason": "made up", "source": "test"}
++        for d in days]}
++    return cfg
++
++
++@pytest.mark.parametrize("as_text", [False, True])
++def test_disruption_days_change_thresholds_but_not_scores(tmp_path, as_text):
++    storm = date(2026, 8, 4)          # a Tuesday inside the window, made very busy
++    trips = make_trips(changes={storm: 20})
++    history = history_from(tmp_path / "storm", trips)
++    cfg = disrupted(storm, as_text=as_text)
++    window = days_between(WINDOW_FIRST, WINDOW_LAST)
++    normal = thresholds(history, NETWORK, CFG)
++    left_out = thresholds(history, NETWORK, cfg)
++    assert normal == expected_cuts(operating_values(trips, window))
++    assert left_out == expected_cuts(operating_values(
++        trips, [d for d in window if d != storm]))
++    assert left_out != normal
++
++    # Scores still count the day, with the same cells and errors either way.
++    on_day = trips[trips["service_date"] == pd.Timestamp(storm)].reset_index(drop=True)
++    actual = reconstruct(on_day, NETWORK, CFG).sections
++    forecast = actual.assign(riders=actual["riders"] * 0.5)
++    errors = evaluate_module.section_errors(forecast, actual, NETWORK, cfg)
++    assert errors.equals(evaluate_module.section_errors(forecast, actual, NETWORK, CFG))
++    assert set(errors["service_date"].dt.date) == {storm}
++    assert len(errors) == len(NETWORK.operating("weekday"))
++    month = evaluate_module._section_month(forecast, actual, NETWORK, cfg, left_out)
++    assert month["labels"]["cells"] == len(errors)
++
++
++def test_thresholds_refuse_when_every_day_is_left_out(history):
++    cfg = disrupted(*days_between(WINDOW_FIRST, WINDOW_LAST))
++    with pytest.raises(ValueError, match="left out"):
++        thresholds(history, NETWORK, cfg)
++
++
++def test_thresholds_need_twelve_weeks_after_history_start(history):
++    with pytest.raises(ValueError, match="history_start"):
++        thresholds(history, NETWORK, {**CFG, "history_start": "2026-07-07"})
++
++
++@pytest.mark.parametrize("entry", [{"reason": "no date"}, {"date": "August 4"}, "2026-08-04"])
++def test_thresholds_refuse_a_bad_disruption_entry(history, entry):
++    with pytest.raises(ValueError, match="disruption"):
++        thresholds(history, NETWORK, {**CFG, "disruptions": [entry]})
++
++
++# --- The serving table -----------------------------------------------------------
++
++DATA_THROUGH = date(2026, 11, 30)
++TARGET = month_days("2027-01")
++CREATED = "2026-12-08T18:00:00Z"
++
++
++def meta(**changes):
++    return {"forecast_type": "month_ahead", "method": "stations",
++            "data_through": DATA_THROUGH.isoformat(), "created_at": CREATED,
++            "day_types": {d.isoformat(): day_type(d, CFG) for d in TARGET}, **changes}
++
++
++def forecast_sections(days=TARGET, seed=5, network=NETWORK):
++    """Made-up section riders on every section that runs, at every service hour (so
++    some are outside the operating hours), with some cells missing."""
++    rng = np.random.default_rng(seed)
++    rows = []
++    for day in days:
++        for section in network.sections(day_type(day, CFG)):
++            for hour in range(3, 27):
++                if rng.random() < 0.8:
++                    rows.append((day, section, hour, float(rng.uniform(0, 300))))
++    frame = pd.DataFrame(rows, columns=["service_date", "section", "service_hour", "riders"])
++    return frame.astype({"service_date": DATE_DTYPE, "service_hour": "int64"})
++
++
++@pytest.fixture(scope="module")
++def cuts(history):
++    return thresholds(history, NETWORK, CFG)
++
++
++@pytest.fixture(scope="module")
++def forecast():
++    return forecast_sections()
++
++
++def test_table_has_version_1_shape(forecast, cuts):
++    table = build_table(forecast, cuts, NETWORK, meta())
++    assert set(table) == {"version", "forecast_id", "forecast_type", "method",
++                          "data_through", "created_at", "network_sha256", "stations",
++                          "sections", "day_types", "days", "direct"}
++    assert (table["version"], table["forecast_type"], table["method"]) == (
++        1, "month_ahead", "stations")
++    assert (table["data_through"], table["created_at"]) == ("2026-11-30", CREATED)
++    assert table["network_sha256"] == NETWORK.sha256
++    assert table["sections"] == sorted({s for k in DAY_TYPES for s in NETWORK.sections(k)})
++    codes = sorted({code for s in table["sections"] for code in s.split(">")})
++    assert table["stations"] == {code: CODE_TO_NAME[code] for code in codes}
++    assert table["day_types"] == meta()["day_types"]
++    assert sorted(table["days"]) == [d.isoformat() for d in TARGET]
++    # direct: every pair with a direct pattern, for each day type in the table.
++    assert sorted(table["direct"]) == sorted(set(meta()["day_types"].values()))
++    for kind, pairs in table["direct"].items():
++        expected = {}
++        for origin in codes:
++            for destination in codes:
++                found = None if origin == destination else NETWORK.direct(
++                    origin, destination, kind)
++                if found is not None:
++                    expected[f"{origin}>{destination}"] = [
++                        [table["sections"].index(s), round(m, 6)] for s, m in found]
++        assert pairs == expected
++    em_mt = NETWORK.direct("EM", "MT", "weekday")
++    assert table["direct"]["weekday"]["EM>MT"] == [
++        [table["sections"].index("EM>MT"), em_mt[0][1]]]
++    # The whole table is plain JSON.
++    assert json.loads(table_bytes(table)) == table
++
++
++def test_only_operating_section_hours_are_included(forecast, cuts):
++    table = build_table(forecast, cuts, NETWORK, meta())
++    riders = {(r.service_date.date(), r.section, r.service_hour): r.riders
++              for r in forecast.itertuples()}
++    outside = [k for k in riders if (k[1], k[2]) not in NETWORK.operating(day_type(k[0], CFG))]
++    assert outside and any(r > 0 for k, r in riders.items() if k in outside)
++    for day in TARGET:
++        kind = day_type(day, CFG)
++        hours = table["days"][day.isoformat()]
++        found = {(table["sections"][i], int(hour))
++                 for hour, entries in hours.items() for i, _, _ in entries}
++        # Every operating cell, and nothing else, even where the forecast had no row.
++        assert found == NETWORK.operating(kind)
++        assert sum(len(entries) for entries in hours.values()) == len(found)
++        for hour, entries in hours.items():
++            assert [e[0] for e in entries] == sorted(e[0] for e in entries)
++            for i, rounded, label in entries:
++                section = table["sections"][i]
++                value = riders.get((day, section, int(hour)), 0.0)
++                assert label == level(value, *cuts[section])
++                assert type(rounded) is int and rounded == int(np.floor(value + 0.5))
++
++
++def test_riders_are_rounded_after_the_level_is_set():
++    monday = date(2027, 1, 4)
++    section, hour = "EM>MT", 8
++    assert (section, hour) in NETWORK.operating("weekday")
++    one_day = {"day_types": {monday.isoformat(): "weekday"}}
++    found = {}
++    for riders in (33.4, 66.6, 67.4, 67.5):
++        frame = pd.DataFrame({"service_date": [pd.Timestamp(monday)], "section": [section],
++                              "service_hour": [hour], "riders": [riders]}).astype(
++            {"service_date": DATE_DTYPE})
++        cuts = {s: (33.0, 67.0) for k in DAY_TYPES for s, _ in NETWORK.operating(k)}
++        table = build_table(frame, cuts, NETWORK, meta(**one_day))
++        index = table["sections"].index(section)
++        [entry] = [e for e in table["days"][monday.isoformat()][str(hour)] if e[0] == index]
++        found[riders] = entry[1:]
++    assert found == {33.4: [33, "moderate"], 66.6: [67, "moderate"],
++                     67.4: [67, "busy"], 67.5: [68, "busy"]}
++
++
++def test_two_builds_are_byte_identical_when_created_at_is_fixed(forecast, cuts):
++    one = table_bytes(build_table(forecast, cuts, NETWORK, meta()))
++    shuffled = forecast.sample(frac=1.0, random_state=7)
++    reordered = dict(reversed(list(cuts.items())))
++    two = table_bytes(build_table(shuffled, reordered, NETWORK, meta()))
++    assert one == two
++    # Canonical: sorted keys, no spaces, one final newline.
++    table = json.loads(one)
++    assert one == (json.dumps(table, sort_keys=True, separators=(",", ":"))
++                   + "\n").encode("utf-8")
++    later = table_bytes(build_table(forecast, cuts, NETWORK,
++                                    meta(created_at="2026-12-08T18:00:01Z")))
++    assert later != one
++
++
++def test_forecast_id_is_the_creation_time_and_the_tables_own_hash(forecast, cuts):
++    table = build_table(forecast, cuts, NETWORK, meta())
++    assert re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}", table["forecast_id"])
++    without = {k: v for k, v in table.items() if k != "forecast_id"}
++    sha = hashlib.sha256(table_bytes(without)).hexdigest()
++    assert table["forecast_id"] == f"20261208T180000Z-{sha[:8]}"
++    assert forecast_id(table) == forecast_id(without) == table["forecast_id"]
++    other = build_table(forecast_sections(seed=6), cuts, NETWORK, meta())
++    assert other["forecast_id"][:17] == table["forecast_id"][:17]
++    assert other["forecast_id"] != table["forecast_id"]
++
++
++def test_freshness_allows_days_up_to_62_days_after_the_data(cuts):
++    assert STALE_DAYS == CFG["stale_days"] == 62
++    last_ok = DATA_THROUGH + timedelta(days=62)
++    for day in (DATA_THROUGH + timedelta(days=1), last_ok):
++        frame = forecast_sections(days=[day])
++        build_table(frame, cuts, NETWORK, meta(day_types={day.isoformat(): day_type(day, CFG)}))
++    for day in (DATA_THROUGH, last_ok + timedelta(days=1)):
++        frame = forecast_sections(days=[day])
++        with pytest.raises(ValueError, match="days after"):
++            build_table(frame, cuts, NETWORK,
++                        meta(day_types={day.isoformat(): day_type(day, CFG)}))
++
++
++def bad_frames(forecast):
++    first = forecast.iloc[[0]]
++    return {
++        "a date that is not a target day": pd.concat([forecast, first.assign(
++            service_date=pd.Timestamp("2027-02-01"))], ignore_index=True),
++        "an unknown section": pd.concat([forecast, first.assign(section="EM>XX")],
++                                        ignore_index=True),
++        "a repeated cell": pd.concat([forecast, first], ignore_index=True),
++        "negative riders": forecast.assign(riders=-forecast["riders"]),
++        "missing riders": forecast.assign(riders=np.nan),
++        "an hour outside the service day": forecast.assign(service_hour=27),
++        "a time of day": forecast.assign(
++            service_date=forecast["service_date"] + pd.Timedelta(hours=1)),
++    }
++
++
++@pytest.mark.parametrize("name", list(bad_frames(forecast_sections(days=TARGET[:2]))))
++def test_build_table_refuses_bad_sections(cuts, name):
++    frame = bad_frames(forecast_sections(days=TARGET[:2]))[name]
++    days = {d.isoformat(): day_type(d, CFG) for d in TARGET[:2]}
++    with pytest.raises(ValueError):
++        build_table(frame, cuts, NETWORK, meta(day_types=days))
++
++
++@pytest.mark.parametrize("changes", [
++    {"forecast_type": "weekly"}, {"method": "prophet"}, {"data_through": "30/11/2026"},
++    {"created_at": "2026-12-08 18:00:00"}, {"created_at": "2026-12-08T18:00:00+00:00"},
++    {"day_types": {}}, {"day_types": {"2027-01-04": "holiday"}},
++    {"day_types": {"2027-1-4": "weekday"}}, {"extra": 1}])
++def test_build_table_refuses_bad_meta(changes):
++    frame = forecast_sections(days=[date(2027, 1, 4)])
++    cuts = {s: (1.0, 2.0) for k in DAY_TYPES for s, _ in NETWORK.operating(k)}
++    with pytest.raises(ValueError):
++        build_table(frame, cuts, NETWORK, meta(**{"day_types": {"2027-01-04": "weekday"},
++                                                  **changes}))
++
++
++def test_build_table_refuses_missing_or_bad_thresholds(forecast, cuts):
++    missing = {s: c for s, c in cuts.items() if s != "EM>MT"}
++    with pytest.raises(ValueError, match="EM>MT"):
++        build_table(forecast, missing, NETWORK, meta())
++    with pytest.raises(ValueError):
++        build_table(forecast, {**cuts, "EM>MT": (5.0, 1.0)}, NETWORK, meta())
++    with pytest.raises(ValueError):
++        build_table(forecast, {**cuts, "EM>MT": (float("nan"), 1.0)}, NETWORK, meta())
++
++
++def write_line_network(path):
++    """The worst case for size: all 50 stations on one line, both ways, every day type,
++    every section running every hour, with times that need six decimals."""
++    offsets = [round(i * 61 / 60, 6) for i in range(len(CODES))]
++    patterns = [
++        {"id": "up", "day_types": list(DAY_TYPES), "stations": list(CODES),
++         "offsets_min": offsets},
++        {"id": "down", "day_types": list(DAY_TYPES), "stations": list(reversed(CODES)),
++         "offsets_min": offsets}]
++    sections = [f"{a}>{b}" for a, b in zip(CODES, CODES[1:])]
++    sections += [f"{b}>{a}" for a, b in zip(CODES, CODES[1:])]
++    path.write_text(json.dumps({
++        "version": 1, "feed_sha256": "0" * 64, "source_url": "made-up",
++        "published_on": None, "valid_from": "2027-01-01", "valid_to": "2027-01-31",
++        "transfer_minutes": 5, "patterns": patterns,
++        "operating": {kind: {s: list(range(3, 27)) for s in sections} for kind in DAY_TYPES}}))
++    return path
++
++
++def test_a_table_for_50_stations_and_31_days_is_under_5_mb(tmp_path):
++    network = load_network(write_line_network(tmp_path / "line.json"))
++    sections = sorted({s for k in DAY_TYPES for s in network.sections(k)})
++    assert len(sections) == 98
++    cells = [(pd.Timestamp(d), s, h) for d in TARGET for s in sections for h in range(3, 27)]
++    frame = pd.DataFrame(cells, columns=["service_date", "section", "service_hour"]).astype(
++        {"service_date": DATE_DTYPE, "service_hour": "int64"})
++    frame["riders"] = 54321.25          # five digits, and the longest label
++    cuts = {s: (1.0, 99999.0) for s in sections}
++    table = build_table(frame, cuts, network, meta())
++    assert len(table["stations"]) == 50
++    assert {len(table["direct"][k]) for k in table["direct"]} == {50 * 49}
++    assert sum(len(e) for day in table["days"].values() for e in day.values()) == 31 * 98 * 24
++    size = len(table_bytes(table))
++    print(f"50-station, 31-day table: {size} bytes")
++    assert size < 5_000_000

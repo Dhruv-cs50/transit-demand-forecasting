@@ -1,0 +1,94 @@
+# Review package: c6a055b..HEAD
+
+## Commits
+11e9777 fix(crowding): refuse symlinks to another repository's top level
+
+## Files changed
+ crowding/evaluate.py            | 14 +++++++-------
+ tests/test_crowding_evaluate.py | 14 ++++++++++++++
+ 2 files changed, 21 insertions(+), 7 deletions(-)
+
+## Diff
+diff --git a/crowding/evaluate.py b/crowding/evaluate.py
+index 8d1b02c..9fed662 100644
+--- a/crowding/evaluate.py
++++ b/crowding/evaluate.py
+@@ -380,32 +380,32 @@ def _top_level(folder: Path) -> Path:
+     return Path(found.stdout.strip())
+ 
+ 
+ def require_committed(path: Path) -> None:
+     """Raise RuntimeError unless `path` is committed, unchanged, in its own repository."""
+     if ".." in Path(path).parts:   # abspath would remove it without following links
+         raise RuntimeError(f"{path} goes up through ..; give the file's own path")
+     path = Path(os.path.abspath(path))
+     if not path.is_file():
+         raise RuntimeError(f"{path} does not exist")
++    # A symlink that sits in any git working tree could lead to another repository's
++    # file, even to its top level. Links outside every working tree, like /tmp, are fine.
++    for part in [path, *path.parents]:
++        if part.is_symlink() and _git(part.parent, "rev-parse", "--show-toplevel"
++                                      ).returncode == 0:
++            raise RuntimeError(f"{path} goes through {part}, a symlink in a git working tree")
+     top = _top_level(path.parent)
+-    # No part of the path from the repository's top level down may be a symlink, or the
+-    # file could belong to another repository. Links above it, like /tmp, are fine.
+-    inside = [path]
+     for folder in path.parents:
+         if folder.resolve() == top:
+             break
+-        inside.append(folder)
+     else:
+-        raise RuntimeError(f"{path} does not reach {top} without a symlink")
+-    if any(part.is_symlink() for part in inside):
+-        raise RuntimeError(f"{path} goes through a symlink inside {top}")
++        raise RuntimeError(f"{path} does not reach {top}")
+     name = path.relative_to(folder).as_posix()
+     if _git(top, "ls-files", "--error-unmatch", "--", name).returncode != 0:
+         raise RuntimeError(f"{path} is not tracked by git")
+     if _git(top, "diff", "--quiet", "HEAD", "--", name).returncode != 0:
+         raise RuntimeError(f"{path} differs from the last commit")
+     # `diff` trusts the index, which can be told to skip a file. Compare the bytes too.
+     committed = _git(top, "rev-parse", "--verify", "--quiet", f"HEAD:{name}")
+     current = _git(top, "hash-object", "--no-filters", "--", name)
+     if (committed.returncode != 0 or current.returncode != 0
+             or committed.stdout.strip() != current.stdout.strip()):
+diff --git a/tests/test_crowding_evaluate.py b/tests/test_crowding_evaluate.py
+index a38187c..f0750dd 100644
+--- a/tests/test_crowding_evaluate.py
++++ b/tests/test_crowding_evaluate.py
+@@ -662,20 +662,34 @@ def test_require_committed_refuses_a_symlinked_folder_inside_the_repository(repo
+     (repo / "evaluation/alias").symlink_to("outputs")
+     git(repo, "add", "evaluation/alias")
+     git(repo, "commit", "-q", "-m", "alias")
+     with pytest.raises(RuntimeError):
+         require_committed(repo / "evaluation/alias/selection.json")
+     # So is a path that goes up through `..`, which abspath would tidy away.
+     with pytest.raises(RuntimeError):
+         require_committed(repo / "evaluation/alias/../outputs/selection.json")
+ 
+ 
++def test_require_committed_refuses_a_link_to_another_repositorys_top_level(tmp_path):
++    # Repository `a` commits evaluation/outputs as a link to the top level of `b`, which
++    # commits both reports. `a` has no record of either.
++    make_repo(tmp_path / "b", {"selection.json": "{}\n", "reports/selection.json": "{}\n"})
++    a = make_repo(tmp_path / "a", {"notes.txt": "x\n"})
++    (a / "evaluation").mkdir()
++    (a / "evaluation/outputs").symlink_to("../../b")
++    git(a, "add", "evaluation/outputs")
++    git(a, "commit", "-q", "-m", "link")
++    for name in ("selection.json", "reports/selection.json"):
++        with pytest.raises(RuntimeError):
++            require_committed(a / "evaluation/outputs" / name)
++
++
+ def test_require_committed_allows_a_symlink_above_the_repository(repo, tmp_path):
+     # Like macOS /tmp -> /private/tmp: the link is outside the repository.
+     (tmp_path / "alias").symlink_to(repo)
+     require_committed(tmp_path / "alias/evaluation/outputs/selection.json")
+ 
+ 
+ def test_code_identity_reports_dirty_crowding_code(repo, tmp_path):
+     head = git(repo, "rev-parse", "HEAD")
+     assert code_identity(repo) == {"commit": head, "dirty": False}
+ 

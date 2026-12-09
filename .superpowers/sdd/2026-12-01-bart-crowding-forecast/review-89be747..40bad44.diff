@@ -1,0 +1,1854 @@
+# Review package: 89be747..HEAD
+
+## Commits
+40bad44 feat(crowding): evaluation stages, replay and command line
+
+## Files changed
+ .gitignore                      |   9 +-
+ crowding/evaluate.py            | 813 ++++++++++++++++++++++++++++++++++++++-
+ tests/test_crowding_evaluate.py | 829 +++++++++++++++++++++++++++++++++++++++-
+ 3 files changed, 1630 insertions(+), 21 deletions(-)
+
+## Diff
+diff --git a/.gitignore b/.gitignore
+index 51b6e4f..3af8339 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -9,21 +9,21 @@ __pycache__/
+ data/raw/
+ # The feature store (~60 KB) is versioned: Dockerfile.api bakes it in, and the
+ # raw workbooks it is built from cannot be re-fetched automatically.
+ data/processed/*
+ !data/processed/feature_store.parquet
+ # The Caltrain store (68 rows) is versioned too, like the BART store.
+ !data/processed/caltrain_store.parquet
+ models/baselines/outputs/
+ models/chronos2/outputs/
+ models/chronos2/weights/
+-evaluation/outputs/
++evaluation/outputs/*
+ 
+ # Claude / agent internals
+ .agents/
+ .claude/*
+ !.claude/agents/
+ skills-lock.json
+ 
+ # Redundant / scratch directories
+ Website-code/
+ Final_eda /
+@@ -100,14 +100,19 @@ node_modules/
+ # Yarn Integrity file
+ .yarn-integrity
+ 
+ # dotenv environment variables file
+ .env
+ 
+ # dataconnect generated files
+ .dataconnect
+ 
+ # Run outputs (benchmarks, interval study cache, calibrators): regenerated, never committed
+-evaluation/outputs/
++evaluation/outputs/*
++# Except the crowding stage reports: each stage needs the earlier ones committed.
++# These lines must come after every evaluation/outputs/* line.
++!evaluation/outputs/crowding/
++evaluation/outputs/crowding/*
++!evaluation/outputs/crowding/*.json
+ 
+ # Caltrain board PDFs (downloaded cache for data/caltrain; never committed)
+ data/caltrain/pdf_cache/
+diff --git a/crowding/evaluate.py b/crowding/evaluate.py
+index 9fed662..5ed915b 100644
+--- a/crowding/evaluate.py
++++ b/crowding/evaluate.py
+@@ -6,47 +6,68 @@ The station method ships only if all three of its rules hold:
+ 1. Its pooled comparison WAPE is at least `min_improvement` (5%) lower than the baseline's.
+ 2. It wins at least `min_wins` of the comparison months. A tie is not a win.
+ 3. Its pooled test WAPE is no higher than the baseline's.
+ 
+ Otherwise the baseline ships. WAPEs are pooled: absolute errors and actuals are added up
+ over all months, never averaged by month. The only allowance is for floating-point
+ rounding, and it is relative: 1e-12 of the value compared against.
+ 
+ Section actuals are reconstructed from trips through the schedule. Nobody measured them.
+ 
+-This file also has the guards that keep stage reports fixed once written, and the
+-evaluation periods.
++This file also has the guards that keep stage reports fixed once written, the
++evaluation periods, the three stages, the replay and the command line:
++
++    python -m crowding.evaluate {selection,comparison,test} --data ROOT --network PATH \
++        --out evaluation/outputs/crowding --workers N [--config configs/crowding.yaml]
++    python -m crowding.evaluate replay --target 2026-12 --cutoff 2026-10-31 --data ROOT \
++        --network PATH --method configs/crowding_method.json --out PATH
++
++The stages run once each, in order: `selection` chooses the settings, `comparison`
++checks rules 1 and 2, and `test` checks rule 3 and writes the method file. Each one
++needs the earlier reports committed, and none can overwrite its report.
+ """
+ from __future__ import annotations
+ 
++import argparse
+ import hashlib
+ import json
++import logging
+ import math
+ import os
+ import subprocess
+-from dataclasses import dataclass
+-from datetime import date
++import sys
++import traceback
++from collections import Counter
++from dataclasses import dataclass, field, replace
++from datetime import date, datetime, timedelta, timezone
+ from pathlib import Path
+ from typing import Literal
+ 
+ import numpy as np
+ import pandas as pd
++import yaml
+ 
++from crowding import sections as section_methods
++from crowding import stations as station_methods
+ from crowding.contract import (
++    cutoff_for,
+     day_type,
+     is_sunday_service,
+     load_config,
+     month_days,
+     other_holidays,
++    require_confirmed,
+ )
+-from crowding.network import FIRST_HOUR, LAST_HOUR, Network
++from crowding.network import FIRST_HOUR, LAST_HOUR, Network, load_network
++from crowding.sections import NoShares
+ from crowding.source import DATE_DTYPE, History
++from crowding.stations import FitFailed, StationSpec
+ 
+ # Relative allowance for floating-point rounding in the ship rule.
+ ROUNDING = 1e-12
+ STAGES = ("selection", "comparison", "test")
+ # The last day of the test period. All actuals are read up to here, never later.
+ ACTUALS_CUTOFF = date(2026, 10, 31)
+ 
+ _CELL = ["service_date", "section", "service_hour"]
+ _STATION_DAY = ["service_date", "station"]
+ _OD = ["month", "day_type", "origin", "destination", "service_hour"]
+@@ -313,42 +334,49 @@ def _check_months(frame: pd.DataFrame, count: int, name: str) -> None:
+ 
+ def _at_most(value: float, limit: float) -> bool:
+     """value <= limit, allowing only floating-point rounding relative to the limit."""
+     return value <= limit + ROUNDING * max(1.0, abs(limit))
+ 
+ 
+ def _pooled(frame: pd.DataFrame, column: str) -> float:
+     return 100.0 * _sum(frame[column]) / _sum(frame["actual"])
+ 
+ 
++def _comparison_rules(comparison: pd.DataFrame, rule: dict) -> dict:
++    """Rules 1 and 2 on a checked comparison frame, with the numbers they used."""
++    model, base = _pooled(comparison, "abs_err_model"), _pooled(comparison, "abs_err_baseline")
++    improvement = _at_most(model, (1 - rule["min_improvement"]) * base)
++    # A win must beat the baseline by more than rounding, so a tie is never a win.
++    wins = sum(
++        m < b - ROUNDING * max(1.0, abs(b)) for m, b in zip(
++            comparison["abs_err_model"].to_numpy(dtype="float64"),
++            comparison["abs_err_baseline"].to_numpy(dtype="float64")))
++    return {"rules": {"improvement": bool(improvement), "wins": bool(wins >= rule["min_wins"])},
++            "comparison_wape_model": float(model), "comparison_wape_baseline": float(base),
++            "wins": int(wins)}
++
++
+ def ship_decision(comparison: pd.DataFrame, test: pd.DataFrame,
+                   rule: dict | None = None) -> Decision:
+     """Apply the fixed ship rule. Each frame has `month, abs_err_model,
+     abs_err_baseline, actual` (see `paired_months`). `rule` defaults to the config's."""
+     if rule is None:
+         rule = load_config()["ship_rule"]
+     _check_months(comparison, rule["comparison_months"], "comparison")
+     _check_months(test, rule["test_months"], "test")
+ 
+-    model, base = _pooled(comparison, "abs_err_model"), _pooled(comparison, "abs_err_baseline")
+-    improvement = _at_most(model, (1 - rule["min_improvement"]) * base)
+-    # A win must beat the baseline by more than rounding, so a tie is never a win.
+-    wins = sum(
+-        m < b - ROUNDING * max(1.0, abs(b)) for m, b in zip(
+-            comparison["abs_err_model"].to_numpy(dtype="float64"),
+-            comparison["abs_err_baseline"].to_numpy(dtype="float64")))
++    found = _comparison_rules(comparison, rule)
+     test_model, test_base = _pooled(test, "abs_err_model"), _pooled(test, "abs_err_baseline")
+-    rules = {"improvement": bool(improvement), "wins": bool(wins >= rule["min_wins"]),
+-             "test": bool(_at_most(test_model, test_base))}
++    rules = {**found["rules"], "test": bool(_at_most(test_model, test_base))}
+     return Decision("stations" if all(rules.values()) else "baseline", rules,
+-                    float(model), float(base), int(wins), float(test_model),
+-                    float(test_base))
++                    found["comparison_wape_model"], found["comparison_wape_baseline"],
++                    found["wins"], float(test_model), float(test_base))
+ 
+ 
+ # --- Report guards -----------------------------------------------------------
+ 
+ 
+ def write_report(path: Path, payload: dict) -> str:
+     """Write canonical JSON to a new file and return the sha256 of its bytes.
+ 
+     Raises FileExistsError, changing nothing, if anything is already at `path`,
+     including a symlink. The bytes are made before the file is created, so a payload
+@@ -472,10 +500,763 @@ def scored_days(month: str, actual_history: History) -> list[date]:
+     days = month_days(month)
+     if days[0] < actual_history.first_day:
+         raise ValueError(f"{month} starts before the first stored day, "
+                          f"{actual_history.first_day}")
+     scored = [day for day in days if day <= actual_history.last_full_day]
+     missing = days[len(scored):]
+     if missing and missing != [ACTUALS_CUTOFF]:
+         raise ValueError(f"{month} is missing {len(missing)} days from {missing[0]}; "
+                          f"only {ACTUALS_CUTOFF} may be left out")
+     return scored
++
++
++# --- Run identity and inputs ---------------------------------------------------
++
++DEFAULT_CONFIG = Path("configs/crowding.yaml")
++DEFAULT_METHOD = Path("configs/crowding_method.json")
++REPORT_KIND = "evaluation"
++REPLAY_KIND = "backtest"
++WAITING = "waiting for data"
++
++log = logging.getLogger(__name__)
++
++# The crowding package. Its repository is the default for a run's code identity.
++_PACKAGE = Path(__file__).resolve().parent
++# The reports each stage needs, committed, before it runs.
++_EARLIER = {"selection": (), "comparison": ("selection",), "test": ("selection", "comparison")}
++# The month files that `History.until` reads.
++_MONTH_FILES = "[0-9][0-9][0-9][0-9]-[0-9][0-9].parquet"
++_SETTINGS = ("station_spec", "share_weeks", "share_alpha", "baseline_days")
++
++
++def untracked_code(repo: Path) -> bool:
++    """Whether any untracked `.py` file is under `crowding/`, ignored ones included.
++
++    Python can import such a file, but the commit doesn't record it.
++    """
++    top = _top_level(Path(repo))
++    listed = _git(top, "ls-files", "--others", "-z", "--", "crowding")
++    if listed.returncode != 0:
++        raise RuntimeError(f"git ls-files failed in {top}: {listed.stderr.strip()}")
++    return any(name.endswith(".py") for name in listed.stdout.split("\0"))
++
++
++def run_identity(repo: Path) -> dict:
++    """The code a run used. `dirty` is True if tracked crowding code differs from HEAD
++    (`tracked_changes`, see `code_identity`) or `untracked_code` is True."""
++    code = code_identity(repo)
++    untracked = untracked_code(repo)
++    return {"code_commit": code["commit"], "dirty": code["dirty"] or untracked,
++            "tracked_changes": code["dirty"], "untracked_code": untracked}
++
++
++def _file_sha256(path: Path) -> str:
++    digest = hashlib.sha256()
++    with open(path, "rb") as f:
++        for block in iter(lambda: f.read(1 << 20), b""):
++            digest.update(block)
++    return digest.hexdigest()
++
++
++def _read_config(cfg: Path | str | None) -> tuple[dict, str]:
++    """The config and the sha256 of its file, from one read of the bytes."""
++    if isinstance(cfg, dict):
++        raise TypeError("cfg is the config file's path, so that its sha256 can be recorded")
++    content = Path(DEFAULT_CONFIG if cfg is None else cfg).read_bytes()
++    return yaml.safe_load(content), hashlib.sha256(content).hexdigest()
++
++
++def _data_files(data: Path, last_month: str) -> dict[str, str]:
++    """sha256 of meta.json and of each stored month up to `last_month`: the files that
++    `History.until` reads for a cutoff in that month. Names are relative to `data`."""
++    months = sorted(p.name for p in (data / "trips").glob(_MONTH_FILES)
++                    if p.stem <= last_month)
++    return {name: _file_sha256(data / name)
++            for name in ["meta.json", *(f"trips/{m}" for m in months)]}
++
++
++def _check_start(history: History, cfg: dict) -> None:
++    start = date.fromisoformat(str(cfg["history_start"]))
++    if history.first_day < start:
++        raise ValueError(f"the data starts on {history.first_day}, before history_start, "
++                         f"{start}")
++
++
++def _now() -> str:
++    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
++
++
++# --- Scores for reports ------------------------------------------------------
++
++
++def _on_days(frame: pd.DataFrame, days: list[date]) -> pd.DataFrame:
++    """Only the rows on `days`. Nothing outside the scored days is ever scored."""
++    keep = pd.DatetimeIndex(frame["service_date"]).isin(pd.DatetimeIndex(days).as_unit("us"))
++    return frame[keep].reset_index(drop=True)
++
++
++def _totals(frame: pd.DataFrame) -> dict:
++    return {"abs_err": _sum(frame["abs_err"]), "actual": _sum(frame["actual"]),
++            "forecast": _sum(frame["forecast"])}
++
++
++def _pool(found: list[dict]) -> dict:
++    return {key: math.fsum(t[key] for t in found) for key in ("abs_err", "actual", "forecast")}
++
++
++def _rates(totals: dict) -> dict:
++    """The totals with WAPE and bias in percent, or None if there are no actual riders."""
++    actual = totals["actual"]
++    return {**totals,
++            "wape": 100.0 * totals["abs_err"] / actual if actual else None,
++            "bias": 100.0 * (totals["forecast"] - actual) / actual if actual else None}
++
++
++def _by_month(found: dict[str, dict]) -> dict:
++    """Pooled rates, then rates by month, from each month's totals."""
++    months = sorted(found)
++    return {**_rates(_pool([found[m] for m in months])),
++            "by_month": [{"month": m, **_rates(found[m])} for m in months]}
++
++
++def _outside(frame: pd.DataFrame, network: Network, cfg: dict) -> dict:
++    riders = _sum(frame["riders"])
++    share = outside_share(frame, network, cfg) if riders > 0 else 0.0
++    return {"outside": share * riders, "riders": riders}
++
++
++def _outside_block(found: dict[str, dict]) -> dict:
++    def share(t: dict) -> float | None:
++        return t["outside"] / t["riders"] if t["riders"] else None
++
++    months = sorted(found)
++    pooled = {key: math.fsum(found[m][key] for m in months) for key in ("outside", "riders")}
++    return {"share": share(pooled),
++            "by_month": [{"month": m, "share": share(found[m])} for m in months]}
++
++
++def _section_month(forecast: pd.DataFrame, actual: pd.DataFrame, network: Network,
++                   cfg: dict) -> dict:
++    """One month's section totals, by day type and holiday, and the forecast's riders
++    outside operating cells."""
++    errors = section_errors(forecast, actual, network, cfg)
++    return {"total": _totals(errors),
++            "day_type": {str(k): _totals(g) for k, g in errors.groupby("day_type", sort=True)},
++            "holiday": {bool(k): _totals(g) for k, g in errors.groupby("holiday", sort=True)},
++            "outside": _outside(forecast, network, cfg)}
++
++
++def _section_block(found: dict[str, dict]) -> dict:
++    kinds, holidays = {}, {}
++    for month in sorted(found):
++        for kind, totals in found[month]["day_type"].items():
++            kinds.setdefault(kind, []).append(totals)
++        for holiday, totals in found[month]["holiday"].items():
++            holidays.setdefault(holiday, []).append(totals)
++    return {**_by_month({m: s["total"] for m, s in found.items()}),
++            "by_day_type": [{"day_type": k, **_rates(_pool(kinds[k]))} for k in sorted(kinds)],
++            "by_holiday": [{"holiday": k, **_rates(_pool(holidays[k]))}
++                           for k in sorted(holidays)]}
++
++
++def _od_rows(frame: pd.DataFrame) -> list[dict]:
++    return [{"month": str(r.month), "day_type": str(r.day_type), "abs_err": float(r.abs_err),
++             "actual": float(r.actual), "wape": float(r.wape)} for r in frame.itertuples()]
++
++
++def _past_peaks(history: History) -> pd.Series:
++    """Each station's largest station-day riders in the history."""
++    return history.station_days().groupby("station")["riders"].max()
++
++
++def _spec_dict(spec: StationSpec) -> dict:
++    return {"kind": spec.kind, "params": spec.params}
++
++
++def _spec_label(spec: StationSpec) -> str:
++    return f"{spec.kind} {json.dumps(spec.params, sort_keys=True)}"
++
++
++@dataclass(eq=False)
++class _Candidate:
++    """What one candidate scored, month by month. Only small totals are kept."""
++    label: str
++    station_days: dict = field(default_factory=dict)   # month -> totals
++    sections: dict = field(default_factory=dict)       # month -> _section_month
++    od: list = field(default_factory=list)             # _od_rows of each month
++    largest: dict | None = None
++    warnings: Counter = field(default_factory=Counter)
++    removed: str | None = None
++
++    def station_wape(self) -> float | None:
++        return _rates(_pool(list(self.station_days.values())))["wape"]
++
++    def section_wape(self) -> float | None:
++        return _rates(_pool([s["total"] for s in self.sections.values()]))["wape"]
++
++    def add_largest(self, rows: pd.DataFrame, peaks: pd.Series) -> None:
++        """Keep the station-day forecast that is largest against its station's past peak."""
++        peak = rows["station"].map(peaks).to_numpy(dtype="float64", na_value=0.0)
++        riders = rows["riders"].to_numpy(dtype="float64")
++        known = peak > 0
++        for station in sorted(set(rows["station"][~known & (riders > 0)])):
++            self.warnings[f"{station}: a forecast above 0 with no past riders"] += 1
++        if not known.any():
++            return
++        ratio = np.full(len(rows), -np.inf)
++        ratio[known] = riders[known] / peak[known]
++        i = int(np.argmax(ratio))    # the first of equals: rows are by date, then station
++        if self.largest is None or ratio[i] > self.largest["ratio"]:
++            self.largest = {
++                "station": str(rows["station"].iloc[i]),
++                "service_date": pd.Timestamp(rows["service_date"].iloc[i]).date().isoformat(),
++                "ratio": float(ratio[i]), "forecast": float(riders[i]),
++                "past_max": float(peak[i])}
++
++
++def _best(found: list[_Candidate], score: str, what: str) -> int:
++    """The kept candidate with the lowest score. Ties go to the earlier one."""
++    kept = [i for i, c in enumerate(found) if c.removed is None]
++    if not kept:
++        raise RuntimeError(f"no {what} candidate is left: every one failed")
++    values = {i: getattr(found[i], score)() for i in kept}
++    if any(v is None for v in values.values()):
++        raise RuntimeError(f"no actual riders to score the {what} candidates with")
++    return min(kept, key=values.__getitem__)
++
++
++def _warnings(found: list[_Candidate]) -> list[dict]:
++    out = []
++    for candidate in found:
++        if candidate.removed:
++            out.append({"candidate": candidate.label, "count": 1,
++                        "warning": f"removed: {candidate.removed}"})
++        out += [{"candidate": candidate.label, "count": count, "warning": text}
++                for text, count in sorted(candidate.warnings.items())]
++    return out
++
++
++def _largest_list(found: list[_Candidate]) -> list[dict]:
++    return [{"candidate": c.label, **c.largest} for c in found
++            if c.removed is None and c.largest is not None]
++
++
++# --- Stages ----------------------------------------------------------------------
++
++
++@dataclass(frozen=True, eq=False)
++class _Actual:
++    """One month's reconstructed actuals, on its scored days only."""
++    days: list[date]
++    stations: pd.DataFrame
++    trips: pd.DataFrame | None = None
++    sections: pd.DataFrame | None = None
++
++
++@dataclass(frozen=True, eq=False)
++class _Stage:
++    data: Path
++    network: Network
++    cfg: dict
++    workers: int
++    actuals: History              # the only actuals: up to ACTUALS_CUTOFF
++    actual_days: pd.DataFrame     # its station-days
++
++    def actual(self, month: str, sections: bool) -> _Actual:
++        days = scored_days(month, self.actuals)
++        stations = _on_days(self.actual_days, days)
++        if not sections:
++            return _Actual(days, stations)
++        trips = _on_days(self.actuals.trips(days[0], days[-1]), days)
++        found = section_methods.reconstruct(trips, self.network, self.cfg).sections
++        return _Actual(days, stations, trips, _on_days(found, days))
++
++    def history(self, month: str) -> History:
++        """The forecast history for `month`. Release it before asking for another."""
++        return History.until(self.data, cutoff_for(month))
++
++    def forecast(self, candidate: _Candidate, history: History, month: str,
++                 spec: StationSpec, actual: _Actual, peaks: pd.Series) -> pd.DataFrame:
++        """Station forecasts on the scored days, scored. Raises FitFailed."""
++        found = station_methods.forecast_stations(history, month_days(month), spec, self.cfg,
++                                                  self.workers)
++        rows = _on_days(found.rows, actual.days)
++        candidate.station_days[month] = _totals(station_errors(rows, actual.stations))
++        for station, notes in found.warnings.items():
++            for note in notes:
++                candidate.warnings[f"{station}: {note}"] += 1
++        candidate.add_largest(rows, peaks)
++        return rows
++
++    def split(self, history: History, rows: pd.DataFrame, weeks: int,
++              alpha: float) -> pd.DataFrame:
++        """The station method's trips. Raises NoShares."""
++        table = section_methods.shares(history, weeks, alpha, self.cfg)
++        return section_methods.split(rows, table, self.cfg)
++
++    def score_trips(self, candidate: _Candidate, month: str, trips: pd.DataFrame,
++                    actual: _Actual) -> None:
++        trips = _on_days(trips, actual.days)
++        found = section_methods.reconstruct(trips, self.network, self.cfg).sections
++        candidate.sections[month] = _section_month(_on_days(found, actual.days),
++                                                   actual.sections, self.network, self.cfg)
++        candidate.od += _od_rows(od_errors(trips, actual.trips, self.cfg))
++
++    def baseline(self, candidate: _Candidate, history: History, month: str, n: int,
++                 actual: _Actual, peaks: pd.Series) -> None:
++        days = month_days(month)
++        rows = _on_days(station_methods.baseline_stations(history, days, n, self.cfg),
++                        actual.days)
++        candidate.station_days[month] = _totals(station_errors(rows, actual.stations))
++        candidate.add_largest(rows, peaks)
++        found = section_methods.baseline_sections(history, days, n, self.network, self.cfg)
++        candidate.sections[month] = _section_month(_on_days(found, actual.days),
++                                                   actual.sections, self.network, self.cfg)
++
++
++def _method_scores(model: _Candidate, base: _Candidate) -> dict:
++    return {"stations": {"station_day": _by_month(model.station_days),
++                         "section": _section_block(model.sections), "od_hour": model.od},
++            "baseline": {"station_day": _by_month(base.station_days),
++                         "section": _section_block(base.sections)}}
++
++
++def _outside_shares(model: _Candidate, base: _Candidate, actual: dict) -> dict:
++    return {"stations": _outside_block({m: s["outside"] for m, s in model.sections.items()}),
++            "baseline": _outside_block({m: s["outside"] for m, s in base.sections.items()}),
++            "actual": _outside_block(actual)}
++
++
++def _selection(stage: _Stage, months: list[str]) -> dict:
++    """D7: choose the station model, then the shares, then the baseline's n."""
++    cfg = stage.cfg
++    specs = station_methods.candidates(cfg)
++    models = [_Candidate(_spec_label(spec)) for spec in specs]
++    rows: list[dict] = [{} for _ in specs]
++
++    # Pass A: every station model, scored by pooled station-day WAPE.
++    for month in months:
++        log.info("selection, station models: %s", month)
++        actual = stage.actual(month, sections=False)
++        history = stage.history(month)
++        peaks = _past_peaks(history)
++        for i, spec in enumerate(specs):
++            if models[i].removed is None:
++                try:
++                    rows[i][month] = stage.forecast(models[i], history, month, spec, actual,
++                                                    peaks)
++                except FitFailed as e:      # only this removes a station model
++                    models[i].removed, rows[i] = str(e), {}
++        del history
++    best = _best(models, "station_wape", "station")
++    chosen_rows = rows[best]
++    del rows
++
++    # Pass B: shares for the chosen model, and the baseline's n, by pooled section WAPE.
++    settings = [(w, a) for w in cfg["candidates"]["share_weeks"]
++                for a in cfg["candidates"]["share_alpha"]]
++    splits = [_Candidate(f"share_weeks={w} share_alpha={a}") for w, a in settings]
++    ns = list(cfg["candidates"]["baseline_days"])
++    bases = [_Candidate(f"baseline_days={n}") for n in ns]
++    actual_outside = {}
++    for month in months:
++        log.info("selection, shares and baselines: %s", month)
++        actual = stage.actual(month, sections=True)
++        actual_outside[month] = _outside(actual.sections, stage.network, cfg)
++        history = stage.history(month)
++        peaks = _past_peaks(history)
++        for j, (weeks, alpha) in enumerate(settings):
++            if splits[j].removed is None:
++                try:
++                    trips = stage.split(history, chosen_rows[month], weeks, alpha)
++                except NoShares as e:       # only this removes a share candidate
++                    splits[j].removed = str(e)
++                    continue
++                stage.score_trips(splits[j], month, trips, actual)
++                del trips
++        for k, n in enumerate(ns):
++            stage.baseline(bases[k], history, month, n, actual, peaks)
++        del history
++    share = _best(splits, "section_wape", "share")
++    if not bases:
++        raise RuntimeError("no baseline candidate is left: baseline_days is empty")
++    base = _best(bases, "section_wape", "baseline")
++
++    model = models[best]
++    # The chosen station method: pass A's station-day scores, pass B's section scores.
++    joined = replace(splits[share], station_days=model.station_days, largest=model.largest)
++    weeks, alpha = settings[share]
++    return {
++        "candidates": {
++            "stations": [{"spec": _spec_dict(spec), "removed": c.removed,
++                          "station_day_wape": None if c.removed else c.station_wape()}
++                         for spec, c in zip(specs, models)],
++            "shares": [{"share_weeks": w, "share_alpha": a, "removed": c.removed,
++                        "section_wape": None if c.removed else c.section_wape()}
++                       for (w, a), c in zip(settings, splits)],
++            "baseline_days": [{"baseline_days": n, "section_wape": c.section_wape(),
++                               "station_day_wape": c.station_wape()}
++                              for n, c in zip(ns, bases)]},
++        "chosen": {"station_spec": _spec_dict(specs[best]), "share_weeks": weeks,
++                   "share_alpha": alpha, "baseline_days": ns[base]},
++        "scores": _method_scores(joined, bases[base]),
++        "outside_share": _outside_shares(joined, bases[base], actual_outside),
++        "largest_forecast": _largest_list([*models, *bases]),
++        "warnings": _warnings([*models, *splits, *bases]),
++    }
++
++
++def _fixed(stage: _Stage, months: list[str], chosen: dict
++           ) -> tuple[_Candidate, _Candidate, dict]:
++    """D8: the selected settings on each month, with no search."""
++    spec = StationSpec(chosen["station_spec"]["kind"], chosen["station_spec"]["params"])
++    weeks, alpha, n = chosen["share_weeks"], chosen["share_alpha"], chosen["baseline_days"]
++    model = _Candidate(f"{_spec_label(spec)} share_weeks={weeks} share_alpha={alpha}")
++    base = _Candidate(f"baseline_days={n}")
++    actual_outside = {}
++    for month in months:
++        log.info("%s", month)
++        actual = stage.actual(month, sections=True)
++        actual_outside[month] = _outside(actual.sections, stage.network, stage.cfg)
++        history = stage.history(month)
++        peaks = _past_peaks(history)
++        try:
++            rows = stage.forecast(model, history, month, spec, actual, peaks)
++            trips = stage.split(history, rows, weeks, alpha)
++        except (FitFailed, NoShares) as e:
++            raise RuntimeError(f"the selected settings failed for {month}, so no candidate "
++                               f"is left: {e}") from e
++        stage.score_trips(model, month, trips, actual)
++        del trips
++        stage.baseline(base, history, month, n, actual, peaks)
++        del history
++    return model, base, actual_outside
++
++
++def _monthly(model: _Candidate, base: _Candidate) -> pd.DataFrame:
++    def totals(c: _Candidate) -> pd.DataFrame:
++        return pd.DataFrame([(m, s["total"]["abs_err"], s["total"]["actual"])
++                             for m, s in sorted(c.sections.items())],
++                            columns=["month", "abs_err", "actual"])
++    return paired_months(totals(model), totals(base))
++
++
++def _records(frame: pd.DataFrame) -> list[dict]:
++    return [{"month": str(r.month), "abs_err_model": float(r.abs_err_model),
++             "abs_err_baseline": float(r.abs_err_baseline), "actual": float(r.actual)}
++            for r in frame.itertuples()]
++
++
++def _earlier_reports(out: Path, stage: str, network_sha: str,
++                     config_sha: str) -> dict[str, tuple[dict, str]]:
++    """The committed earlier reports and their sha256, checked against this run."""
++    found = {}
++    for name in _EARLIER[stage]:
++        content = (out / f"{name}.json").read_bytes()
++        report = json.loads(content)
++        if report.get("stage") != name or report.get("kind") != REPORT_KIND:
++            raise ValueError(f"{out / name}.json is not a {name} report")
++        if report["inputs"]["network_sha256"] != network_sha:
++            raise ValueError(f"{name}.json used a different network; every stage must use "
++                             "the same one")
++        if report["inputs"]["config_sha256"] != config_sha:
++            raise ValueError(f"{name}.json used a different config file; no setting may "
++                             "change between stages")
++        found[name] = (report, hashlib.sha256(content).hexdigest())
++    if "comparison" in found and (found["comparison"][0]["earlier_reports"].get("selection")
++                                  != found["selection"][1]):
++        raise ValueError("comparison.json was made from a different selection.json")
++    return found
++
++
++def _month_entry(month: str, actuals: History) -> dict:
++    days = scored_days(month, actuals)
++    scored = set(days)
++    return {"month": month, "cutoff": cutoff_for(month).isoformat(),
++            "scored_days": len(days), "first_scored": days[0].isoformat(),
++            "last_scored": days[-1].isoformat(),
++            "left_out": [d.isoformat() for d in month_days(month) if d not in scored]}
++
++
++def run_stage(stage: str, *, data: Path, network: Path, out: Path, workers: int,
++              cfg: Path | str | None = None, repo: Path | None = None,
++              allow_dirty: bool = False, method_out: Path = DEFAULT_METHOD) -> dict:
++    """Run one evaluation stage and write `<out>/<stage>.json`. Returns the report.
++
++    `cfg` is the config file's path (default configs/crowding.yaml), and `repo` is the
++    repository whose crowding code is recorded (default: this package's). Checks, in
++    this order: the source is confirmed; the earlier reports are committed; the report
++    (and for `test`, `method_out`) doesn't exist yet; the data doesn't start before
++    `history_start`; the code isn't dirty, unless `allow_dirty` (tests only). Then the
++    earlier reports must have used the same network and config file.
++
++    Only `FitFailed` and `NoShares` remove a selection candidate. Any other error stops
++    the run, and nothing is written. The `test` stage also writes `method_out`.
++    """
++    if stage not in STAGES:
++        raise ValueError(f"stage must be one of {', '.join(STAGES)}, got {stage!r}")
++    if workers < 1:
++        raise ValueError(f"workers must be at least 1, got {workers}")
++    config, config_sha = _read_config(cfg)
++    require_confirmed(config)
++    data, out, method_out = Path(data), Path(out), Path(method_out)
++    for name in _EARLIER[stage]:
++        require_committed(out / f"{name}.json")
++    report_path = out / f"{stage}.json"
++    for path in [report_path, *([method_out] if stage == "test" else [])]:
++        if os.path.lexists(path):
++            raise FileExistsError(f"{path} already exists, and a stage never overwrites it")
++    if stage == "test" and not method_out.parent.is_dir():
++        raise FileNotFoundError(f"{method_out.parent} is not a folder")
++
++    last_month = f"{ACTUALS_CUTOFF:%Y-%m}"
++    files = _data_files(data, last_month)
++    actuals = History.until(data, ACTUALS_CUTOFF)
++    _check_start(actuals, config)
++    identity = run_identity(_PACKAGE if repo is None else Path(repo))
++    if identity["dirty"] and not allow_dirty:
++        raise RuntimeError("the crowding code is dirty: commit it, and remove untracked .py "
++                           "files under crowding/, so the report can say which code ran")
++    net = load_network(network)
++    earlier = _earlier_reports(out, stage, net.sha256, config_sha)
++
++    months = stage_months(stage, config)
++    context = _Stage(data, net, config, workers, actuals, actuals.station_days())
++    if stage == "selection":
++        part = _selection(context, months)
++    else:
++        chosen = {key: earlier["selection"][0]["chosen"][key] for key in _SETTINGS}
++        model, base, actual_outside = _fixed(context, months, chosen)
++        monthly = _monthly(model, base)
++        rule = config["ship_rule"]
++        part = {"settings": chosen, "monthly": _records(monthly),
++                "scores": _method_scores(model, base),
++                "outside_share": _outside_shares(model, base, actual_outside),
++                "largest_forecast": _largest_list([model, base]),
++                "warnings": _warnings([model, base])}
++        if stage == "comparison":
++            _check_months(monthly, rule["comparison_months"], "comparison")
++            part.update(_comparison_rules(monthly, rule))
++        else:
++            comparison = pd.DataFrame(earlier["comparison"][0]["monthly"])[_MONTH_COLUMNS]
++            decision = ship_decision(comparison, monthly, rule)
++            part["decision"] = {"method": decision.method, "rules": dict(decision.rules),
++                                **{k: getattr(decision, k) for k in (
++                                    "comparison_wape_model", "comparison_wape_baseline",
++                                    "wins", "test_wape_model", "test_wape_baseline")}}
++    if _data_files(data, last_month) != files:
++        raise RuntimeError("the data files changed during the run, so nothing was written")
++
++    payload = {
++        "stage": stage, "kind": REPORT_KIND, "generated_at": _now(),
++        "months": [_month_entry(m, actuals) for m in months],
++        "actuals_cutoff": ACTUALS_CUTOFF.isoformat(),
++        "inputs": {"data_files": files, "network_sha256": net.sha256,
++                   "config_sha256": config_sha, **identity},
++        "earlier_reports": {name: sha for name, (_, sha) in earlier.items()},
++        "label_match": None,   # Task 7
++        **part}
++    out.mkdir(parents=True, exist_ok=True)
++    report_sha = write_report(report_path, payload)
++    if stage == "test":
++        write_report(method_out, {
++            "method": payload["decision"]["method"], **chosen,
++            "network_sha256": net.sha256, "code_commit": identity["code_commit"],
++            "reports_sha256": {**payload["earlier_reports"], "test": report_sha}})
++    return payload
++
++
++# --- Replay ----------------------------------------------------------------------
++
++
++def _complete_cutoff(data: Path, month: str) -> date | None:
++    """A cutoff whose History has every day of `month`, or None if the data doesn't yet.
++
++    With calendar dates, a day's last trips are dated the next day, so the month after
++    must be stored too.
++    """
++    if not (data / "trips" / f"{month}.parquet").exists():
++        return None
++    meta = json.loads((data / "meta.json").read_text())
++    last = month_days(month)[-1]
++    if meta.get("date_meaning") == "service":
++        return last
++    following = str(pd.Period(month, "M") + 1)
++    if (meta.get("last_day_complete", {}).get(month) is True
++            and (data / "trips" / f"{following}.parquet").exists()):
++        return last + timedelta(days=1)
++    return None
++
++
++def _replay_scores(data: Path, target: str, rows: pd.DataFrame, sections: pd.DataFrame,
++                   trips: pd.DataFrame | None, network: Network, cfg: dict
++                   ) -> tuple[dict | None, dict]:
++    """Scores against the reconstructed actuals, and the data files read for them."""
++    cutoff = _complete_cutoff(data, target)
++    if cutoff is None:
++        return None, {}
++    files = _data_files(data, f"{cutoff:%Y-%m}")
++    actuals = History.until(data, cutoff)
++    days = month_days(target)
++    if actuals.last_full_day < days[-1]:
++        return None, {}
++    actual = _Actual(days, _on_days(actuals.station_days(), days),
++                     _on_days(actuals.trips(days[0], days[-1]), days))
++    del actuals
++    found = section_methods.reconstruct(actual.trips, network, cfg).sections
++    actual_sections = _on_days(found, days)
++    station = _totals(station_errors(_on_days(rows, days), actual.stations))
++    month = _section_month(_on_days(sections, days), actual_sections, network, cfg)
++    scores = {"days_covered": len(days), "first_day": days[0].isoformat(),
++              "last_day": days[-1].isoformat(), "station_day": _rates(station),
++              "section": _section_block({target: month}),
++              "outside_share": {
++                  "forecast": _outside_block({target: month["outside"]}),
++                  "actual": _outside_block({target: _outside(actual_sections, network,
++                                                             cfg)})}}
++    scores["section"] = {**_rates(month["total"]),
++                         "by_day_type": scores["section"]["by_day_type"],
++                         "by_holiday": scores["section"]["by_holiday"]}
++    if trips is not None:
++        scores["od_hour"] = _od_rows(od_errors(_on_days(trips, days), actual.trips, cfg))
++    return scores, files
++
++
++def replay(target: str, cutoff: date, *, data: Path, network: Path, method: Path | dict,
++           out: Path, cfg: Path | str | None = None, repo: Path | None = None) -> dict:
++    """Forecast `target` from data up to `cutoff` with the shipped method's settings.
++
++    Never searches. Writes `<out>/replay-<target>.json` ("kind": "backtest") and the
++    station and section forecasts as `-stations.parquet` and `-sections.parquet`, all new
++    files. Scores them only if every day of `target` is in the data; otherwise the
++    scores are null and the status is "waiting for data".
++    """
++    config, config_sha = _read_config(cfg)
++    require_confirmed(config)
++    if cutoff != cutoff_for(target):
++        raise ValueError(f"the cutoff for {target} must be {cutoff_for(target)}, got {cutoff}")
++    if isinstance(method, dict):
++        chosen, method_sha = method, None
++    else:
++        content = Path(method).read_bytes()
++        chosen, method_sha = json.loads(content), hashlib.sha256(content).hexdigest()
++    net = load_network(network)
++    if net.sha256 != chosen["network_sha256"]:
++        raise ValueError("the network differs from the one the method was chosen with")
++    if chosen["method"] not in ("stations", "baseline"):
++        raise ValueError(f"unknown method: {chosen['method']!r}")
++    out, data = Path(out), Path(data)
++    paths = {name: out / f"replay-{target}{suffix}" for name, suffix in (
++        ("report", ".json"), ("stations", "-stations.parquet"),
++        ("sections", "-sections.parquet"))}
++    for path in paths.values():
++        if os.path.lexists(path):
++            raise FileExistsError(f"{path} already exists, and a replay never overwrites it")
++
++    files = _data_files(data, f"{cutoff:%Y-%m}")
++    history = History.until(data, cutoff)
++    _check_start(history, config)
++    identity = run_identity(_PACKAGE if repo is None else Path(repo))
++    days = month_days(target)
++    settings = {key: chosen[key] for key in _SETTINGS}
++    found = _Candidate(chosen["method"])
++    trips = None
++    if chosen["method"] == "stations":
++        spec = StationSpec(settings["station_spec"]["kind"], settings["station_spec"]["params"])
++        forecast = station_methods.forecast_stations(history, days, spec, config)
++        rows = forecast.rows
++        for station, notes in forecast.warnings.items():
++            for note in notes:
++                found.warnings[f"{station}: {note}"] += 1
++        trips = section_methods.split(rows, section_methods.shares(
++            history, settings["share_weeks"], settings["share_alpha"], config), config)
++        sections = section_methods.reconstruct(trips, net, config).sections
++    else:
++        n = settings["baseline_days"]
++        rows = station_methods.baseline_stations(history, days, n, config)
++        sections = section_methods.baseline_sections(history, days, n, net, config)
++    found.add_largest(rows, _past_peaks(history))
++    del history
++    scores, scored_files = _replay_scores(data, target, rows, sections, trips, net, config)
++    if _data_files(data, f"{cutoff:%Y-%m}") != files:
++        raise RuntimeError("the data files changed during the replay, so nothing was written")
++
++    payload = {
++        "kind": REPLAY_KIND, "target": target, "cutoff": cutoff.isoformat(),
++        "generated_at": _now(), "method": chosen["method"], "settings": settings,
++        "inputs": {"data_files": {**files, **scored_files}, "network_sha256": net.sha256,
++                   "config_sha256": config_sha, "method_sha256": method_sha, **identity},
++        "forecast": {"first_day": days[0].isoformat(), "last_day": days[-1].isoformat(),
++                     "station_riders": _sum(rows["riders"]),
++                     "section_riders": _sum(sections["riders"]),
++                     "largest_forecast": found.largest, "warnings": _warnings([found])},
++        "status": "scored" if scores is not None else WAITING, "scores": scores,
++        "label_match": None}   # Task 7
++    out.mkdir(parents=True, exist_ok=True)
++    for name in ("stations", "sections"):
++        with open(paths[name], "xb") as f:
++            (rows if name == "stations" else sections).to_parquet(f, index=False)
++    write_report(paths["report"], payload)
++    return payload
++
++
++# --- Command line ------------------------------------------------------------------
++
++
++def _safe_message(error: BaseException) -> str:
++    """The error's type, and its message only if crowding's own code raised it. A
++    library's message can quote raw rows or paths."""
++    frames = traceback.extract_tb(error.__traceback__)
++    inside = bool(frames) and Path(frames[-1].filename).resolve().is_relative_to(_PACKAGE)
++    name = type(error).__name__
++    return f"{name}: {error}" if inside else f"{name} (raised by a library; message not shown)"
++
++
++def _parser() -> argparse.ArgumentParser:
++    parser = argparse.ArgumentParser(
++        prog="python -m crowding.evaluate",
++        description="Run one fixed evaluation stage, in order, or replay the shipped method.")
++    commands = parser.add_subparsers(dest="command", required=True)
++    for stage in STAGES:
++        found = commands.add_parser(stage, help=f"run the {stage} stage once")
++        found.add_argument("--data", type=Path, required=True, help="stored months (ROOT)")
++        found.add_argument("--network", type=Path, required=True)
++        found.add_argument("--out", type=Path, required=True,
++                           help="the reports folder, e.g. evaluation/outputs/crowding")
++        found.add_argument("--workers", type=int, required=True)
++        found.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
++    found = commands.add_parser("replay", help="forecast one month with the shipped method")
++    found.add_argument("--target", required=True, help="YYYY-MM")
++    found.add_argument("--cutoff", type=date.fromisoformat, required=True, help="YYYY-MM-DD")
++    found.add_argument("--data", type=Path, required=True)
++    found.add_argument("--network", type=Path, required=True)
++    found.add_argument("--method", type=Path, required=True)
++    found.add_argument("--out", type=Path, required=True)
++    found.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
++    return parser
++
++
++def main(argv: list[str] | None = None) -> int:
++    args = _parser().parse_args(argv)
++    handler, level = logging.StreamHandler(sys.stderr), log.level
++    log.addHandler(handler)
++    log.setLevel(logging.INFO)
++    try:
++        if args.command == "replay":
++            result = replay(args.target, args.cutoff, data=args.data, network=args.network,
++                            method=args.method, out=args.out, cfg=args.config)
++            print(f"replay {args.target}: {result.get('status')}, written to {args.out}")
++        else:
++            run_stage(args.command, data=args.data, network=args.network, out=args.out,
++                      workers=args.workers, cfg=args.config)
++            print(f"wrote {args.out / f'{args.command}.json'}")
++    except Exception as e:   # no traceback: it can show library messages
++        print(f"crowding.evaluate {args.command} failed: {_safe_message(e)}", file=sys.stderr)
++        return 1
++    finally:
++        log.removeHandler(handler)
++        log.setLevel(level)
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/tests/test_crowding_evaluate.py b/tests/test_crowding_evaluate.py
+index f0750dd..2f6551c 100644
+--- a/tests/test_crowding_evaluate.py
++++ b/tests/test_crowding_evaluate.py
+@@ -1,49 +1,75 @@
+-"""Scoring, the ship rule, report guards and periods for the crowding evaluation.
++"""Scoring, the ship rule, report guards, periods, stages, replay and the command line
++for the crowding evaluation.
+ 
+ All ridership here is made up. Section values from trips are reconstructed, not measured.
+ """
+ import dataclasses
++import gc
+ import hashlib
+ import json
+ import math
+ import os
++import re
++import shutil
+ import subprocess
++import sys
++import weakref
+ from collections import defaultdict
++from concurrent.futures.process import BrokenProcessPool
+ from datetime import date, timedelta
+ from pathlib import Path
++from types import SimpleNamespace
+ 
+ import numpy as np
+ import pandas as pd
+ import pytest
+-
+-from crowding.contract import cutoff_for, load_config, month_days
++import yaml
++
++from crowding import evaluate as evaluate_module
++from crowding import sections as section_methods
++from crowding import stations as station_methods
++from crowding.contract import (
++    UnconfirmedSource,
++    cutoff_for,
++    load_config,
++    month_days,
++    require_confirmed,
++)
+ from crowding.evaluate import (
+     ACTUALS_CUTOFF,
++    STAGES,
+     Decision,
+     bias,
+     code_identity,
++    main,
+     month_totals,
+     od_errors,
+     outside_share,
+     paired_months,
++    replay,
+     require_committed,
++    run_identity,
++    run_stage,
+     scored_days,
+     section_errors,
+     ship_decision,
+     stage_months,
+     station_errors,
++    untracked_code,
+     wape,
+     write_report,
+ )
+ from crowding.network import load_network
++from crowding.sections import NoShares, baseline_sections
+ from crowding.source import DATE_DTYPE, STATION_DTYPE, TRIP_COLUMNS, History, write_months
++from crowding.stations import STATIONS, FitFailed, StationForecast
+ 
+ CFG = load_config()
+ # Stations A..E. Weekday: A>B 5,6,24; B>C 5,6,25; C>B 26; B>A 3; B>D 7; C>E 8.
+ # Saturday: A>B 6. Sunday and Sunday-service holidays: B>D 9.
+ TOY = load_network(Path("tests/fixtures/crowding/toy_network.json"))
+ SECTION_COLUMNS = ["service_date", "section", "service_hour", "riders"]
+ 
+ MONDAY = date(2026, 11, 2)
+ VETERANS_DAY = date(2026, 11, 11)     # a Wednesday: weekday service, but a holiday
+ SATURDAY = date(2026, 11, 7)
+@@ -801,10 +827,807 @@ def test_scored_days_leaves_out_only_the_open_last_day_of_the_test(roots):
+ @pytest.mark.parametrize("meaning,cutoff,month", [
+     ("calendar", date(2026, 10, 30), "2026-10"),   # the 30th would be missing too
+     ("calendar", date(2026, 9, 30), "2026-09"),    # another month's open last day
+     ("calendar", date(2026, 10, 31), "2026-11"),   # after the actuals
+     ("calendar", date(2026, 10, 31), "2026-07"),   # before the first stored day
+     ("service", date(2026, 10, 15), "2026-10"),
+ ])
+ def test_scored_days_refuses_any_other_missing_day(roots, meaning, cutoff, month):
+     with pytest.raises(ValueError):
+         scored_days(month, History.until(roots[meaning], cutoff))
++
++
++# --- Stages ----------------------------------------------------------------------
++
++SMALL_NETWORK = Path("tests/fixtures/crowding/gtfs_small_network.json")
++NETWORK_SHA = load_network(SMALL_NETWORK).sha256
++# The only stations with riders. Every pair has a path in the small network. The other
++# 45 stations have no riders, so `History` gives them 0 on every day.
++RIDING = ["12", "CL", "EM", "MT", "OA"]
++HOURS = (6, 8, 9, 25)              # 25 is 1 AM on the next calendar day
++DATA_FIRST, DATA_LAST = date(2025, 11, 1), date(2026, 10, 31)
++DATA_MONTHS = [str(p) for p in pd.period_range("2025-11", "2026-10", freq="M")]
++FAILING_K = 1                      # the station candidate that is made to fail
++SMALL_PERIODS = {"selection": ["2026-04", "2026-05"], "gap": ["2026-06", "2026-06"],
++                 "comparison": ["2026-07", "2026-08"], "test": ["2026-09", "2026-10"]}
++REPORTS = "evaluation/outputs/crowding"
++STAMP = re.compile(rb'"generated_at": "[^"]*"')
++
++
++def small_config():
++    """The real config with tiny periods and few candidates, and the source confirmed."""
++    cfg = load_config()
++    cfg["source_contract"]["confirmed"] = True
++    cfg["history_start"] = DATA_FIRST.isoformat()
++    cfg["periods"] = SMALL_PERIODS
++    cfg["ship_rule"] = {**cfg["ship_rule"], "min_wins": 1, "comparison_months": 2,
++                        "test_months": 2}
++    cfg["candidates"] = {
++        "sarima": {"order": [[1, 0, 1]], "seasonal_order": [0, 1, 1, 7],
++                   "fourier_k": [FAILING_K, 2]},
++        "prophet": {"yearly_order": [], "changepoint_prior_scale": [0.05]},
++        "share_weeks": [2, 4], "share_alpha": [0, 1], "baseline_days": [2, 4]}
++    return cfg
++
++
++def write_config(path, cfg):
++    path.write_text(yaml.safe_dump(cfg, sort_keys=False))
++    return path
++
++
++def stage_trips():
++    """A year of made-up, calendar-dated trips between the RIDING stations."""
++    days = pd.DatetimeIndex(_days(DATA_FIRST, DATA_LAST)).as_unit("us")
++    weekly = np.select([days.dayofweek < 5, days.dayofweek == 5], [1.0, 0.6], 0.4)
++    rng = np.random.default_rng(11)
++    frames = []
++    for i, origin in enumerate(RIDING):
++        for destination in RIDING:
++            if destination == origin:
++                continue
++            for hour in HOURS:
++                level = (20 + 5 * i) * weekly * (1.5 if hour == 8 else 1.0)
++                frames.append(pd.DataFrame({
++                    "service_date": days, "origin": origin, "destination": destination,
++                    "service_hour": hour, "riders": 1 + rng.poisson(level)}))
++    frame = pd.concat(frames, ignore_index=True).astype({
++        "origin": STATION_DTYPE, "destination": STATION_DTYPE, "service_hour": "int64",
++        "riders": "int64"})
++    frame["calendar_date"] = frame.service_date + pd.to_timedelta(
++        frame.service_hour // 24, unit="D")
++    return frame[TRIP_COLUMNS]
++
++
++@pytest.fixture(scope="module")
++def stage_data(tmp_path_factory):
++    """2025-11 to 2026-10. October 31 is open: its 1 AM trips are dated November 1."""
++    root = tmp_path_factory.mktemp("stage_data")
++    write_months(stage_trips(), root, date_meaning="calendar")
++    assert sorted(p.stem for p in (root / "trips").iterdir()) == DATA_MONTHS
++    return root
++
++
++def stage_repo(path):
++    """A git repository with this project's .gitignore and some committed crowding code."""
++    return make_repo(path, {".gitignore": Path(".gitignore").read_text(),
++                            "crowding/model.py": "x = 1\n", "configs/crowding.yaml": "a: 1\n"})
++
++
++def read_json(path):
++    return json.loads(Path(path).read_text())
++
++
++def file_sha(path):
++    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
++
++
++def fake_forecast(days, riders):
++    """A StationForecast with `riders(day, station)` on every day."""
++    stamps = np.repeat(np.array(sorted(days), dtype=DATE_DTYPE), len(STATIONS))
++    stations = STATIONS * len(days)
++    rows = pd.DataFrame({"service_date": stamps, "station": stations,
++                         "riders": [float(riders(pd.Timestamp(d).date(), s))
++                                    for d, s in zip(stamps, stations)]})
++    return StationForecast(rows, {s: () for s in STATIONS})
++
++
++class Spy:
++    """Records what the stages open, read, forecast and score, by stage."""
++
++    def __init__(self, mp, fail_k=FAILING_K):
++        self.stage = None
++        self.untils = defaultdict(list)       # stage -> cutoffs, in order
++        self.open_before = []                 # live Histories when each one is opened
++        self.most_open = 0
++        self.spans = []                       # every History.trips (start, end)
++        self.specs = defaultdict(list)        # stage -> (cutoff, spec) forecast
++        self.scored = defaultdict(lambda: defaultdict(set))   # stage -> function -> dates
++        live = weakref.WeakSet()
++        real_until = History.until.__func__
++        real_trips = History.trips
++        real_forecast = station_methods.forecast_stations
++
++        def until(cls, root, cutoff):
++            gc.collect()
++            self.open_before.append(len(live))
++            history = real_until(cls, root, cutoff)
++            live.add(history)
++            self.most_open = max(self.most_open, len(live))
++            self.untils[self.stage].append(cutoff)
++            return history
++
++        def trips(history, start, end):
++            self.spans.append((start, end))
++            return real_trips(history, start, end)
++
++        def forecast(history, days, spec, cfg, workers=1):
++            self.specs[self.stage].append((history.cutoff, spec))
++            if spec.kind == "sarima" and spec.params["fourier_k"] == fail_k:
++                raise FitFailed("EM", "LinAlgError")
++            return real_forecast(history, days, spec, cfg, workers)
++
++        mp.setattr(History, "until", classmethod(until))
++        mp.setattr(History, "trips", trips)
++        mp.setattr(station_methods, "forecast_stations", forecast)
++        for name in ("section_errors", "station_errors", "od_errors"):
++            def scoring(*args, _real=getattr(evaluate_module, name), _name=name, **kwargs):
++                for frame in args[:2]:
++                    self.scored[self.stage][_name].update(
++                        pd.DatetimeIndex(frame["service_date"]).date)
++                return _real(*args, **kwargs)
++            mp.setattr(evaluate_module, name, scoring)
++
++
++@pytest.fixture(scope="module")
++def pipeline(tmp_path_factory, stage_data):
++    """Selection, commit, comparison, commit, test: real SARIMA fits on made-up data.
++
++    Selection runs twice before anything is committed, into two folders.
++    """
++    base = tmp_path_factory.mktemp("pipeline")
++    repo = stage_repo(base / "repo")
++    cfg = write_config(base / "crowding.yaml", small_config())
++    out, method = repo / REPORTS, base / "crowding_method.json"
++    args = dict(data=stage_data, network=SMALL_NETWORK, out=out, workers=1, cfg=cfg,
++                repo=repo, method_out=method)
++    runs, commits = {}, {}
++    with pytest.MonkeyPatch.context() as mp:
++        spy = Spy(mp)
++        for stage in STAGES:
++            spy.stage = stage
++            commits[stage] = git(repo, "rev-parse", "HEAD")
++            runs[stage] = run_stage(stage, **args)
++            if stage == "selection":
++                spy.stage = "again"
++                runs["again"] = run_stage(stage, **{**args, "out": base / "again"})
++            git(repo, "add", f"{REPORTS}/{stage}.json")    # no -f: .gitignore allows it
++            git(repo, "commit", "-q", "-m", stage)
++    return SimpleNamespace(repo=repo, cfg=cfg, out=out, method=method, args=args, spy=spy,
++                           runs=runs, commits=commits, base=base, data=stage_data)
++
++
++def test_stages_run_in_order_and_each_writes_one_report(pipeline):
++    assert sorted(p.name for p in pipeline.out.iterdir()) == [
++        "comparison.json", "selection.json", "test.json"]
++    for stage in STAGES:
++        content = (pipeline.out / f"{stage}.json").read_bytes()
++        report = json.loads(content)
++        assert report == pipeline.runs[stage]
++        assert (report["stage"], report["kind"]) == (stage, "evaluation")
++        assert report["label_match"] is None
++        # Canonical: sorted keys, 2-space indent, a final newline.
++        assert content == (json.dumps(report, sort_keys=True, indent=2) + "\n").encode()
++    comparison = read_json(pipeline.out / "comparison.json")
++    test = read_json(pipeline.out / "test.json")
++    selection_sha = file_sha(pipeline.out / "selection.json")
++    assert comparison["earlier_reports"] == {"selection": selection_sha}
++    assert test["earlier_reports"] == {
++        "selection": selection_sha, "comparison": file_sha(pipeline.out / "comparison.json")}
++
++
++def test_each_stage_reads_its_months_at_their_cutoffs(pipeline):
++    cfg = small_config()
++    selection = [cutoff_for(m) for m in stage_months("selection", cfg)]
++    # The actuals first, then one History per month: twice for selection's two passes.
++    assert pipeline.spy.untils["selection"] == [ACTUALS_CUTOFF, *selection, *selection]
++    assert pipeline.spy.untils["again"] == pipeline.spy.untils["selection"]
++    for stage in ("comparison", "test"):
++        assert pipeline.spy.untils[stage] == [
++            ACTUALS_CUTOFF, *[cutoff_for(m) for m in stage_months(stage, cfg)]]
++    for stage in STAGES:
++        report = read_json(pipeline.out / f"{stage}.json")
++        assert [m["month"] for m in report["months"]] == stage_months(stage, cfg)
++        assert [m["cutoff"] for m in report["months"]] == [
++            cutoff_for(m).isoformat() for m in stage_months(stage, cfg)]
++        assert report["actuals_cutoff"] == "2026-10-31"
++        # Every forecast used its own month's cutoff.
++        for cutoff, spec in pipeline.spy.specs[stage]:
++            assert cutoff in {cutoff_for(m) for m in stage_months(stage, cfg)}
++    # Comparison and test forecast each month once, with the selected model only.
++    chosen = read_json(pipeline.out / "selection.json")["chosen"]["station_spec"]
++    for stage in ("comparison", "test"):
++        specs = pipeline.spy.specs[stage]
++        assert [c for c, _ in specs] == [cutoff_for(m) for m in stage_months(stage, cfg)]
++        assert all({"kind": s.kind, "params": s.params} == chosen for _, s in specs)
++
++
++def test_at_most_two_histories_are_open_and_trips_are_read_a_month_at_a_time(pipeline):
++    assert max(pipeline.spy.open_before) <= 1
++    assert pipeline.spy.most_open == 2
++    assert pipeline.spy.spans
++    assert all((end - start).days < 31 for start, end in pipeline.spy.spans)
++
++
++def test_the_open_last_day_of_the_test_is_never_scored(pipeline):
++    test = read_json(pipeline.out / "test.json")
++    september, october = test["months"]
++    assert (september["scored_days"], september["left_out"]) == (30, [])
++    assert (october["month"], october["scored_days"]) == ("2026-10", 30)
++    assert october["left_out"] == ["2026-10-31"]
++    for name in ("section_errors", "station_errors", "od_errors"):
++        dates = pipeline.spy.scored["test"][name]
++        assert date(2026, 10, 30) in dates and date(2026, 9, 1) in dates
++        assert ACTUALS_CUTOFF not in dates, name
++    for stage in STAGES:
++        for dates in pipeline.spy.scored[stage].values():
++            assert ACTUALS_CUTOFF not in dates
++
++
++def test_a_failed_station_candidate_is_removed_with_a_warning(pipeline):
++    selection = read_json(pipeline.out / "selection.json")
++    failed, kept = selection["candidates"]["stations"]
++    assert failed["spec"]["params"]["fourier_k"] == FAILING_K
++    assert failed["removed"] == "station EM: the fit or forecast failed (LinAlgError)"
++    assert failed["station_day_wape"] is None
++    assert kept["removed"] is None and kept["station_day_wape"] > 0
++    assert selection["chosen"]["station_spec"] == kept["spec"]
++    assert any("LinAlgError" in w["warning"] for w in selection["warnings"])
++    # Removed at its first failure, and never tried again.
++    tried = [s.params["fourier_k"] for _, s in pipeline.spy.specs["selection"]]
++    assert tried.count(FAILING_K) == 1
++
++
++def test_two_runs_give_the_same_report_apart_from_generated_at(pipeline):
++    one = (pipeline.out / "selection.json").read_bytes()
++    two = (pipeline.base / "again" / "selection.json").read_bytes()
++    assert len(STAMP.findall(one)) == 1
++    assert STAMP.sub(b"", one) == STAMP.sub(b"", two)
++
++
++def test_reports_record_their_inputs_and_every_score(pipeline):
++    cfg = small_config()
++    for stage in STAGES:
++        report = read_json(pipeline.out / f"{stage}.json")
++        inputs = report["inputs"]
++        assert set(inputs["data_files"]) == {
++            "meta.json", *[f"trips/{m}.parquet" for m in DATA_MONTHS]}
++        for name, sha in inputs["data_files"].items():
++            assert sha == file_sha(pipeline.data / name)
++        assert inputs["network_sha256"] == NETWORK_SHA
++        assert inputs["config_sha256"] == file_sha(pipeline.cfg)
++        assert inputs["code_commit"] == pipeline.commits[stage]
++        assert (inputs["dirty"], inputs["tracked_changes"], inputs["untracked_code"]) == (
++            False, False, False)
++        assert not any(str(pipeline.base) in line for line in json.dumps(report).split(","))
++
++        scores = report["scores"]
++        months = stage_months(stage, cfg)
++        for method in ("stations", "baseline"):
++            station_day, section = scores[method]["station_day"], scores[method]["section"]
++            assert [m["month"] for m in station_day["by_month"]] == months
++            assert [m["month"] for m in section["by_month"]] == months
++            for block in (station_day, section):
++                assert block["wape"] == pytest.approx(100 * sum(
++                    m["abs_err"] for m in block["by_month"]) / sum(
++                    m["actual"] for m in block["by_month"]), rel=1e-12)
++                assert block["bias"] == pytest.approx(100 * sum(
++                    m["forecast"] - m["actual"] for m in block["by_month"]) / sum(
++                    m["actual"] for m in block["by_month"]), rel=1e-9, abs=1e-9)
++            assert {g["day_type"] for g in section["by_day_type"]} == {
++                "weekday", "saturday", "sunday_holiday"}
++            assert {g["holiday"] for g in section["by_holiday"]} <= {False, True}
++            # Every section breakdown pools the same totals.
++            for name in ("by_day_type", "by_holiday"):
++                assert sum(g["actual"] for g in section[name]) == pytest.approx(
++                    sum(m["actual"] for m in section["by_month"]), rel=1e-12)
++        assert "od_hour" not in scores["baseline"]
++        od = scores["stations"]["od_hour"]
++        assert {(r["month"], r["day_type"]) for r in od} == {
++            (m, k) for m in months for k in ("weekday", "saturday", "sunday_holiday")}
++        assert set(report["outside_share"]) == {"stations", "baseline", "actual"}
++        for share in report["outside_share"].values():
++            assert 0 <= share["share"] <= 1
++            assert [m["month"] for m in share["by_month"]] == months
++        for largest in report["largest_forecast"]:
++            assert largest["station"] in RIDING
++            assert largest["ratio"] == pytest.approx(largest["forecast"] / largest["past_max"])
++            assert largest["service_date"][:7] in months
++
++
++def test_selection_reports_each_candidate_and_its_choices(pipeline):
++    selection = read_json(pipeline.out / "selection.json")
++    shares_ = selection["candidates"]["shares"]
++    assert [(c["share_weeks"], c["share_alpha"]) for c in shares_] == [
++        (2, 0), (2, 1), (4, 0), (4, 1)]
++    best = min((c for c in shares_ if c["removed"] is None), key=lambda c: c["section_wape"])
++    chosen = selection["chosen"]
++    assert (chosen["share_weeks"], chosen["share_alpha"]) == (
++        best["share_weeks"], best["share_alpha"])
++    baselines = selection["candidates"]["baseline_days"]
++    assert [c["baseline_days"] for c in baselines] == [2, 4]
++    assert chosen["baseline_days"] == min(
++        baselines, key=lambda c: c["section_wape"])["baseline_days"]
++    assert selection["scores"]["baseline"]["section"]["wape"] == min(
++        c["section_wape"] for c in baselines)
++    assert selection["scores"]["stations"]["section"]["wape"] == best["section_wape"]
++    labels = {c["candidate"] for c in selection["largest_forecast"]}
++    assert len(labels) == 1 + 2      # the kept station model and both baselines
++
++
++def test_the_decision_follows_the_ship_rule_from_both_reports(pipeline):
++    comparison = read_json(pipeline.out / "comparison.json")
++    test = read_json(pipeline.out / "test.json")
++
++    def frame(rows):
++        return pd.DataFrame(rows)[["month", "abs_err_model", "abs_err_baseline", "actual"]]
++
++    d = ship_decision(frame(comparison["monthly"]), frame(test["monthly"]),
++                      small_config()["ship_rule"])
++    assert test["decision"] == {**dataclasses.asdict(d)}
++    assert comparison["rules"] == {"improvement": d.rules["improvement"],
++                                   "wins": d.rules["wins"]}
++    assert comparison["comparison_wape_model"] == d.comparison_wape_model
++    assert comparison["wins"] == d.wins
++    for report in (comparison, test):
++        for row, model, base in zip(report["monthly"],
++                                    report["scores"]["stations"]["section"]["by_month"],
++                                    report["scores"]["baseline"]["section"]["by_month"]):
++            assert row["abs_err_model"] == model["abs_err"]
++            assert row["abs_err_baseline"] == base["abs_err"]
++            assert row["actual"] == model["actual"] == base["actual"]
++
++
++def test_the_test_stage_writes_the_method_file(pipeline):
++    content = pipeline.method.read_bytes()
++    method = json.loads(content)
++    assert content == (json.dumps(method, sort_keys=True, indent=2) + "\n").encode()
++    selection = read_json(pipeline.out / "selection.json")
++    test = read_json(pipeline.out / "test.json")
++    assert set(method) == {"method", "station_spec", "share_weeks", "share_alpha",
++                           "baseline_days", "network_sha256", "code_commit",
++                           "reports_sha256"}
++    assert method["method"] == test["decision"]["method"]
++    for key in ("station_spec", "share_weeks", "share_alpha", "baseline_days"):
++        assert method[key] == selection["chosen"][key]
++    assert method["network_sha256"] == NETWORK_SHA
++    assert method["code_commit"] == test["inputs"]["code_commit"]
++    assert method["reports_sha256"] == {
++        stage: file_sha(pipeline.out / f"{stage}.json") for stage in STAGES}
++
++
++def test_no_stage_can_run_again(pipeline, monkeypatch):
++    forecasts = []
++    monkeypatch.setattr(station_methods, "forecast_stations",
++                        lambda *a, **k: forecasts.append(a) or pytest.fail("forecast"))
++    before = {p: p.read_bytes() for p in [*pipeline.out.iterdir(), pipeline.method]}
++    for stage in STAGES:
++        with pytest.raises(FileExistsError):
++            run_stage(stage, **pipeline.args)
++    assert forecasts == []
++    assert {p: p.read_bytes() for p in before} == before
++
++
++# --- Stage refusals and failures ---------------------------------------------------
++
++
++class Reached(Exception):
++    """Raised by a fake forecast: the stage got past all its checks."""
++
++
++@pytest.fixture
++def fresh(tmp_path, stage_data, monkeypatch):
++    """A new repository and the small config. Forecasting raises Reached."""
++    repo = stage_repo(tmp_path / "repo")
++    cfg = small_config()
++    forecasts = []
++
++    def forecast(*args, **kwargs):
++        forecasts.append(args)
++        raise Reached
++
++    monkeypatch.setattr(station_methods, "forecast_stations", forecast)
++    return SimpleNamespace(
++        repo=repo, out=repo / REPORTS, cfg=cfg, forecasts=forecasts, tmp=tmp_path,
++        args=lambda **changes: {
++            "data": stage_data, "network": SMALL_NETWORK, "out": repo / REPORTS,
++            "workers": 1, "cfg": write_config(tmp_path / "crowding.yaml", cfg), "repo": repo,
++            "method_out": tmp_path / "crowding_method.json", **changes})
++
++
++def commit_report(repo, source, name):
++    target = repo / REPORTS / name
++    target.parent.mkdir(parents=True, exist_ok=True)
++    shutil.copy(source, target)
++    git(repo, "add", f"{REPORTS}/{name}")
++    git(repo, "commit", "-q", "-m", name)
++
++
++def test_comparison_checks_come_in_order(fresh, pipeline):
++    """Unconfirmed, earlier report not committed, report exists, data starts before
++    history_start, dirty code, then a different network: each refused in that order."""
++    out = fresh.out
++    out.mkdir(parents=True)
++    shutil.copy(pipeline.out / "selection.json", out / "selection.json")
++    (out / "comparison.json").write_text("{}\n")
++    (fresh.repo / "crowding/model.py").write_text("x = 2\n")
++    fresh.cfg["source_contract"]["confirmed"] = False
++    fresh.cfg["history_start"] = "2025-12-01"
++    with pytest.raises(UnconfirmedSource):
++        run_stage("comparison", **fresh.args())
++    fresh.cfg["source_contract"]["confirmed"] = True
++    with pytest.raises(RuntimeError, match="not tracked"):
++        run_stage("comparison", **fresh.args())
++    git(fresh.repo, "add", f"{REPORTS}/selection.json")
++    git(fresh.repo, "commit", "-q", "-m", "selection")   # model.py stays changed
++    with pytest.raises(FileExistsError):
++        run_stage("comparison", **fresh.args())
++    (out / "comparison.json").unlink()
++    with pytest.raises(ValueError, match="history_start"):
++        run_stage("comparison", **fresh.args())
++    fresh.cfg["history_start"] = DATA_FIRST.isoformat()
++    with pytest.raises(RuntimeError, match="dirty"):
++        run_stage("comparison", **fresh.args())
++    git(fresh.repo, "checkout", "-q", "--", "crowding/model.py")
++    toy = Path("tests/fixtures/crowding/toy_network.json")
++    with pytest.raises(ValueError, match="network"):
++        run_stage("comparison", **fresh.args(network=toy))
++    assert fresh.forecasts == []
++    assert not (out / "comparison.json").exists()
++
++
++def test_comparison_refuses_a_different_config_from_selection(fresh, pipeline):
++    commit_report(fresh.repo, pipeline.out / "selection.json", "selection.json")
++    fresh.cfg["ship_rule"]["min_wins"] = 2
++    with pytest.raises(ValueError, match="config"):
++        run_stage("comparison", **fresh.args())
++    assert fresh.forecasts == []
++
++
++def test_test_stage_needs_committed_comparison_and_no_method_file(fresh, pipeline):
++    commit_report(fresh.repo, pipeline.out / "selection.json", "selection.json")
++    with pytest.raises(RuntimeError):
++        run_stage("test", **fresh.args(cfg=pipeline.cfg))    # before comparison
++    commit_report(fresh.repo, pipeline.out / "comparison.json", "comparison.json")
++    (fresh.tmp / "crowding_method.json").write_text("{}\n")
++    with pytest.raises(FileExistsError):
++        run_stage("test", **fresh.args(cfg=pipeline.cfg))
++    (fresh.tmp / "crowding_method.json").unlink()
++    with pytest.raises(Reached):        # every check passes
++        run_stage("test", **fresh.args(cfg=pipeline.cfg))
++    assert not (fresh.out / "test.json").exists()
++    assert not (fresh.tmp / "crowding_method.json").exists()
++
++
++def test_test_stage_refuses_a_selection_report_the_comparison_did_not_use(fresh, pipeline):
++    commit_report(fresh.repo, pipeline.out / "selection.json", "selection.json")
++    commit_report(fresh.repo, pipeline.out / "comparison.json", "comparison.json")
++    changed = read_json(pipeline.out / "selection.json")
++    changed["chosen"]["baseline_days"] = 99
++    (fresh.tmp / "selection.json").write_text(json.dumps(changed))
++    commit_report(fresh.repo, fresh.tmp / "selection.json", "selection.json")
++    with pytest.raises(ValueError, match="selection"):
++        run_stage("test", **fresh.args(cfg=pipeline.cfg))
++    assert fresh.forecasts == []
++
++
++@pytest.mark.parametrize("problem", ["changed", "untracked", "ignored"])
++def test_a_stage_refuses_dirty_code_unless_allowed(fresh, problem):
++    if problem == "changed":
++        (fresh.repo / "crowding/model.py").write_text("x = 2\n")
++    else:
++        (fresh.repo / "crowding/sub").mkdir()
++        (fresh.repo / "crowding/sub/extra.py").write_text("y = 1\n")
++        if problem == "ignored":
++            (fresh.repo / ".git/info/exclude").write_text("crowding/sub/\n")
++            assert git(fresh.repo, "status", "--porcelain") == ""
++    with pytest.raises(RuntimeError, match="dirty"):
++        run_stage("selection", **fresh.args())
++    assert fresh.forecasts == []
++    with pytest.raises(Reached):
++        run_stage("selection", **fresh.args(), allow_dirty=True)
++    assert not (fresh.out / "selection.json").exists()
++
++
++def test_a_stage_refuses_data_that_starts_before_history_start(fresh):
++    fresh.cfg["history_start"] = "2025-11-02"
++    with pytest.raises(ValueError, match="history_start"):
++        run_stage("selection", **fresh.args())
++    assert fresh.forecasts == []
++    fresh.cfg["history_start"] = "2025-10-01"     # later data is fine
++    with pytest.raises(Reached):
++        run_stage("selection", **fresh.args())
++
++
++@pytest.mark.parametrize("stage", STAGES)
++def test_a_stage_needs_at_least_one_worker(fresh, stage, monkeypatch):
++    opened = []
++    monkeypatch.setattr(History, "until", classmethod(lambda cls, *a: opened.append(a)))
++    with pytest.raises(ValueError, match="workers"):
++        run_stage(stage, **fresh.args(workers=0))
++    assert opened == [] and fresh.forecasts == []
++
++
++def test_a_stage_refuses_an_unconfirmed_source_and_an_existing_report(fresh):
++    fresh.cfg["source_contract"]["confirmed"] = False
++    with pytest.raises(UnconfirmedSource):
++        run_stage("selection", **fresh.args())
++    fresh.cfg["source_contract"]["confirmed"] = True
++    fresh.out.mkdir(parents=True)
++    (fresh.out / "selection.json").write_text("{}\n")
++    with pytest.raises(FileExistsError):
++        run_stage("selection", **fresh.args())
++    assert (fresh.out / "selection.json").read_text() == "{}\n"
++    assert fresh.forecasts == []
++
++
++@pytest.mark.parametrize("error", [BrokenProcessPool("a worker died"),
++                                   ImportError("no module named prophet"),
++                                   ValueError("something else")], ids=type)
++def test_unexpected_errors_stop_the_whole_run_and_write_nothing(fresh, monkeypatch, error):
++    # The first candidate works. The second raises: it is not removed, the run stops.
++    def forecast(history, days, spec, cfg, workers=1):
++        if spec.params["fourier_k"] == 2:
++            raise error
++        return fake_forecast(days, lambda day, station: 10.0)
++
++    monkeypatch.setattr(station_methods, "forecast_stations", forecast)
++    with pytest.raises(type(error)) as raised:
++        run_stage("selection", **fresh.args())
++    assert raised.value is error
++    assert not fresh.out.exists() or list(fresh.out.iterdir()) == []
++
++
++@pytest.mark.parametrize("where", ["stations", "shares"])
++def test_a_failure_in_comparison_leaves_no_candidate_and_no_report(
++        fresh, pipeline, monkeypatch, where):
++    commit_report(fresh.repo, pipeline.out / "selection.json", "selection.json")
++    if where == "stations":
++        def forecast(*args, **kwargs):
++            raise FitFailed("EM", "LinAlgError")
++        monkeypatch.setattr(station_methods, "forecast_stations", forecast)
++    else:
++        monkeypatch.setattr(station_methods, "forecast_stations",
++                            lambda history, days, *a, **k: fake_forecast(days, lambda d, s: 5.0))
++
++        def shares(*args, **kwargs):
++            raise NoShares("EM")
++        monkeypatch.setattr(section_methods, "shares", shares)
++    with pytest.raises(RuntimeError, match="no candidate"):
++        run_stage("comparison", **fresh.args(cfg=pipeline.cfg))
++    assert not (fresh.out / "comparison.json").exists()
++
++
++@pytest.fixture(scope="module")
++def actual_station_days(stage_data):
++    days = History.until(stage_data, ACTUALS_CUTOFF).station_days()
++    return {(row.service_date.date(), row.station): float(row.riders)
++            for row in days.itertuples()}
++
++
++@pytest.mark.parametrize("factors,chosen_k", [({1: 1.2, 2: 1.0}, 2), ({1: 1.1, 2: 1.1}, 1)])
++def test_selection_picks_the_lowest_station_day_wape_and_ties_go_to_the_earlier(
++        fresh, monkeypatch, actual_station_days, factors, chosen_k):
++    def forecast(history, days, spec, cfg, workers=1):
++        factor = factors[spec.params["fourier_k"]]
++        return fake_forecast(days, lambda d, s: factor * actual_station_days.get((d, s), 0))
++
++    monkeypatch.setattr(station_methods, "forecast_stations", forecast)
++    report = run_stage("selection", **fresh.args())
++    assert report["chosen"]["station_spec"]["params"]["fourier_k"] == chosen_k
++    wapes = [c["station_day_wape"] for c in report["candidates"]["stations"]]
++    assert wapes[chosen_k - 1] == min(wapes)
++    if chosen_k == 2:
++        assert wapes == [pytest.approx(20.0), 0.0]
++
++
++def test_selection_removes_share_candidates_without_shares_and_breaks_ties_in_order(
++        fresh, monkeypatch, actual_station_days):
++    monkeypatch.setattr(station_methods, "forecast_stations", lambda history, days, *a, **k: (
++        fake_forecast(days, lambda d, s: actual_station_days.get((d, s), 0))))
++    real = section_methods.shares
++
++    def shares(history, weeks, alpha, cfg):
++        if (weeks, alpha) == (2, 0):
++            raise NoShares("EM")
++        return real(history, 4, 0, cfg)     # the same shares for every other candidate
++
++    monkeypatch.setattr(section_methods, "shares", shares)
++    report = run_stage("selection", **fresh.args())
++    candidates = report["candidates"]["shares"]
++    assert candidates[0]["removed"] == "no shares for riders from EM"
++    assert candidates[0]["section_wape"] is None
++    assert len({c["section_wape"] for c in candidates[1:]}) == 1
++    assert (report["chosen"]["share_weeks"], report["chosen"]["share_alpha"]) == (2, 1)
++    assert any("no shares for riders from EM" in w["warning"] for w in report["warnings"])
++
++
++def test_selection_stops_when_every_candidate_fails(fresh, monkeypatch):
++    def forecast(*args, **kwargs):
++        raise FitFailed("CL", "LinAlgError")
++
++    monkeypatch.setattr(station_methods, "forecast_stations", forecast)
++    with pytest.raises(RuntimeError, match="no station candidate"):
++        run_stage("selection", **fresh.args())
++    assert not fresh.out.exists() or list(fresh.out.iterdir()) == []
++
++
++# --- Code identity, .gitignore -------------------------------------------------
++
++
++def test_untracked_python_under_crowding_counts_as_dirty(repo):
++    head = git(repo, "rev-parse", "HEAD")
++    clean = {"code_commit": head, "dirty": False, "tracked_changes": False,
++             "untracked_code": False}
++    assert run_identity(repo) == clean
++    (repo / "loose.py").write_text("z = 1\n")             # not under crowding/
++    (repo / "crowding/notes.txt").write_text("hello\n")   # not Python
++    assert untracked_code(repo) is False
++    assert run_identity(repo) == clean
++    (repo / "crowding/deeper").mkdir()
++    (repo / "crowding/deeper/new.py").write_text("y = 1\n")
++    assert untracked_code(repo) is True
++    assert run_identity(repo) == {**clean, "dirty": True, "untracked_code": True}
++    (repo / ".git/info/exclude").write_text("crowding/deeper/\n")    # ignored still counts
++    assert untracked_code(repo) is True
++    (repo / "crowding/deeper/new.py").unlink()
++    (repo / "crowding/model.py").write_text("x = 2\n")
++    assert run_identity(repo) == {**clean, "dirty": True, "tracked_changes": True}
++
++
++def test_gitignore_lets_only_crowding_reports_be_committed(tmp_path):
++    repo = make_repo(tmp_path / "repo", {".gitignore": Path(".gitignore").read_text()})
++    names = ["evaluation/outputs/crowding/selection.json",
++             "evaluation/outputs/crowding/replay-2026-12.json",
++             "evaluation/outputs/crowding/replay-2026-12-stations.parquet",
++             "evaluation/outputs/crowding/sub/a.json",
++             "evaluation/outputs/benchmark.json",
++             "evaluation/outputs/interval_study/cache.parquet",
++             "evaluation/outputs/crowding.json"]
++    for name in names:
++        (repo / name).parent.mkdir(parents=True, exist_ok=True)
++        (repo / name).write_text("{}\n")
++    listed = git(repo, "ls-files", "--others", "--exclude-standard").splitlines()
++    assert sorted(listed) == ["evaluation/outputs/crowding/replay-2026-12.json",
++                              "evaluation/outputs/crowding/selection.json"]
++
++
++# --- Replay ----------------------------------------------------------------------
++
++
++def replay_args(pipeline, out, **changes):
++    return {"data": pipeline.data, "network": SMALL_NETWORK, "method": pipeline.method,
++            "out": out, "cfg": pipeline.cfg, **changes}
++
++
++def method_as(pipeline, tmp_path, kind):
++    path = tmp_path / f"method-{kind}.json"
++    path.write_text(json.dumps({**read_json(pipeline.method), "method": kind}))
++    return path
++
++
++@pytest.mark.parametrize("kind", ["stations", "baseline"])
++def test_replay_waits_for_a_month_that_is_not_complete(pipeline, tmp_path, kind):
++    out = tmp_path / "replay"
++    method = method_as(pipeline, tmp_path, kind)
++    report = replay("2026-10", date(2026, 8, 31), **replay_args(pipeline, out, method=method))
++    assert report["kind"] == "backtest"
++    assert (report["status"], report["scores"]) == ("waiting for data", None)
++    assert report["method"] == kind
++    assert sorted(p.name for p in out.iterdir()) == [
++        "replay-2026-10-sections.parquet", "replay-2026-10-stations.parquet",
++        "replay-2026-10.json"]
++    assert read_json(out / "replay-2026-10.json") == report
++    stations = pd.read_parquet(out / "replay-2026-10-stations.parquet")
++    assert len(stations) == 31 * len(STATIONS)
++    assert report["inputs"]["network_sha256"] == NETWORK_SHA
++    assert report["inputs"]["method_sha256"] == file_sha(method)
++    assert set(report["inputs"]["data_files"]) == {
++        "meta.json", *[f"trips/{m}.parquet" for m in DATA_MONTHS if m <= "2026-08"]}
++    if kind == "baseline":
++        cfg = small_config()
++        history = History.until(pipeline.data, date(2026, 8, 31))
++        expected = baseline_sections(history, month_days("2026-10"),
++                                     report["settings"]["baseline_days"],
++                                     load_network(SMALL_NETWORK), cfg)
++        pd.testing.assert_frame_equal(
++            pd.read_parquet(out / "replay-2026-10-sections.parquet"), expected)
++
++
++@pytest.mark.parametrize("kind", ["stations", "baseline"])
++def test_replay_scores_a_complete_month_like_the_test_stage(pipeline, tmp_path, kind):
++    out = tmp_path / "replay"
++    method = method_as(pipeline, tmp_path, kind)
++    report = replay("2026-09", date(2026, 7, 31),
++                    **replay_args(pipeline, out, method=method))
++    assert (report["kind"], report["status"], report["method"]) == ("backtest", "scored", kind)
++    assert report["scores"]["days_covered"] == 30
++    assert (report["scores"]["first_day"], report["scores"]["last_day"]) == (
++        "2026-09-01", "2026-09-30")
++    assert "trips/2026-10.parquet" in report["inputs"]["data_files"]
++    assert ("od_hour" in report["scores"]) == (kind == "stations")
++    # The test stage forecast September with the same cutoff and settings.
++    test = read_json(pipeline.out / "test.json")
++    for level in ("station_day", "section"):
++        september = test["scores"][kind][level]["by_month"][0]
++        assert september["month"] == "2026-09"
++        for key in ("abs_err", "actual", "forecast"):
++            assert report["scores"][level][key] == september[key], (level, key)
++
++
++def test_replay_refuses_a_wrong_cutoff_a_different_network_and_existing_files(
++        pipeline, tmp_path):
++    out = tmp_path / "replay"
++    with pytest.raises(ValueError, match="cutoff"):
++        replay("2026-12", date(2026, 11, 30), **replay_args(pipeline, out))
++    toy = Path("tests/fixtures/crowding/toy_network.json")
++    with pytest.raises(ValueError, match="network"):
++        replay("2026-12", date(2026, 10, 31), **replay_args(pipeline, out, network=toy))
++    assert not out.exists()
++    out.mkdir()
++    (out / "replay-2026-10-sections.parquet").write_bytes(b"x")
++    with pytest.raises(FileExistsError):
++        replay("2026-10", date(2026, 8, 31), **replay_args(pipeline, out))
++    assert sorted(p.name for p in out.iterdir()) == ["replay-2026-10-sections.parquet"]
++
++
++# --- The command line --------------------------------------------------------------
++
++
++def test_the_command_line_passes_its_flags_on(monkeypatch, capsys):
++    seen = {}
++    monkeypatch.setattr(evaluate_module, "run_stage",
++                        lambda stage, **kw: seen.update(stage=stage, **kw) or {})
++    assert main(["comparison", "--data", "d", "--network", "n.json", "--out", "o",
++                 "--workers", "4"]) == 0
++    assert seen == {"stage": "comparison", "data": Path("d"), "network": Path("n.json"),
++                    "out": Path("o"), "workers": 4, "cfg": Path("configs/crowding.yaml")}
++    seen.clear()
++    monkeypatch.setattr(evaluate_module, "replay",
++                        lambda target, cutoff, **kw: seen.update(
++                            target=target, cutoff=cutoff, **kw) or {"status": "scored"})
++    assert main(["replay", "--target", "2026-12", "--cutoff", "2026-10-31", "--data", "d",
++                 "--network", "n.json", "--method", "m.json", "--out", "o",
++                 "--config", "c.yaml"]) == 0
++    assert seen == {"target": "2026-12", "cutoff": date(2026, 10, 31), "data": Path("d"),
++                    "network": Path("n.json"), "method": Path("m.json"), "out": Path("o"),
++                    "cfg": Path("c.yaml")}
++    for extra in (["--force"], ["--allow-dirty"]):
++        with pytest.raises(SystemExit):
++            main(["test", "--data", "d", "--network", "n", "--out", "o", "--workers", "1",
++                  *extra])
++
++
++def test_the_command_line_shows_no_tracebacks_or_library_messages(monkeypatch, capsys):
++    def library_failure(stage, **kwargs):
++        raise ValueError("row 7 has 1234 riders")     # raised outside crowding
++
++    monkeypatch.setattr(evaluate_module, "run_stage", library_failure)
++    args = ["selection", "--data", "d", "--network", "n", "--out", "o", "--workers", "1"]
++    assert main(args) == 1
++    err = capsys.readouterr().err
++    assert "ValueError" in err
++    assert "1234" not in err and "Traceback" not in err
++
++    monkeypatch.setattr(evaluate_module, "run_stage",
++                        lambda stage, **kwargs: require_confirmed({}))
++    assert main(args) == 1
++    err = capsys.readouterr().err
++    assert "UnconfirmedSource" in err and "confirm the real files first" in err
++    assert "Traceback" not in err
++
++
++def test_the_module_runs_from_the_command_line():
++    done = subprocess.run([sys.executable, "-m", "crowding.evaluate", "--help"],
++                          capture_output=True, text=True, check=False)
++    assert done.returncode == 0
++    for name in (*STAGES, "replay"):
++        assert name in done.stdout
