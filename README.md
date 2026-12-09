@@ -50,8 +50,8 @@ is in `docs/exploration/`, and experiment E001 in `experiments/`. Data rules are
   the published metrics, by review passes run in separate Claude sessions, and by live checks of
   the deployed services.
 
-In December 2026 the commit history was rewritten to remove automated `Co-Authored-By` lines.
-Only commit messages changed; every file is identical. Commit IDs written in older documents refer
+In December 2026 the commit history was rewritten. Only commit messages changed; every file is
+identical. Commit IDs written in older documents refer
 to the earlier history. [docs/commit-id-map.tsv](docs/commit-id-map.tsv) maps each old ID to its
 new one.
 
