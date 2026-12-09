@@ -140,6 +140,13 @@ def build_payload(stations: list[str] | None, created_at: str, code_commit: str)
     os.chdir(REPO)  # api.py reads configs/ and data/ by relative path
     if str(REPO) not in sys.path:
         sys.path.insert(0, str(REPO))
+    # Importing api.py logs "FastAPI not installed — run: pip install ..." when FastAPI is
+    # missing (it is not in the main environment). This script never starts the web server; it
+    # only calls api.py's forecast functions, so that hint is noise here. Drop that one message,
+    # before the import, for this process only; api.py and its other warnings are unchanged.
+    import logging
+    logging.getLogger("machine_learning_files.api").addFilter(
+        lambda record: not record.getMessage().startswith("FastAPI not installed"))
     import machine_learning_files.api as api
 
     # Serve from the committed store, never a cloud copy or a store cached earlier in

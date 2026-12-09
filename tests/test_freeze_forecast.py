@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -154,3 +155,19 @@ def test_commit_without_git_falls_back_to_snapshot(monkeypatch, tmp_path):
 def test_commit_without_git_with_nothing_to_go_on(monkeypatch, tmp_path):
     _fake_repo(monkeypatch, tmp_path).unlink()   # no frozen file, no SNAPSHOT.txt
     assert ff.commit_without_git()[0] == "unknown"
+
+
+@needs_2025_store
+def test_no_fastapi_hint_on_stderr():
+    """Importing api.py logs "FastAPI not installed ..." when FastAPI is missing; this script
+    never serves HTTP, so it drops that one message. Run in a fresh process, because another
+    test may already have imported api.py (the message is logged once, at import)."""
+    code = (
+        "import importlib.util, sys\n"
+        f"s = importlib.util.spec_from_file_location('ff', {str(REPO / 'scripts' / 'freeze_forecast.py')!r})\n"
+        "ff = importlib.util.module_from_spec(s); s.loader.exec_module(ff)\n"
+        "ff.build_payload(['EM'], '2026-12-09T05:52:20Z', 'abc123')\n"
+    )
+    run = subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert "FastAPI not installed" not in run.stderr
