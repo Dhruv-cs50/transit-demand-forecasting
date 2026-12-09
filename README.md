@@ -105,7 +105,7 @@ monthly trips 2022–25, Embarcadero against Pittsburg Center;
   six workbooks must be downloaded by hand from bart.gov's ridership page into
   `data/raw/bart/` (git ignores it); their sha256 hashes are in `data/MANIFEST.md` and in
   `workbooks_sha256` in the JSON.
-  - After the fact (run Dec 9–10, data through Dec 2025, no settings chosen on 2026), the other models on the same months: pooled 4.43%, ETS 5.04%, Prophet 6.41%, SARIMA+pooled average 4.10%; SARIMA better at 29, 31, 42 and 14 of 50 stations (Wilcoxon p = 0.11, 0.057, 1.4e-8, 0.12), so SARIMA vs pooled is still a tie; see `docs/alternatives_2026_score.json` (`uv run python scripts/score_2026_alternatives.py`).
+  - After the fact (run Dec 9–10 after the 2026 workbooks entered the project, data through Dec 2025 only, no settings chosen on 2026; only SARIMA was frozen in advance), the other models on the same months: pooled 4.43% (SARIMA better at 29/50 stations, Wilcoxon p = 0.11), ETS 5.04% (31/50, p = 0.057), Prophet 6.41% (42/50, p = 1.4e-8); the SARIMA+pooled average, 4.10%, beats SARIMA at 36/50 (p = 0.12, not significant). See `docs/alternatives_2026_score.json` (`uv run python scripts/score_2026_alternatives.py`).
 - **SARIMA is best on the test window.** It beats Prophet at 46, persistence at
   48 and seasonal naive at 48 of 50 stations. Against Prophet, a two-sided
   Wilcoxon signed-rank test with the station as the unit (n = 50) gives
