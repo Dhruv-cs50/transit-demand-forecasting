@@ -652,7 +652,7 @@ DEC_F = saved(DEC, datetime(2026, 11, 5, 13, 0, tzinfo=UTC))   # before December
 
 def score(*, content="c1", body="b1", complete=False, days=None, live=None, backtest=None,
           forecast=DEC_ID, month="2026-12", network=sha(NETWORK_BYTES),
-          scored_at="2027-01-07T12:00:00Z", metrics=None):
+          scored_at="2027-01-07T12:00:00Z", metrics=None, extra_data=None):
     days = (DEC_DAYS if complete else DEC_DAYS[:-1]) if days is None else days
     metrics = metrics if metrics is not None else {"section": {"wape_pct": 21.5}}
     if live is None and backtest is None:
@@ -661,10 +661,14 @@ def score(*, content="c1", body="b1", complete=False, days=None, live=None, back
     return {
         "forecast_id": forecast, "month": month,
         "data": {"raw_sha256": "f" * 64, "content_sha256": content * 32,
-                 "body_sha256": body * 32, "last_day_complete": complete},
+                 "body_sha256": body * 32, "last_day_complete": complete,
+                 **(extra_data or {})},
         "network_sha256": network, "scored_at": scored_at, "days": iso(days),
         "live": row(live or []), "backtest": row(backtest or []),
     }
+
+
+NEXT_RAW = "a" * 64      # the next month's raw file
 
 
 @pytest.fixture
@@ -731,6 +735,13 @@ def test_a_full_month_first_score_is_original(dec_store):
     dict(metrics={"a": {"b": {"c": {"d": {"e": 1.0}}}}}),   # nested too deep
     dict(metrics=["wape", 1.0]),                            # not an object
     dict(live=DEC_DAYS[:-1], backtest=None, scored_at=5),   # scored_at not text
+    # R74: the next month's file, only for a complete last day, as a sha256
+    dict(extra_data={"next_raw_sha256": NEXT_RAW}),          # last day still open
+    dict(complete=True, extra_data={"next_raw_sha256": "F" * 64}),
+    dict(complete=True, extra_data={"next_raw_sha256": "f" * 63}),
+    dict(complete=True, extra_data={"next_raw_sha256": None}),
+    dict(complete=True, extra_data={"next_raw_sha256": 5}),
+    dict(complete=True, extra_data={"previous_raw_sha256": NEXT_RAW}),   # unknown key
 ])
 def test_a_bad_score_is_refused(dec_store, change):
     with pytest.raises(ValueError):
@@ -928,7 +939,8 @@ def nested(levels):
 
 def store_raw_score(store, good, content, **changes):
     """Write a score file by hand (as a foreign writer could), bypassing save_score."""
-    bad = {**good, **changes, "data": {**good["data"], "content_sha256": content}}
+    bad = {**good, **changes,
+           "data": {**changes.get("data", good["data"]), "content_sha256": content}}
     raw = json.dumps(bad).encode()     # json.dumps writes NaN as it is
     store.write_bytes(f"scores/{DEC_ID}/{content}.json", raw, if_generation_match=0)
 
@@ -1190,3 +1202,53 @@ def test_importing_archive_does_not_import_google():
     code = ("import sys, crowding.archive; "
             "sys.exit(1 if any(m.startswith('google') for m in sys.modules) else 0)")
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+# --- The next month's file in a completed score (ruling R74) --------------------------
+
+
+def test_a_completed_score_records_the_next_months_file(dec_store):
+    save_score(dec_store, DEC_F, score())
+    later = score(content="c2", complete=True, scored_at="2027-02-07T12:00:00Z",
+                  extra_data={"next_raw_sha256": NEXT_RAW})
+    save_score(dec_store, DEC_F, later)
+    found = {s["data"]["content_sha256"][:2]: s for s in saved_scores(dec_store)}
+    assert found["c2"]["status"] == "completed"
+    assert found["c2"]["data"]["next_raw_sha256"] == NEXT_RAW
+    assert "next_raw_sha256" not in found["c1"]["data"]
+    card = build_scorecard(dec_store, forecasts=load_forecasts(dec_store, Clock()))
+    assert card["unreadable"] == []
+    [entry] = card["months"]["2026-12"]
+    assert sorted(s["data"].get("next_raw_sha256", "") for s in entry["scores"]) == [
+        "", NEXT_RAW]
+
+
+def test_a_complete_score_without_the_next_months_file_is_still_accepted(dec_store):
+    """Optional: a month whose source dates are service dates needs no next file."""
+    save_score(dec_store, DEC_F, score(complete=True))
+    [found] = saved_scores(dec_store)
+    assert set(found["data"]) == {"raw_sha256", "content_sha256", "body_sha256",
+                                  "last_day_complete"}
+
+
+@pytest.mark.parametrize("value", ["F" * 64, "f" * 63, None, 5])
+def test_a_saved_score_with_a_bad_next_raw_sha256_is_unreadable(dec_store, value):
+    save_score(dec_store, DEC_F, score())
+    good = saved_scores(dec_store)[0]
+    store_raw_score(dec_store, good, "e" * 64,
+                    data={**good["data"], "last_day_complete": True,
+                          "next_raw_sha256": value})
+    card = build_scorecard(dec_store, forecasts=load_forecasts(dec_store, Clock()))
+    assert card["unreadable"] == [f"scores/{DEC_ID}/{'e' * 64}.json"]
+    with pytest.raises(ValueError, match="earlier score"):     # and blocks a new save
+        save_score(dec_store, DEC_F, score(content="c9", complete=True))
+
+
+def test_a_saved_score_with_a_good_next_raw_sha256_is_read(dec_store):
+    save_score(dec_store, DEC_F, score())
+    good = saved_scores(dec_store)[0]
+    store_raw_score(dec_store, good, "e" * 64,
+                    data={**good["data"], "last_day_complete": True,
+                          "next_raw_sha256": NEXT_RAW})
+    card = build_scorecard(dec_store, forecasts=load_forecasts(dec_store, Clock()))
+    assert card["unreadable"] == []

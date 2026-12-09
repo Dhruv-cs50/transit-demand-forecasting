@@ -48,14 +48,18 @@ stops a whole call.
 **Score** (`save_score(store, forecast, score)` input; `SCORE_KEYS`, all required):
 
     {"forecast_id": ID, "month": "YYYY-MM",
-     "data": {"raw_sha256", "content_sha256", "body_sha256", "last_day_complete"},
+     "data": {"raw_sha256", "content_sha256", "body_sha256", "last_day_complete",
+              optional "next_raw_sha256"},
      "network_sha256": the forecast's own saved network,
      "scored_at": "YYYY-MM-DDTHH:MM:SSZ",
      "days": every day scored, sorted,
      "live": {"days": [...], "metrics": {...}} or null,
      "backtest": {"days": [...], "metrics": {...}} or null}
 
-`data` is the month's `source.MonthInfo` and the raw upload's sha256. `days` must be
+`data` is the month's `source.MonthInfo` and the raw upload's sha256. When the month's
+last day is complete, `next_raw_sha256` may also name the next month's upload, which
+holds that day's 12-3 AM trips (ruling R74); it is refused while the last day is open,
+and must be a sha256 in lower-case hex, checked on save and on read. `days` must be
 the forecast's target days, less the month's last day while it is open
 (`last_day_complete` false). `live` holds exactly the scored days that hadn't begun
 (03:00 Pacific) when the forecast was saved, `live_days(forecast, forecast.saved_at)`,
@@ -96,6 +100,7 @@ GTFS_KEYS = ("feed_sha256", "published_on", "valid_from", "valid_to")
 SCORE_KEYS = ("forecast_id", "month", "data", "network_sha256", "scored_at", "days",
               "live", "backtest")
 DATA_KEYS = ("raw_sha256", "content_sha256", "body_sha256", "last_day_complete")
+NEXT_RAW = "next_raw_sha256"    # optional in `data` (ruling R74)
 FORECAST_INFO = ("kind", "forecast_type", "method", "cutoff", "corrects", "reason",
                  "created_at")
 METRIC_DEPTH = 4
@@ -628,6 +633,11 @@ def _check_row(row: object, name: str) -> list[date]:
     return _days(row["days"], f"{name} days")
 
 
+def _data_keys(data: object) -> bool:
+    """Whether `data` has exactly DATA_KEYS, or those and NEXT_RAW."""
+    return isinstance(data, dict) and set(data) - {NEXT_RAW} == set(DATA_KEYS)
+
+
 def _check_score(score: object, forecast: SavedForecast) -> list[date]:
     """Check a score against its saved forecast. Returns the target days left out."""
     manifest = forecast.manifest
@@ -638,12 +648,17 @@ def _check_score(score: object, forecast: SavedForecast) -> list[date]:
     if forecast.saved_at < _stamp(manifest["created_at"], "created_at") - CLOCK_SKEW:
         raise ValueError("the forecast's save time is before it was made")
     data = score["data"]
-    if not isinstance(data, dict) or set(data) != set(DATA_KEYS):
-        raise ValueError(f"data must have exactly these keys: {', '.join(DATA_KEYS)}")
+    if not _data_keys(data):
+        raise ValueError(f"data must have exactly these keys: {', '.join(DATA_KEYS)}, "
+                         f"and optionally {NEXT_RAW}")
     for key in ("raw_sha256", "content_sha256", "body_sha256"):
         _hex(data[key], key)
     if not isinstance(data["last_day_complete"], bool):
         raise ValueError("last_day_complete must be true or false")
+    if NEXT_RAW in data:
+        _hex(data[NEXT_RAW], NEXT_RAW)
+        if not data["last_day_complete"]:
+            raise ValueError(f"{NEXT_RAW} is only for a month whose last day is complete")
     _stamp(score["scored_at"], "scored_at")
     if score["month"] != manifest["month"]:
         raise ValueError("the score's month isn't the forecast's")
@@ -748,8 +763,10 @@ def _parse_saved_score(raw: bytes, name: str) -> dict:
         raise ValueError("not a saved score")
     _stamp(score.get("scored_at"), "scored_at")
     data = score.get("data")
-    if not isinstance(data, dict) or set(data) != set(DATA_KEYS):
+    if not _data_keys(data):
         raise ValueError("not a saved score")
+    if NEXT_RAW in data:
+        _hex(data[NEXT_RAW], NEXT_RAW)
     if name != f"scores/{fid}/{_hex(data['content_sha256'], 'content_sha256')}.json":
         raise ValueError("a score is filed under the wrong name")
     info = score.get("forecast")

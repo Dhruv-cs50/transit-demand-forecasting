@@ -20,7 +20,8 @@ holds the lock or won a race (spec section 9; bucket layout in `crowding.archive
 2. **Score** every loaded forecast whose month is now written, against actuals read
    from that month's file and reconstructed with the forecast's **own** saved network,
    labels with its own thresholds. The month's open last day is left out until it is
-   complete. Live and backtest rows are split with `live_days(f, f.saved_at)` only.
+   complete; once it is, the score also names the next month's upload, which holds that
+   day's 12-3 AM trips (`next_raw_sha256`, calendar-dated sources only). Live and backtest rows are split with `live_days(f, f.saved_at)` only.
    A forecast whose own data or folder fails (ValueError, KeyError, SourceError) is
    logged and skipped; the run goes on, and exits 1. Any other error ends the run.
 3. **Plan.** `L` is the latest written month. A month-ahead forecast for `L+2` is made
@@ -41,7 +42,9 @@ holds the lock or won a race (spec section 9; bucket layout in `crowding.archive
    beyond `sections.TOLERANCE` (either sign: `abs(unassigned)`); each day's total, for
    the method and the baseline, between 0.5 and 1.5 times the average of the same day
    type (`contract.day_type`) over the last 8 complete weeks, failing closed if those
-   weeks have none of that type; every table builds. Any failure
+   weeks have none of that type (0.25 to 1.5 on federal holidays without Sunday
+   service, the day after Thanksgiving and December 24 to January 1); every table
+   builds. Any failure
    exits 1 before anything is saved. The largest station-day forecast against that
    station's past peak is logged.
 6. **Save** every forecast (create-only, manifest last).
@@ -63,7 +66,8 @@ and deletes it at the end. If it exists and is younger than LOCK_MAX_AGE (12 hou
 twice the planned task timeout), the run exits 3. An older one was left by a run that
 was stopped: the run takes it over only if it is still the generation it read (exit 3
 if another run takes it first), logs an ERROR line (`lock_taken_over`), and goes on. A
-lock that can't be read exits 1. `--dry-run` takes no lock and writes
+lock that can't be read, or that was made more than 5 minutes in the future (it would
+never age out), exits 1. `--dry-run` takes no lock and writes
 nothing. `--check-late` only reads: from the 11th of a month (Pacific), it logs an
 ERROR and exits 1 if no upload holds every day of the previous month.
 
@@ -121,7 +125,13 @@ from crowding.archive import (
     save_forecast,
     save_score,
 )
-from crowding.contract import cutoff_for, day_type, month_days, require_confirmed
+from crowding.contract import (
+    cutoff_for,
+    day_type,
+    month_days,
+    other_holidays,
+    require_confirmed,
+)
 from crowding.evaluate import label_counts, run_identity, section_errors, station_errors
 from crowding.network import Network, load_network
 from crowding.source import (
@@ -140,12 +150,14 @@ from machine_learning_files.cloud_store import PreconditionFailed, Store, open_s
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_RACE = 0, 1, 2, 3
 LOCK = "locks/job.json"
 LOCK_MAX_AGE = timedelta(hours=12)   # ruling R68: twice the planned task timeout
+LOCK_SKEW = timedelta(minutes=5)     # ruling R77: a lock further ahead can't be read
 DEFAULT_CONFIG = Path("configs/crowding.yaml")
 DEFAULT_METHOD = Path("configs/crowding_method.json")
 DEFAULT_NETWORK = Path("data/crowding/network.json")
 DEFAULT_WORKERS = 4            # ruling R58: projected, not measured
 TOTAL_WEEKS = 8
 TOTAL_RANGE = (0.5, 1.5)
+LOW_DAY_FLOOR = 0.25           # ruling R75: the lower bound on days riders often skip
 PRESERVE = 1e-6                # riders kept through the split, relative
 LATE_DAY = 11                  # from this day of the month, last month's file is late
 SETTINGS = ("station_spec", "share_weeks", "share_alpha", "baseline_days")
@@ -311,6 +323,10 @@ def _take_over(store: Store, body: bytes, now: datetime):
     except (ValueError, KeyError, TypeError):
         raise CheckFailed(f"{LOCK} can't be read; if no run is going, delete it by "
                           "hand") from None
+    if created > now + LOCK_SKEW:     # it would never age out (ruling R77)
+        raise CheckFailed(f"{LOCK} can't be read: it was made in the future, at "
+                          f"{created:%Y-%m-%dT%H:%M:%SZ}; if no run is going, delete it "
+                          "by hand")
     age = now - created
     if age < LOCK_MAX_AGE:
         raise Race(f"another run holds {LOCK}, made at {created:%Y-%m-%dT%H:%M:%SZ}")
@@ -341,6 +357,8 @@ class _Data:
     root: Path | None
     months: dict[str, MonthInfo]      # every month written
     raw: dict[str, str]               # month -> sha256 of the upload it came from
+    chosen: dict[str, str] = field(default_factory=dict)   # the same, for every month
+                                                           # any upload holds
 
 
 def _source_column(cfg: dict) -> str:
@@ -417,11 +435,12 @@ def _frames(uploads: list[_Upload], chosen: dict[str, _Upload],
 def _assemble(uploads: list[_Upload], cfg: dict, work: Path) -> _Data:
     chosen = _choose(uploads)
     if not chosen:
-        return _Data(None, {}, {})
+        return _Data(None, {}, {}, {})
     root = work / "data"     # fresh on every run
     written = combine_and_write(_frames(uploads, chosen, _source_column(cfg)), root,
                                 date_meaning=cfg["source_contract"]["date_meaning"])
-    return _Data(root, written, {m: chosen[m].sha256 for m in written})
+    return _Data(root, written, {m: chosen[m].sha256 for m in written},
+                 {m: u.sha256 for m, u in chosen.items()})
 
 
 # --- 2. Scores -------------------------------------------------------------------------
@@ -493,10 +512,16 @@ def _score(store: Store, f: SavedForecast, data: _Data, info: MonthInfo, cfg: di
         return {"days": _iso(subset),
                 "metrics": _metrics(subset, frames, actual, network, cfg, cuts)}
 
-    return {"forecast_id": f.forecast_id, "month": month,
-            "data": {"raw_sha256": data.raw[month], "content_sha256": info.content_sha256,
-                     "body_sha256": info.body_sha256,
-                     "last_day_complete": info.last_day_complete},
+    provenance = {"raw_sha256": data.raw[month], "content_sha256": info.content_sha256,
+                  "body_sha256": info.body_sha256,
+                  "last_day_complete": info.last_day_complete}
+    following = _add_months(month, 1)
+    # With calendar dates, the last day's 12-3 AM trips come from the next month's
+    # upload (ruling R74). Service dates keep them in the month's own file.
+    if (info.last_day_complete and _source_column(cfg) == "calendar_date"
+            and following in data.chosen):
+        provenance["next_raw_sha256"] = data.chosen[following]
+    return {"forecast_id": f.forecast_id, "month": month, "data": provenance,
             "network_sha256": m["network_sha256"],
             "scored_at": now.astimezone(timezone.utc).strftime(_STAMP),
             "days": _iso(days), "live": row(live), "backtest": row(backtest)}
@@ -652,17 +677,33 @@ def _check_rows(rows: pd.DataFrame, days: tuple[date, ...], recent: dict[str, fl
     if not (np.isfinite(riders) & (riders >= 0)).all():
         raise CheckFailed(f"{what}: station riders must be finite and not negative")
     totals = pd.Series(riders).groupby(stamps.date).sum()
-    low, high = TOTAL_RANGE
+    low_days = _low_days(days, cfg)
     for day in days:
         kind = day_type(day, cfg)
         if kind not in recent:
             raise CheckFailed(f"{what}: the last {TOTAL_WEEKS} complete weeks have no "
                               f"{kind} days to check {day} against")
         ratio = float(totals[day]) / recent[kind]
+        low, high = (LOW_DAY_FLOOR if day in low_days else TOTAL_RANGE[0]), TOTAL_RANGE[1]
         if not low <= ratio <= high:
             raise CheckFailed(f"{what}: {day} ({kind}) totals {ratio:.3f} times the average "
                               f"{kind} of the last {TOTAL_WEEKS} complete weeks, outside "
                               f"{low} to {high}")
+
+
+def _low_days(days, cfg: dict) -> set[date]:
+    """Days whose total may fall to LOW_DAY_FLOOR of their day type (ruling R75): federal
+    holidays without Sunday service (`contract.other_holidays`, the dates
+    `is_other_holiday` uses), the day after Thanksgiving, and December 24 to January 1."""
+    first, last = min(days), max(days)
+    low = set(other_holidays(first, last, cfg))
+    for year in range(first.year, last.year + 1):
+        november_22 = date(year, 11, 22)        # the fourth Thursday is the 22nd-28th
+        thanksgiving = november_22 + timedelta(days=(3 - november_22.weekday()) % 7)
+        low.add(thanksgiving + timedelta(days=1))
+        low.update(date(year, 12, d) for d in range(24, 32))
+        low.add(date(year, 1, 1))
+    return low
 
 
 def _check_sections(frame: pd.DataFrame, what: str) -> None:
@@ -1072,9 +1113,9 @@ def local_saved_at(store: Store, name: str) -> datetime:
 
 
 def _code_commit(dry_run: bool) -> str:
-    """GIT_SHA in the job image; otherwise this checkout's commit, which must be clean
-    unless nothing is written."""
-    commit = os.environ.get("GIT_SHA", "")
+    """GIT_SHA in the job image (40 lower-case hex, surrounding whitespace ignored);
+    otherwise this checkout's commit, which must be clean unless nothing is written."""
+    commit = os.environ.get("GIT_SHA", "").strip()
     if commit:
         if not _GIT_SHA.fullmatch(commit):
             raise CheckFailed("GIT_SHA must be a full commit: 40 lowercase hex characters")

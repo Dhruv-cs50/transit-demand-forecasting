@@ -1375,3 +1375,86 @@ def test_a_dry_run_with_an_unknown_official_forecast_exits_1(after_base, caplog)
     assert after_base.snapshot() == before
     unknown = [line for line in json_lines(caplog) if line.get("event") == "official_unknown"]
     assert [line["month"] for line in unknown] == ["2027-01"]
+
+
+# --- Round 2 (rulings R74, R75, R77) --------------------------------------------------
+
+
+def test_a_completed_score_records_the_next_months_file(timeline):
+    """R74: December's last day is completed by January's file, so the completed score
+    names it; the first score, with the last day open, has no next file."""
+    first, completed = timeline.scores("2026-12")
+    assert "next_raw_sha256" not in first["data"]
+    assert completed["data"]["raw_sha256"] == sha(raw_bytes("2026_12"))
+    assert completed["data"]["next_raw_sha256"] == sha(raw_bytes("2027_01"))
+
+
+def test_a_score_whose_next_month_is_in_the_same_file_names_that_file(revised):
+    for score in revised.scores("2027-01"):
+        assert score["data"]["last_day_complete"] is True
+        assert score["data"]["next_raw_sha256"] == score["data"]["raw_sha256"]
+
+
+def weekday_rows(day, level):
+    return pd.DataFrame({"service_date": pd.to_datetime([day] * len(STATIONS)),
+                         "station": list(STATIONS), "riders": level / len(STATIONS)})
+
+
+RECENT = {"weekday": 1000.0, "saturday": 600.0, "sunday_holiday": 400.0}
+
+
+@pytest.mark.parametrize("day", [
+    date(2026, 11, 27),          # the day after Thanksgiving
+    date(2026, 12, 24), date(2026, 12, 28), date(2026, 12, 31),
+    date(2027, 1, 18),           # Martin Luther King Jr. Day: a federal holiday
+    date(2027, 12, 24),          # Christmas falls on a Saturday: observed on Friday
+])
+def test_a_low_day_may_be_a_quarter_of_its_day_type(day):
+    """R75: these days may be as low as 0.25 times their day type; the top stays 1.5."""
+    kind = job.day_type(day, config())
+    job._check_rows(weekday_rows(day, 0.3 * RECENT[kind]), (day,), RECENT, config(), "t")
+    with pytest.raises(job.CheckFailed, match="0.25 to 1.5"):
+        job._check_rows(weekday_rows(day, 0.2 * RECENT[kind]), (day,), RECENT, config(), "t")
+    with pytest.raises(job.CheckFailed, match="1.6"):
+        job._check_rows(weekday_rows(day, 1.6 * RECENT[kind]), (day,), RECENT, config(), "t")
+
+
+@pytest.mark.parametrize("day", [date(2026, 11, 20), date(2026, 12, 4),
+                                 date(2026, 12, 23), date(2027, 1, 4), date(2027, 1, 19)])
+def test_an_ordinary_day_at_0_3_of_its_day_type_fails(day):
+    kind = job.day_type(day, config())
+    with pytest.raises(job.CheckFailed, match="0.5 to 1.5"):
+        job._check_rows(weekday_rows(day, 0.3 * RECENT[kind]), (day,), RECENT, config(), "t")
+
+
+def test_a_low_forecast_on_a_federal_holiday_doesnt_block_the_month(fresh):
+    """End to end: January's forecast for Martin Luther King Jr. Day at 0.3 times."""
+    def low_holiday(rows):
+        low = pd.DatetimeIndex(rows["service_date"]) == pd.Timestamp("2027-01-18")
+        return rows.assign(riders=np.where(low, rows["riders"] * 0.3, rows["riders"]))
+
+    fresh.fit_hook = low_holiday
+    assert fresh.run(at(2026, 12, 8)) == 0
+    assert official(fresh.loaded(), "2027-01") is not None
+
+
+def test_code_commit_strips_whitespace_around_git_sha(monkeypatch):
+    monkeypatch.setenv("GIT_SHA", " " + "b" * 40 + "\n")
+    assert job._code_commit(dry_run=False) == "b" * 40
+
+
+@pytest.mark.parametrize("ahead, code", [(timedelta(minutes=5, seconds=1), 1),
+                                         (timedelta(minutes=4), 3)])
+def test_a_lock_from_the_future_is_unreadable(fresh, caplog, ahead, code):
+    """R77: more than 5 minutes ahead of the clock, a lock can never age out, so it is
+    treated as unreadable (exit 1, for a person) rather than held (exit 3)."""
+    fresh.inner.write_bytes(job.LOCK, lock_body(at(2026, 12, 8) + ahead),
+                            if_generation_match=0)
+    before = fresh.snapshot()
+    caplog.set_level(logging.INFO)
+    assert fresh.run(at(2026, 12, 8)) == code
+    assert fresh.snapshot() == before
+    [line] = [line for line in json_lines(caplog) if line.get("event") == "job_failed"]
+    assert line["exit_code"] == code
+    if code == 1:
+        assert "future" in line["error"] and job.LOCK in line["error"]
