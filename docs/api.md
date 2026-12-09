@@ -55,8 +55,9 @@ same functions `benchmarks.py` scores (`fit_station` / `predict_station` in
 - `interval` says which band P10/P90 is: `calibrated: true`,
   `method: "width_factor"`, and a `label` equal to the website's
   `interval_method` for SARIMA. At `as_of` 2025-06-30 the P50, P10 and P90
-  equal `website/data/forecasts_sarima.json` to within one rider (the site
-  rounds to whole riders).
+  equal `website/data/forecasts_sarima.json` to within two riders (the site
+  rounds to whole riders, and fits differ slightly between machines; the
+  largest difference measured is 1.03).
 - A NaN or infinite bound comes back as `null`, with a line in `warnings`.
 
 ## Response
