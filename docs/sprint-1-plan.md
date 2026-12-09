@@ -1,6 +1,6 @@
 # Sprint 1 plan: Bay Area Transit Demand Forecasting
 
-CS 163, Fall 2026. Written retrospectively on 2026-12-08 for the Sprint 1 planning assignment. It's
+CS 163, Fall 2026. Written retrospectively on 2026-12-05 for the Sprint 1 planning assignment. It's
 a plan, not a record of what happened during Sprint 1.
 
 ## 1. Team and project
