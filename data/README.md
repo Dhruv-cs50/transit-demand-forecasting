@@ -22,6 +22,9 @@ month.
   `processed/feature_store.parquet` (about 60 KB, 3,000 rows) and
   `processed/caltrain_store.parquet`.
 - The small Caltrain CSVs in `caltrain/`, which are transcribed from public reports.
+- The two Sharks-schedule files (26 KB, public NHL schedule data) as copies in
+  `transit_eda/events/`, for the EDA notebook. Their originals in `raw/events/` stay ignored,
+  because the pipeline reads that folder and a clean clone must build what the README measures.
 - Manifests with file names, sources and SHA-256 checksums.
 - The website's exported JSON in `website/data/`.
 

@@ -167,9 +167,14 @@ superseded figures: [docs/results.md](docs/results.md).
   `docs/exploration/`): ridership is still recovering — yearly totals were
   35.0%, 40.5%, 43.1% and 47.3% of 2019 for 2022–2025 — and demand is
   concentrated: Embarcadero, Powell and Montgomery lead, and the four busiest
-  stations carry 29.2% of all 2022–25 trips (the five busiest 32.7%). The
-  original notebook, `transit_eda/notebooks/eda_complete.ipynb`, needs Jupyter
-  and IPython, which the locked environment does not include.
+  stations carry 29.2% of all 2022–25 trips (the five busiest 32.7%).
+- **The site's EDA figures** (`website/data/eda_plots/*.png`) come from
+  `transit_eda/notebooks/eda_complete.ipynb`. It reads the committed feature store and the two
+  Sharks-schedule files committed in `transit_eda/events/` (hashes in `data/MANIFEST.md`).
+  Jupyter is not in the locked environment, so add it for one run:
+  `uv run --with nbconvert==7.17.2 --with ipykernel==7.4.0 jupyter nbconvert --to notebook --execute transit_eda/notebooks/eda_complete.ipynb --output-dir /tmp/eda_run`.
+  It rewrites the four PNGs (byte-identical to the committed ones on 2026-12-09, from a clone
+  with no `data/raw/`) and writes the executed notebook to `/tmp/eda_run/`.
 
 bart.gov blocks automated downloads (HTTP 403), so the BART workbooks are
 downloaded by hand; their hashes are pinned in [data/MANIFEST.md](data/MANIFEST.md).
@@ -386,7 +391,7 @@ models/chronos2/         Chronos-1 zero-shot prediction
 evaluation/              metrics, interval calibration, data validation
 scripts/                 website export, EDA claims, E001, significance tests, reproduce_all.sh, live cloud smoke test
 website/                 static site, map demo, API playground
-transit_eda/             EDA notebook (transit_eda/legacy/ holds a superseded script, whose old figures and CSV are on GitHub but not in the ZIP; the old CSVs were removed, see data/README.md)
+transit_eda/             EDA notebook and its two Sharks-schedule files in events/ (transit_eda/legacy/ holds a superseded script, whose old figures and CSV are on GitHub but not in the ZIP; the old CSVs were removed, see data/README.md)
 legacy/                  retired modules nothing imports or runs (see legacy/README.md)
 tests/                   pytest suite (tests/assistant runs on Python 3.11)
 docs/                    results, deployment, API, design and audit documents

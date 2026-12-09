@@ -208,8 +208,9 @@ destinations, keyed on the entry station** — i.e. monthly boardings. See
 
 The store's weather and event columns come from four raw files, also not in
 git. Put them under `data/raw/weather/` and `data/raw/events/` before
-rebuilding. `merge_pipeline.py` reads every `weather_all_stations_*.parquet`
-and `events_*.parquet` there. With any of them missing, the rebuild still runs,
+rebuilding. (Byte-identical copies of the two `events_*.parquet` files are committed in
+`transit_eda/events/` for the EDA notebook; nothing in the pipeline reads that folder.)
+`merge_pipeline.py` reads every `weather_all_stations_*.parquet` and `events_*.parquet` there. With any of them missing, the rebuild still runs,
 but the weather columns and the event columns come out NaN (`<NA>` for the flags)
 for the missing years, and the bytes differ from the committed store. It also reads
 the newest `weather_forecast_*.parquet` (a 7-day-ahead forecast). There is none
