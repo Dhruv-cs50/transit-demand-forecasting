@@ -29,6 +29,31 @@ when each sprint opens.
 | S12-08 | Saved forecasts, scores and raw uploads (Task 8, part a) | implementer | S12-07 | create-only, live, completed and revised tests | done (2b6f5f1; review fixes: verify forecasts before scoring, fail closed on bad bucket objects) |
 | S12-09 | Monthly job (Task 8, part b) | implementer | S12-08 | run-order, partial-run, race, dry-run and late-file tests | done (e89f4b0; review fixes: lock expiry, per-month serving, visible scores, per-day-type output check) |
 
+**Pass-ons from the Sprint 12 final review (2026-12-09), for the later sprints:**
+- **Task 9 (assistant):** check the 62-day freshness again for each date. The archive doesn't enforce the month-ahead cutoff or freshness itself (m8).
+- **Task 10 (site):**
+  - When `method == "baseline"`, show one row that says "Based on past averages", and never call it the station model (m7).
+  - A forecast whose score failed shows "waiting for data" (m6). That's acceptable while a failed run raises an alert.
+- **Task 11 (first real files):**
+  - Check the network's `operating` entries and the 1,440-minute limit.
+  - Check the sort order of the files and whether they arrive as .csv or .csv.gz, because a file cut at a row boundary can't be detected.
+  - Measure memory and threshold time for all 27 cutoffs, and confirm 4 workers fit in 2.5 GB.
+- **Task 12 (evaluation):**
+  - Run the job's daily-total output check over all 27 evaluated months, including the holiday forecasts (m5, N4).
+  - Leftover partial reports block a rerun, so delete them before rerunning.
+- **Task 13 (cloud job):**
+  - Check that the job's config matches the test report's config, leaving out `disruptions` (m2).
+  - Freeze `transfer_minutes`, `hour_meaning` and `holidays` once the first live forecast is saved (m3).
+  - Measure peak memory with temporary files counted as RAM (m4), plus the time to re-read every upload on each run.
+  - Pin pyarrow as in the lock file. Set `GIT_SHA` in the image.
+  - Set the task timeout under 6 h with `max-retries 0`.
+  - Allow create, delete and overwrite on `locks/`.
+  - Runbook: when two months arrive in one run, the next month gets no month-ahead forecast. Scoring uses today's config. Run `--correct` well clear of 03:00 Pacific (m10).
+- **Task 15 (December replay):**
+  - Build backtests with the job's `_build`, because there's no other way to produce a `backtests/` bundle (m1).
+  - Every replay leaves out its last day (R62).
+  - Delete leftover replay files before rerunning.
+
 ## Sprint 11 — All four models on all three windows; site polish (opened 2026-10-28)  |  Deadline: 2026-11-03  |  Status: Closed 2026-10-29 (PR #160, both hosts live)
 
 **Goal.** The site shows every model's forecasts (not only SARIMA and Chronos-1) and a tracked
