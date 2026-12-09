@@ -29,12 +29,27 @@ Reproduce the results the report relies on:
 
 ```bash
 uv sync
-uv run pytest -q                               # 717 passed, 2 skipped (80 subtests)
-uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # 717 passed, 2 skipped (80 subtests)
+uv run pytest -q                               # 721 passed, 2 skipped (80 subtests)
+uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # 721 passed, 2 skipped (80 subtests)
 uv run python scripts/eda_claims.py            # docs/exploration/: claim table, summary, figures
 uv run python scripts/baseline_experiment.py   # experiments/E001-baseline-rule/: 10.75% vs 7.41% WAPE (--record also logs to experiments/records.csv)
 uv run python scripts/significance.py          # docs/significance.json: Wilcoxon tests, per-origin baselines; SARIMA vs Prophet, station level: p = 3.0e-13
 ```
+
+Or run every reproduce command in this README in one go, and check the outputs:
+
+```bash
+bash scripts/reproduce_all.sh          # EDA, E001, Additional evidence, significance (about 2-6 min)
+bash scripts/reproduce_all.sh --full   # also the benchmark chain and Caltrain first (about 5-11 min more)
+```
+
+It copies `docs/`, `experiments/`, `website/data/` and `forecasts/frozen/` to a temporary folder
+before running, then compares every output with that copy (`diff -r`) and with
+`docs/covariate_experiment.csv` (`cmp`). It needs no `.git`, so it also works from the unzipped
+ZIP. It exits 0 when everything is byte-identical and 1 otherwise. On 2026-12-09, on a laptop:
+the fast set took 2 min 8 s and every output was byte-identical; `--full` took 7 min 37 s and
+every output was byte-identical except `website/data/forecasts_sarima.json`, where 14 values in 6
+rows moved by 1 trip (the known SARIMA refit difference explained below), so it exited 1.
 
 A bare `uv run pytest` skips `tests/test_api.py` and `tests/assistant/` when their packages are
 not installed (`tests/conftest.py`); they need their own Python 3.11 environments (see Tests
@@ -254,13 +269,14 @@ Reproduce the leaderboard from the committed feature store:
 
 ```bash
 uv run python Processing/feature_engineering.py      # enriched store + splits
-uv run python models/baselines/benchmarks.py         # 4 models -> evaluation/outputs/ (about 4-7 min)
-uv run python models/baselines/backtest_windows.py   # 4 models x 3 origins -> evaluation/outputs/ (about 1 min)
+uv run python models/baselines/benchmarks.py         # 4 models -> evaluation/outputs/ (most of the chain's time)
+uv run python models/baselines/backtest_windows.py   # 4 models x 3 origins -> evaluation/outputs/
 uv run python scripts/export_website_data.py --feature-store data/processed/feature_store_enriched.parquet
 uv run python scripts/significance.py                # docs/significance.json from website/data
 ```
 
-The first Chronos-1 run downloads the `amazon/chronos-t5-small` weights from Hugging Face into
+The whole chain takes about 5-11 minutes, depending on the machine and how busy it is (10.7
+minutes in one run on a loaded laptop). The first Chronos-1 run downloads the `amazon/chronos-t5-small` weights from Hugging Face into
 the local Hugging Face cache, so it needs network access once.
 
 `benchmarks.py` writes `evaluation/outputs/benchmark_leaderboard.csv`.
@@ -290,11 +306,12 @@ development window (Jul–Dec 2025): SARIMA 2.42%.
 
 ```bash
 uv run python models/baselines/covariate_experiment.py   # evaluation/outputs/covariate_experiment.csv (about 30 s), byte-identical to docs/covariate_experiment.csv (sha256 9363e996…): weather 3.79%, Sharks 3.19% (p = 0.54); relative-error columns: weather −0.53 pp (paired t p = 3.6e-7)
-uv run python scripts/window_forecasts.py --feature-store data/processed/feature_store.parquet   # docs/window_forecasts.csv: 4,500 per-station-month forecasts at all 3 origins (under a minute); then rerun scripts/significance.py
+uv run python scripts/window_forecasts.py --feature-store data/processed/feature_store.parquet   # docs/window_forecasts.csv: 4,500 per-station-month forecasts at all 3 origins (about 1-3 min); then rerun scripts/significance.py
 uv run python scripts/ets_baseline.py --feature-store data/processed/feature_store.parquet   # docs/ets_baseline.json: ETS test WAPE 4.06%, SARIMA better at 39 of 50 stations
 uv run python scripts/pooled_baseline.py --feature-store data/processed/feature_store.parquet   # docs/pooled_baseline.json and docs/pooled_forecasts.csv (900 per-station-month forecasts): pooled regression test WAPE 4.00%, SARIMA better at 31 of 50; then rerun scripts/significance.py
 uv run python scripts/band_scaling.py   # docs/band_scaling.json (evaluation only): SARIMA k = 0.87 chosen on 2024-H2 + 2025-H1, test coverage 96.67% -> 95.33%
 uv run python scripts/growth_flag_check.py   # docs/growth_flag_check.json: flags CL, OA and PC from data to Jun 2025; all three are among SARIMA's 5 worst test stations
+uv run python scripts/ensemble_check.py   # docs/ensemble_check.json (after-the-fact, equal weights, nothing tuned): (SARIMA + pooled) / 2 has test WAPE 3.12% vs SARIMA 3.21%, better at 29 of 50 stations, Wilcoxon p = 0.072
 (cd forecasts/frozen && shasum -a 256 -c bart_2026H1_sarima.json.sha256)       # verify the frozen Jan–Jun 2026 forecast: "OK" (run this before any rerun)
 uv run python scripts/freeze_forecast.py --created-at 2026-12-09T05:52:20Z   # rebuilds forecasts/frozen/ (overwrites both files; do not commit a rerun)
 uv run python scripts/freeze_forecast.py --score data/processed/feature_store.parquet   # score it, once 2026 months are in the store
@@ -308,15 +325,15 @@ same bytes. A freeze rerun at a later commit gives identical forecast values; on
 the unzipped submission ZIP (no `.git`) the rerun is byte-identical to the committed file and its
 `.sha256` still checks, because with no git history the script reuses the `code_commit` recorded
 in the committed file (details and scoring: [forecasts/frozen/README.md](forecasts/frozen/README.md)).
-On 2026-12-09 the covariate experiment and the five `scripts/` commands above were each run once
+On 2026-12-09 the covariate experiment and the six `scripts/` commands above were each run once
 from the committed store, and each wrote a file byte-identical to the committed one (the
 covariate table compared with `docs/covariate_experiment.csv`).
 
 Tests:
 
 ```bash
-uv run pytest -q                                                                      # 717 passed, 2 skipped (80 subtests)
-uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # pipeline, models, ingest, export: 717 passed, 2 skipped (80 subtests)
+uv run pytest -q                                                                      # 721 passed, 2 skipped (80 subtests)
+uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # pipeline, models, ingest, export: 721 passed, 2 skipped (80 subtests)
 ```
 
 CI (`.github/workflows/ci.yml`) runs the explicit `--ignore` command on Python 3.14, installing
@@ -357,14 +374,27 @@ Processing/              feature engineering
 models/baselines/        SARIMA, Prophet, seasonal naive, benchmark runner, backtest windows, covariate experiment
 models/chronos2/         Chronos-1 zero-shot prediction
 evaluation/              metrics, interval calibration, data validation
-scripts/                 website export, EDA claims, E001, significance tests, live cloud smoke test
+scripts/                 website export, EDA claims, E001, significance tests, reproduce_all.sh, live cloud smoke test
 website/                 static site, map demo, API playground
-transit_eda/             EDA notebook (transit_eda/legacy/ holds a superseded script; the old CSVs were removed, see data/README.md)
+transit_eda/             EDA notebook (transit_eda/legacy/ holds a superseded script, whose old figures and CSV are on GitHub but not in the ZIP; the old CSVs were removed, see data/README.md)
 legacy/                  retired modules nothing imports or runs (see legacy/README.md)
 tests/                   pytest suite (tests/assistant runs on Python 3.11)
 docs/                    results, deployment, API, design and audit documents
 updates/                 dated progress notes, June–October 2026
 ```
+
+### Names that mislead
+
+These names are older than what they now hold. They were kept, not renamed, so that commit
+history, deployed services and older documents still match.
+
+- `models/chronos2/` runs **Chronos-1** (`amazon/chronos-t5-small`), not Chronos-2.
+- `machine_learning_files/` is mostly not model code: besides the Chronos-1 zero-shot runner
+  (`zero_shot.py`) it holds the data ingestion and merge pipeline, the **forecast API**
+  (`api.py`) and the **cloud ingest job** and its gate (`cloud_ingest.py`, `ingest_gate.py`).
+- The config key `chronos2` in `configs/model.yaml` also names Chronos-1.
+- `horizon_hours` (the API's request field) counts **months**: the model is monthly and at most
+  6 months come back (see [docs/api.md](docs/api.md)).
 
 ## Documentation
 
