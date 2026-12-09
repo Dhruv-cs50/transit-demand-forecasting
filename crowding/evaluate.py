@@ -12,6 +12,8 @@ over all months, never averaged by month. The only allowance is for floating-poi
 rounding, and it is relative: 1e-12 of the value compared against.
 
 Section actuals are reconstructed from trips through the schedule. Nobody measured them.
+Reports also say how often the forecast's crowding label matches the reconstructed
+actual's label, over the same cells, with thresholds from each month's own cutoff.
 
 This file also has the guards that keep stage reports fixed once written, the
 evaluation periods, the three stages, the replay and the command line:
@@ -49,6 +51,7 @@ import yaml
 
 from crowding import sections as section_methods
 from crowding import stations as station_methods
+from crowding import table as crowding_table
 from crowding.contract import (
     cutoff_for,
     day_type,
@@ -206,6 +209,29 @@ def outside_share(frame: pd.DataFrame, network: Network, cfg: dict) -> float:
     if total == 0:
         raise ValueError("no riders, so there is no share")
     return _sum(cells.loc[cells["inside"].isna(), "riders"]) / total
+
+
+def label_counts(errors: pd.DataFrame, cuts: dict) -> dict:
+    """How many cells' forecast level matches the reconstructed actual's level.
+
+    `errors` has `section, forecast, actual`, one row per scored cell (as from
+    `section_errors`). `cuts` are `table.thresholds` from the forecast's cutoff. Returns
+    `{"matched": int, "cells": int}`. Raises ValueError if a section has no thresholds.
+    """
+    sections = pd.Index(errors["section"]).astype("str")
+    used = sorted(set(sections))
+    missing = [s for s in used if s not in cuts]
+    if missing:
+        raise ValueError(f"no label thresholds for section {missing[0]}")
+    low = np.array([cuts[s][0] for s in used], dtype="float64")
+    high = np.array([cuts[s][1] for s in used], dtype="float64")
+    if not (np.isfinite(low) & np.isfinite(high) & (low <= high)).all():
+        raise ValueError("label thresholds must be finite, with p33 at or below p67")
+    position = pd.Index(used).get_indexer(sections)
+    levels = [crowding_table.level_codes(_read_amounts(errors[name], name),
+                                         low[position], high[position])
+              for name in ("forecast", "actual")]
+    return {"matched": int((levels[0] == levels[1]).sum()), "cells": len(errors)}
 
 
 def station_errors(forecast_rows: pd.DataFrame, actual_rows: pd.DataFrame) -> pd.DataFrame:
@@ -661,14 +687,16 @@ def _outside_block(found: dict[str, dict]) -> dict:
 
 
 def _section_month(forecast: pd.DataFrame, actual: pd.DataFrame, network: Network,
-                   cfg: dict) -> dict:
-    """One month's section totals, by day type and holiday, and the forecast's riders
-    outside operating cells."""
+                   cfg: dict, cuts: dict) -> dict:
+    """One month's section totals, by day type and holiday, the forecast's riders
+    outside operating cells, and how many scored cells' labels match (`cuts` are the
+    thresholds from the month's cutoff)."""
     errors = section_errors(forecast, actual, network, cfg)
     return {"total": _totals(errors),
             "day_type": {str(k): _totals(g) for k, g in errors.groupby("day_type", sort=True)},
             "holiday": {bool(k): _totals(g) for k, g in errors.groupby("holiday", sort=True)},
-            "outside": _outside(forecast, network, cfg)}
+            "outside": _outside(forecast, network, cfg),
+            "labels": label_counts(errors, cuts)}
 
 
 def _section_block(found: dict[str, dict]) -> dict:
@@ -682,6 +710,19 @@ def _section_block(found: dict[str, dict]) -> dict:
             "by_day_type": [{"day_type": k, **_rates(_pool(kinds[k]))} for k in sorted(kinds)],
             "by_holiday": [{"holiday": k, **_rates(_pool(holidays[k]))}
                            for k in sorted(holidays)]}
+
+
+def _label_rate(counts: dict) -> dict:
+    cells = counts["cells"]
+    return {**counts, "share": counts["matched"] / cells if cells else None}
+
+
+def _label_block(found: dict[str, dict]) -> dict:
+    """Pooled label matches, then by month, from each month's `_section_month`."""
+    months = sorted(found)
+    pooled = {key: sum(found[m]["labels"][key] for m in months) for key in ("matched", "cells")}
+    return {**_label_rate(pooled),
+            "by_month": [{"month": m, **_label_rate(found[m]["labels"])} for m in months]}
 
 
 def _od_rows(frame: pd.DataFrame) -> list[dict]:
@@ -819,16 +860,21 @@ class _Stage:
         table = section_methods.shares(history, weeks, alpha, self.cfg)
         return section_methods.split(rows, table, self.cfg)
 
+    def thresholds(self, history: History) -> dict:
+        """Label thresholds from the month's own forecast History, at its cutoff."""
+        return crowding_table.thresholds(history, self.network, self.cfg)
+
     def score_trips(self, candidate: _Candidate, month: str, trips: pd.DataFrame,
-                    actual: _Actual) -> None:
+                    actual: _Actual, cuts: dict) -> None:
         trips = _on_days(trips, actual.days)
         found = section_methods.reconstruct(trips, self.network, self.cfg).sections
         candidate.sections[month] = _section_month(_on_days(found, actual.days),
-                                                   actual.sections, self.network, self.cfg)
+                                                   actual.sections, self.network, self.cfg,
+                                                   cuts)
         candidate.od += _od_rows(od_errors(trips, actual.trips, self.cfg))
 
     def baseline(self, candidate: _Candidate, history: History, month: str, n: int,
-                 actual: _Actual, peaks: pd.Series) -> None:
+                 actual: _Actual, peaks: pd.Series, cuts: dict) -> None:
         days = month_days(month)
         rows = _on_days(station_methods.baseline_stations(history, days, n, self.cfg),
                         actual.days)
@@ -836,7 +882,8 @@ class _Stage:
         candidate.add_largest(rows, peaks)
         found = section_methods.baseline_sections(history, days, n, self.network, self.cfg)
         candidate.sections[month] = _section_month(_on_days(found, actual.days),
-                                                   actual.sections, self.network, self.cfg)
+                                                   actual.sections, self.network, self.cfg,
+                                                   cuts)
 
 
 def _method_scores(model: _Candidate, base: _Candidate) -> dict:
@@ -844,6 +891,10 @@ def _method_scores(model: _Candidate, base: _Candidate) -> dict:
                          "section": _section_block(model.sections), "od_hour": model.od},
             "baseline": {"station_day": _by_month(base.station_days),
                          "section": _section_block(base.sections)}}
+
+
+def _label_match(model: _Candidate, base: _Candidate) -> dict:
+    return {"stations": _label_block(model.sections), "baseline": _label_block(base.sections)}
 
 
 def _outside_shares(model: _Candidate, base: _Candidate, actual: dict) -> dict:
@@ -890,6 +941,7 @@ def _selection(stage: _Stage, months: list[str]) -> dict:
         actual_outside[month] = _outside(actual.sections, stage.network, cfg)
         history = stage.history(month)
         peaks = _past_peaks(history)
+        cuts = stage.thresholds(history)
         for j, (weeks, alpha) in enumerate(settings):
             if splits[j].removed is None:
                 try:
@@ -897,12 +949,12 @@ def _selection(stage: _Stage, months: list[str]) -> dict:
                 except NoShares as e:       # only this removes a share candidate
                     splits[j].removed = str(e)
                     continue
-                stage.score_trips(splits[j], month, trips, actual)
+                stage.score_trips(splits[j], month, trips, actual, cuts)
                 del trips
         for k, n in enumerate(ns):
-            stage.baseline(bases[k], history, month, n, actual, peaks)
+            stage.baseline(bases[k], history, month, n, actual, peaks, cuts)
         # The month's actual trips and sections go with its History, before the next.
-        del history, actual, peaks
+        del history, actual, peaks, cuts
     share = _best(splits, "section_wape", "share")
     if not bases:
         raise RuntimeError("no baseline candidate is left: baseline_days is empty")
@@ -926,6 +978,7 @@ def _selection(stage: _Stage, months: list[str]) -> dict:
         "chosen": {"station_spec": _spec_dict(specs[best]), "share_weeks": weeks,
                    "share_alpha": alpha, "baseline_days": ns[base]},
         "scores": _method_scores(joined, bases[base]),
+        "label_match": _label_match(joined, bases[base]),
         "outside_share": _outside_shares(joined, bases[base], actual_outside),
         "largest_forecast": _largest_list([*models, *bases]),
         "warnings": _warnings([*models, *splits, *bases]),
@@ -946,16 +999,17 @@ def _fixed(stage: _Stage, months: list[str], chosen: dict
         actual_outside[month] = _outside(actual.sections, stage.network, stage.cfg)
         history = stage.history(month)
         peaks = _past_peaks(history)
+        cuts = stage.thresholds(history)
         try:
             rows = stage.forecast(model, history, month, spec, actual, peaks)
             trips = stage.split(history, rows, weeks, alpha)
         except (FitFailed, NoShares) as e:
             raise RuntimeError(f"the selected settings failed for {month}, so no candidate "
                                f"is left: {e}") from e
-        stage.score_trips(model, month, trips, actual)
+        stage.score_trips(model, month, trips, actual, cuts)
         del trips
-        stage.baseline(base, history, month, n, actual, peaks)
-        del history, actual, peaks, rows
+        stage.baseline(base, history, month, n, actual, peaks, cuts)
+        del history, actual, peaks, rows, cuts
     return model, base, actual_outside
 
 
@@ -1077,6 +1131,7 @@ def run_stage(stage: str, *, data: Path, network: Path, out: Path, workers: int,
         rule = config["ship_rule"]
         part = {"settings": chosen, "monthly": _records(monthly),
                 "scores": _method_scores(model, base),
+                "label_match": _label_match(model, base),
                 "outside_share": _outside_shares(model, base, actual_outside),
                 "largest_forecast": _largest_list([model, base]),
                 "warnings": _warnings([model, base])}
@@ -1100,7 +1155,6 @@ def run_stage(stage: str, *, data: Path, network: Path, out: Path, workers: int,
         "inputs": {"data_files": files, "network_sha256": net.sha256,
                    "config_sha256": config_sha, **identity},
         "earlier_reports": {name: sha for name, (_, sha) in earlier.items()},
-        "label_match": None,   # Task 7
         **part}
     out.mkdir(parents=True, exist_ok=True)
     report_sha = write_report(report_path, payload)
@@ -1116,17 +1170,18 @@ def run_stage(stage: str, *, data: Path, network: Path, out: Path, workers: int,
 
 
 def _replay_scores(data: Path, target: str, rows: pd.DataFrame, sections: pd.DataFrame,
-                   trips: pd.DataFrame | None, network: Network, cfg: dict
-                   ) -> tuple[dict | None, dict]:
-    """Scores against the reconstructed actuals, and the data files read for them.
+                   trips: pd.DataFrame | None, network: Network, cfg: dict, cuts: dict
+                   ) -> tuple[dict | None, dict | None, dict]:
+    """Scores and label matches against the reconstructed actuals, and the data files
+    read for them. `cuts` are the label thresholds from the replay's cutoff.
 
     R59: the target is scored from its own file, read through its last day, and never
     from a later month's. With calendar dates that day stays open, so it is left out
     and the scores cover the days before it. The later full-month score is Task 8's,
-    never a new replay. Returns `(None, {})` only if the target's file is missing.
+    never a new replay. Returns `(None, None, {})` only if the target's file is missing.
     """
     if not (data / "trips" / f"{target}.parquet").exists():
-        return None, {}
+        return None, None, {}
     files = _data_files(data, target)
     actuals = History.until(data, month_days(target)[-1])
     days = _replay_days(target, actuals)
@@ -1136,7 +1191,7 @@ def _replay_scores(data: Path, target: str, rows: pd.DataFrame, sections: pd.Dat
     found = section_methods.reconstruct(actual.trips, network, cfg).sections
     actual_sections = _on_days(found, days)
     station = _totals(station_errors(_on_days(rows, days), actual.stations))
-    month = _section_month(_on_days(sections, days), actual_sections, network, cfg)
+    month = _section_month(_on_days(sections, days), actual_sections, network, cfg, cuts)
     block = _section_block({target: month})
     scored = set(days)
     scores = {"days_covered": len(days), "first_day": days[0].isoformat(),
@@ -1151,7 +1206,7 @@ def _replay_scores(data: Path, target: str, rows: pd.DataFrame, sections: pd.Dat
                                                              cfg)})}}
     if trips is not None:
         scores["od_hour"] = _od_rows(od_errors(_on_days(trips, days), actual.trips, cfg))
-    return scores, files
+    return scores, _label_block({target: month}), files
 
 
 def replay(target: str, cutoff: date, *, data: Path, network: Path, method: Path | dict,
@@ -1211,8 +1266,10 @@ def replay(target: str, cutoff: date, *, data: Path, network: Path, method: Path
         rows = station_methods.baseline_stations(history, days, n, config)
         sections = section_methods.baseline_sections(history, days, n, net, config)
     found.add_largest(rows, _past_peaks(history))
+    cuts = crowding_table.thresholds(history, net, config)
     del history
-    scores, scored_files = _replay_scores(data, target, rows, sections, trips, net, config)
+    scores, labels, scored_files = _replay_scores(data, target, rows, sections, trips, net,
+                                                  config, cuts)
     if (_data_files(data, f"{cutoff:%Y-%m}") != files
             or (scored_files and _data_files(data, target) != scored_files)):
         raise RuntimeError("the data files changed during the replay, so nothing was written")
@@ -1227,7 +1284,7 @@ def replay(target: str, cutoff: date, *, data: Path, network: Path, method: Path
                      "section_riders": _sum(sections["riders"]),
                      "largest_forecast": found.largest, "warnings": _warnings([found])},
         "status": "scored" if scores is not None else WAITING, "scores": scores,
-        "label_match": None}   # Task 7
+        "label_match": labels}
     # M8: every file's bytes first, so a payload that isn't JSON leaves no file.
     contents = {"report": _report_bytes(payload)}
     for name, frame in (("stations", rows), ("sections", sections)):

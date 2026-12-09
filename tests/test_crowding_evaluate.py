@@ -28,9 +28,11 @@ import yaml
 from crowding import evaluate as evaluate_module
 from crowding import sections as section_methods
 from crowding import stations as station_methods
+from crowding import table as table_module
 from crowding.contract import (
     UnconfirmedSource,
     cutoff_for,
+    day_type,
     load_config,
     month_days,
     require_confirmed,
@@ -41,6 +43,7 @@ from crowding.evaluate import (
     Decision,
     bias,
     code_identity,
+    label_counts,
     main,
     month_totals,
     od_errors,
@@ -960,12 +963,18 @@ class Spy:
         self.specs = defaultdict(list)        # stage -> (cutoff, spec) forecast
         self.scored = defaultdict(lambda: defaultdict(set))   # stage -> function -> dates
         self.actuals_before = []              # live month actuals when each one is made
+        self.cuts = defaultdict(list)         # stage -> cutoffs that thresholds came from
         live = weakref.WeakSet()
         live_actuals = weakref.WeakSet()
         real_until = History.until.__func__
         real_trips = History.trips
         real_forecast = station_methods.forecast_stations
         real_actual = evaluate_module._Stage.actual
+        real_thresholds = table_module.thresholds
+
+        def thresholds(history, network, cfg):
+            self.cuts[self.stage].append(history.cutoff)
+            return real_thresholds(history, network, cfg)
 
         def actual(stage, month, sections):
             gc.collect()
@@ -997,6 +1006,7 @@ class Spy:
         mp.setattr(History, "trips", trips)
         mp.setattr(evaluate_module._Stage, "actual", actual)
         mp.setattr(station_methods, "forecast_stations", forecast)
+        mp.setattr(table_module, "thresholds", thresholds)
         for name in ("section_errors", "station_errors", "od_errors"):
             def scoring(*args, _real=getattr(evaluate_module, name), _name=name, **kwargs):
                 for frame in args[:2]:
@@ -1042,7 +1052,7 @@ def test_stages_run_in_order_and_each_writes_one_report(pipeline):
         report = json.loads(content)
         assert report == pipeline.runs[stage]
         assert (report["stage"], report["kind"]) == (stage, "evaluation")
-        assert report["label_match"] is None
+        assert set(report["label_match"]) == {"stations", "baseline"}
         # Canonical: sorted keys, 2-space indent, a final newline.
         assert content == (json.dumps(report, sort_keys=True, indent=2) + "\n").encode()
     comparison = read_json(pipeline.out / "comparison.json")
@@ -1211,6 +1221,53 @@ def test_selection_reports_each_candidate_and_its_choices(pipeline):
     assert selection["scores"]["stations"]["section"]["wape"] == best["section_wape"]
     labels = {c["candidate"] for c in selection["largest_forecast"]}
     assert len(labels) == 1 + 2      # the kept station model and both baselines
+
+
+def test_label_counts_compare_the_forecast_and_actual_levels():
+    errors = pd.DataFrame({"section": ["A>B", "A>B", "A>B", "B>C", "B>C"],
+                           "forecast": [10.0, 50.0, 60.0, 0.0, 0.0],
+                           "actual": [20.0, 80.0, 59.0, 5.0, 0.0]})
+    cuts = {"A>B": (20.0, 60.0), "B>C": (0.0, 0.0), "C>D": (1.0, 2.0)}
+    # quieter/quieter, moderate/busy, moderate/moderate, quieter/busy, quieter/quieter
+    assert label_counts(errors, cuts) == {"matched": 3, "cells": 5}
+    with pytest.raises(ValueError, match="B>C"):
+        label_counts(errors, {"A>B": (20.0, 60.0)})
+
+
+def scored_operating_cells(month_entry, cfg):
+    first = date.fromisoformat(month_entry["first_scored"])
+    last = date.fromisoformat(month_entry["last_scored"])
+    left_out = set(month_entry["left_out"])
+    network = load_network(SMALL_NETWORK)
+    return sum(len(network.operating(day_type(d, cfg))) for d in _days(first, last)
+               if d.isoformat() not in left_out)
+
+
+def test_label_match_counts_every_scored_operating_cell(pipeline):
+    cfg = small_config()
+    for stage in STAGES:
+        report = read_json(pipeline.out / f"{stage}.json")
+        cells = {m["month"]: scored_operating_cells(m, cfg) for m in report["months"]}
+        for method in ("stations", "baseline"):
+            block = report["label_match"][method]
+            assert [m["month"] for m in block["by_month"]] == stage_months(stage, cfg)
+            for month in block["by_month"]:
+                assert month["cells"] == cells[month["month"]]
+                assert 0 <= month["matched"] <= month["cells"]
+                assert month["share"] == month["matched"] / month["cells"]
+            assert block["cells"] == sum(m["cells"] for m in block["by_month"])
+            assert block["matched"] == sum(m["matched"] for m in block["by_month"])
+            assert block["share"] == block["matched"] / block["cells"]
+            assert 0 < block["share"] <= 1
+
+
+def test_label_match_uses_thresholds_from_each_months_cutoff(pipeline):
+    """Once per month, from the month's own forecast History: selection's second pass
+    only, since its first pass has no sections."""
+    cfg = small_config()
+    for stage in (*STAGES, "again"):
+        months = stage_months("selection" if stage == "again" else stage, cfg)
+        assert pipeline.spy.cuts[stage] == [cutoff_for(m) for m in months]
 
 
 def test_the_decision_follows_the_ship_rule_from_both_reports(pipeline):
@@ -1652,6 +1709,7 @@ def test_replay_waits_only_for_a_month_with_no_file(pipeline, tmp_path, kind):
     report = replay("2026-12", date(2026, 10, 31), **replay_args(pipeline, out, method=method))
     assert report["kind"] == "backtest"
     assert (report["status"], report["scores"]) == ("waiting for data", None)
+    assert report["label_match"] is None
     assert report["method"] == kind
     assert sorted(p.name for p in out.iterdir()) == [
         "replay-2026-12-sections.parquet", "replay-2026-12-stations.parquet",
@@ -1695,6 +1753,10 @@ def test_replay_scores_a_month_from_its_own_file_like_the_test_stage(pipeline, t
         assert october["month"] == "2026-10"
         for key in ("abs_err", "actual", "forecast"):
             assert scores[level][key] == october[key], (level, key)
+    # Labels too: the same forecast, the same cutoff's thresholds, the same cells.
+    october = test["label_match"][kind]["by_month"][1]
+    assert report["label_match"] == {**{k: october[k] for k in ("matched", "cells", "share")},
+                                     "by_month": [october]}
     # The forecast itself covers the whole month.
     assert (report["forecast"]["first_day"], report["forecast"]["last_day"]) == (
         "2026-10-01", "2026-10-31")
