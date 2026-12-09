@@ -597,6 +597,9 @@ class History:
             del trips
             # No rows, from the packed month: a file's own category lists can't come along.
             empty.append(_unpack(packed[-1], np.zeros(len(packed[-1]), dtype=bool)))
+            # Arrow keeps freed read buffers for reuse. Over 12 made-up months that came to
+            # about 100 MB more footprint, and it kept growing with each month.
+            pa.default_memory_pool().release_unused()
         # Joining the months used to give every column one type for all of them.
         joined = pd.concat(empty, ignore_index=True)
         for i, template in enumerate(empty):
