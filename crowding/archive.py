@@ -99,6 +99,8 @@ DATA_KEYS = ("raw_sha256", "content_sha256", "body_sha256", "last_day_complete")
 FORECAST_INFO = ("kind", "forecast_type", "method", "cutoff", "corrects", "reason",
                  "created_at")
 METRIC_DEPTH = 4
+SAVED_SCORE_DEPTH = 16          # a saved score is about 6 deep; anything past this is refused
+CLOCK_SKEW = timedelta(minutes=5)
 STATUSES = ("original", "completed", "revised")
 CURRENT = "serving/current.json"
 SCORECARD = "serving/scorecard.json"
@@ -633,6 +635,8 @@ def _check_score(score: object, forecast: SavedForecast) -> list[date]:
         raise ValueError(f"a score must have exactly these keys: {', '.join(SCORE_KEYS)}")
     if score["forecast_id"] != forecast.forecast_id:
         raise ValueError("the score is for another forecast")
+    if forecast.saved_at < _stamp(manifest["created_at"], "created_at") - CLOCK_SKEW:
+        raise ValueError("the forecast's save time is before it was made")
     data = score["data"]
     if not isinstance(data, dict) or set(data) != set(DATA_KEYS):
         raise ValueError(f"data must have exactly these keys: {', '.join(DATA_KEYS)}")
@@ -684,7 +688,8 @@ def save_score(store: Store, forecast: SavedForecast, score: dict) -> str | None
 
     The forecast's folder is checked again in full first (every file's hash, the
     manifest and its hash, and an ID used by no other folder), and its saved manifest
-    must be `forecast.manifest`. The live row must be exactly the scored days in
+    must be `forecast.manifest`. `forecast.saved_at` may not be more than CLOCK_SKEW
+    before the manifest's `created_at`. The live row must be exactly the scored days in
     `live_days(forecast, forecast.saved_at)`, the backtest row the rest.
 
     Returns the object name, or None if that data version is already scored. The first
@@ -717,8 +722,25 @@ def save_score(store: Store, forecast: SavedForecast, score: dict) -> str | None
     return name
 
 
+def _depth_within(value: object, limit: int) -> bool:
+    """Whether `value` nests objects and lists at most `limit` deep. No recursion, so a
+    deep value can't overflow the stack."""
+    level = [value]
+    for _ in range(limit + 1):
+        level = [child for item in level if isinstance(item, (dict, list))
+                 for child in (item.values() if isinstance(item, dict) else item)]
+        if not level:
+            return True
+    return False
+
+
 def _parse_saved_score(raw: bytes, name: str) -> dict:
     score = json.loads(raw)
+    # Whatever is read must be publishable: a fixed nesting cap (the encoder's own limit
+    # depends on the machine's stack), then a re-encode, which refuses NaN and Infinity.
+    if not _depth_within(score, SAVED_SCORE_DEPTH):
+        raise ValueError("a saved score nests too deep")
+    _json_bytes(score)
     if not isinstance(score, dict) or score.get("status") not in STATUSES:
         raise ValueError("not a saved score")
     fid = _forecast_id(score.get("forecast_id"))
@@ -737,8 +759,9 @@ def _parse_saved_score(raw: bytes, name: str) -> dict:
 
 
 def _read_saved_score(raw: bytes, name: str) -> dict:
-    """A saved score read back, checked enough to file and sort it. Raises ValueError
-    for anything malformed."""
+    """A saved score read back, checked enough to file, sort and publish it again.
+    Raises ValueError for anything malformed, nested past SAVED_SCORE_DEPTH, or holding
+    NaN or Infinity."""
     return _checked(_parse_saved_score, raw, name)
 
 

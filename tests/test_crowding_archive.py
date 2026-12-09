@@ -15,6 +15,7 @@ import pytest
 from crowding.archive import (
     FORECAST_FILES,
     PT,
+    SAVED_SCORE_DEPTH,
     ForecastBundle,
     LoadedForecasts,
     OfficialUnknown,
@@ -915,6 +916,59 @@ def test_an_orphan_score_in_a_month_with_a_known_official_is_not_official(store)
     [entry] = card["months"]["2026-12"]
     assert entry["official"] is False and entry["kind"] == "backtest"
     assert entry["method"] == "stations" and len(entry["scores"]) == 1
+
+
+def nested(levels):
+    """`levels` objects, one inside the next, around a number."""
+    value = 1.0
+    for _ in range(levels):
+        value = {"k": value}
+    return value
+
+
+def store_raw_score(store, good, content, **changes):
+    """Write a score file by hand (as a foreign writer could), bypassing save_score."""
+    bad = {**good, **changes, "data": {**good["data"], "content_sha256": content}}
+    raw = json.dumps(bad).encode()     # json.dumps writes NaN as it is
+    store.write_bytes(f"scores/{DEC_ID}/{content}.json", raw, if_generation_match=0)
+
+
+@pytest.mark.parametrize("bad", [
+    dict(live={"days": iso(DEC_DAYS[:-1]), "metrics": {"wape": float("nan")}}),
+    dict(live={"days": iso(DEC_DAYS[:-1]), "metrics": {"wape": float("inf")}}),
+    # score -> live -> metrics -> nested(n): depth n + 2, one level past the cap
+    dict(live={"days": iso(DEC_DAYS[:-1]), "metrics": nested(SAVED_SCORE_DEPTH - 1)}),
+    dict(forecast={}),                               # an orphan's forecast block
+], ids=["nan", "infinity", "past_depth_cap", "empty_forecast_block"])
+def test_a_score_file_the_scorecard_can_not_publish_is_unreadable(dec_store, bad):
+    save_score(dec_store, DEC_F, score())
+    good = saved_scores(dec_store)[0]
+    store_raw_score(dec_store, good, "e" * 64, **bad)
+    card = build_scorecard(dec_store, forecasts=load_forecasts(dec_store, Clock()))
+    assert card["unreadable"] == [f"scores/{DEC_ID}/{'e' * 64}.json"]
+    publish_scorecard(dec_store, card)
+    published = json.loads(dec_store.read_bytes("serving/scorecard.json")[0])
+    assert [len(e["scores"]) for e in published["months"]["2026-12"]] == [1]
+
+
+def test_a_score_file_at_the_depth_cap_is_published(dec_store):
+    save_score(dec_store, DEC_F, score())
+    good = saved_scores(dec_store)[0]
+    store_raw_score(dec_store, good, "e" * 64,
+                    live={"days": iso(DEC_DAYS[:-1]), "metrics": nested(SAVED_SCORE_DEPTH - 2)})
+    card = build_scorecard(dec_store, forecasts=load_forecasts(dec_store, Clock()))
+    assert card["unreadable"] == []
+    publish_scorecard(dec_store, card)
+
+
+def test_a_save_time_before_the_forecast_was_made_is_refused(dec_store):
+    created = datetime(2026, 11, 5, 12, 0, tzinfo=UTC)     # DEC's created_at
+    with pytest.raises(ValueError):
+        save_score(dec_store, replace(DEC_F, saved_at=created - timedelta(minutes=5, seconds=1)),
+                   score())
+    assert dec_store.list("scores/") == []
+    save_score(dec_store, replace(DEC_F, saved_at=created - timedelta(minutes=5)), score())
+    assert len(saved_scores(dec_store)) == 1
 
 
 def test_a_score_that_can_not_be_read_is_listed_not_a_crash(dec_store):

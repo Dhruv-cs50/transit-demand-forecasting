@@ -15,6 +15,8 @@ ROWS = b"2026-11-01,3,12,OA,7\n2026-11-01,4,OA,12,9\n"
 SHA = hashlib.sha256(ROWS).hexdigest()
 FOLDER = f"raw/hourly/{SHA[:12]}/"
 URL = "https://example.com/made-up/date-hour-soo-dest-2026.csv.gz"
+OTHER_SHA = "ab" * 32
+OTHER = f"raw/hourly/{OTHER_SHA[:12]}/"
 
 
 @pytest.fixture
@@ -194,19 +196,25 @@ def skip_lines(caplog):
     return [json.loads(r.getMessage()) for r in caplog.records if r.name == "crowding.upload"]
 
 
+def other(**changes):
+    """A record for OTHER's file, in OTHER's folder, with one field made bad."""
+    return record(**{"sha256": OTHER_SHA, **changes})
+
+
 @pytest.mark.parametrize("content", [
-    record(sha256=5),                                   # not text
-    record(sha256=SHA.upper()),                         # not lower-case hex
-    record(filename=5),
-    record(filename="../../serving/current.json"),      # not one path segment
-    record(filename=".."),
-    record(filename=""),
-    record(filename="source.json"),
-    record(filename=".hidden"),
-    record(size="42"),
-    record(size=True),
-    record(source_url=["x"]),
-    record(downloaded_on=20261203),
+    other(sha256=5),                                    # not text
+    other(sha256=OTHER_SHA.upper()),                    # not lower-case hex
+    other(filename=5),
+    other(filename="../../serving/current.json"),       # not one path segment
+    other(filename=".."),
+    other(filename=""),
+    other(filename="source.json"),
+    other(filename=".hidden"),
+    other(size="42"),
+    other(size=True),
+    other(size=-1),
+    other(source_url=["x"]),
+    other(downloaded_on=20261203),
     b'{"x":' + b"[" * 200_000 + b"]" * 200_000 + b"}",  # too deep to parse
     b"\xff\xfe not text",
     b"[]",
@@ -214,15 +222,39 @@ def skip_lines(caplog):
 def test_read_uploads_skips_a_bad_source_record(raw, bucket, caplog, content):
     uri, store = bucket
     assert run(raw, uri) == 0
-    other = f"raw/hourly/{'ab' * 6}/"
-    store.write_bytes(other + "date-hour-soo-dest-2026.csv", b"x", if_generation_match=0)
-    put_record(store, other, content)
+    # Store the file the record names (where a store can hold that name), so only the
+    # bad field can be why the record is skipped.
+    name = content.get("filename") if isinstance(content, dict) else None
+    for stored in {"date-hour-soo-dest-2026.csv", name}:
+        if isinstance(stored, str) and stored and "/" not in stored and stored != "source.json":
+            try:
+                store.write_bytes(OTHER + stored, b"x", if_generation_match=0)
+            except ValueError:   # LocalStorage refuses names like ".."
+                pass
+    put_record(store, OTHER, content)
     with caplog.at_level(logging.WARNING, logger="crowding.upload"):
         found = read_uploads(store)
     assert [r["object"] for r in found] == [FOLDER + raw.name]
     [line] = skip_lines(caplog)
-    assert line["event"] == "upload_skipped" and line["object"] == other + "source.json"
+    assert line["event"] == "upload_skipped" and line["object"] == OTHER + "source.json"
     assert "OA" not in caplog.text
+
+
+def test_read_uploads_accepts_a_good_record_in_its_own_folder(bucket):
+    _, store = bucket
+    store.write_bytes(OTHER + "date-hour-soo-dest-2026.csv", b"x", if_generation_match=0)
+    put_record(store, OTHER, other())
+    assert [r["object"] for r in read_uploads(store)] == [OTHER + "date-hour-soo-dest-2026.csv"]
+
+
+def test_read_uploads_needs_the_whole_twelve_digit_folder(bucket, caplog):
+    _, store = bucket
+    folder = f"raw/hourly/{OTHER_SHA[:6]}/"            # a prefix of the sha, not 12 hex
+    store.write_bytes(folder + "date-hour-soo-dest-2026.csv", b"x", if_generation_match=0)
+    put_record(store, folder, other())
+    with caplog.at_level(logging.WARNING, logger="crowding.upload"):
+        assert read_uploads(store) == []
+    assert len(skip_lines(caplog)) == 1
 
 
 def test_read_uploads_skips_a_record_in_another_files_folder(bucket, caplog):
