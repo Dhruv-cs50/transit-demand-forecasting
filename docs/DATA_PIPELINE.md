@@ -4,7 +4,7 @@ This runbook documents how to rebuild the project data, models, validation outpu
 
 ## Prerequisites
 
-Python 3.14.0 and the pinned environment from the README's Setup section:
+Python 3.14.0 and the pinned environment from the README's [Quick start](../README.md#quick-start) section:
 
 ```bash
 python3.14 -m venv ~/.venvs/tdf-py314
