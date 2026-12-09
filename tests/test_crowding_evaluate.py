@@ -669,6 +669,20 @@ def test_require_committed_refuses_a_symlinked_folder_inside_the_repository(repo
         require_committed(repo / "evaluation/alias/../outputs/selection.json")
 
 
+def test_require_committed_refuses_a_link_to_another_repositorys_top_level(tmp_path):
+    # Repository `a` commits evaluation/outputs as a link to the top level of `b`, which
+    # commits both reports. `a` has no record of either.
+    make_repo(tmp_path / "b", {"selection.json": "{}\n", "reports/selection.json": "{}\n"})
+    a = make_repo(tmp_path / "a", {"notes.txt": "x\n"})
+    (a / "evaluation").mkdir()
+    (a / "evaluation/outputs").symlink_to("../../b")
+    git(a, "add", "evaluation/outputs")
+    git(a, "commit", "-q", "-m", "link")
+    for name in ("selection.json", "reports/selection.json"):
+        with pytest.raises(RuntimeError):
+            require_committed(a / "evaluation/outputs" / name)
+
+
 def test_require_committed_allows_a_symlink_above_the_repository(repo, tmp_path):
     # Like macOS /tmp -> /private/tmp: the link is outside the repository.
     (tmp_path / "alias").symlink_to(repo)

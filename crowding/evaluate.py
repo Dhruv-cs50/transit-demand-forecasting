@@ -387,18 +387,18 @@ def require_committed(path: Path) -> None:
     path = Path(os.path.abspath(path))
     if not path.is_file():
         raise RuntimeError(f"{path} does not exist")
+    # A symlink that sits in any git working tree could lead to another repository's
+    # file, even to its top level. Links outside every working tree, like /tmp, are fine.
+    for part in [path, *path.parents]:
+        if part.is_symlink() and _git(part.parent, "rev-parse", "--show-toplevel"
+                                      ).returncode == 0:
+            raise RuntimeError(f"{path} goes through {part}, a symlink in a git working tree")
     top = _top_level(path.parent)
-    # No part of the path from the repository's top level down may be a symlink, or the
-    # file could belong to another repository. Links above it, like /tmp, are fine.
-    inside = [path]
     for folder in path.parents:
         if folder.resolve() == top:
             break
-        inside.append(folder)
     else:
-        raise RuntimeError(f"{path} does not reach {top} without a symlink")
-    if any(part.is_symlink() for part in inside):
-        raise RuntimeError(f"{path} goes through a symlink inside {top}")
+        raise RuntimeError(f"{path} does not reach {top}")
     name = path.relative_to(folder).as_posix()
     if _git(top, "ls-files", "--error-unmatch", "--", name).returncode != 0:
         raise RuntimeError(f"{path} is not tracked by git")
