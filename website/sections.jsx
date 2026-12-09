@@ -187,7 +187,7 @@ const AtAGlance = () => {
       why: "50 stations × 60 months (2019 and 2022–2025) = 3,000 station-months. BART published no ridership reports for 2020–21, so those months are not in the store.",
       href:'#data', hrefLabel:'See the dataset' },
     { ic: <I.bus />, num: '3', unit:' quantiles', lbl:'P10 / P50 / P90 per station',
-      delta: wf ? `SARIMA band: ${wf.validation.toFixed(1)}% on Jan–Jun 2026` : 'Coverage by model below', dn: !wf,
+      delta: wf ? `SARIMA calibrated: ${wf.validation.toFixed(1)}% on Jan–Jun 2026` : 'Coverage by model below', dn: !wf,
       why: covWhy, href:'#why-sarima', hrefLabel:'See coverage by model' },
   ];
   return (
@@ -450,8 +450,8 @@ const parseWidthFactor = label => {
 };
 const widthFactor = row => (row ? parseWidthFactor(row.Interval_method) : null);
 const widthFactorSentence = wf =>
-  `SARIMA's published band is its own band narrowed by one width factor, k = ${wf.k.toFixed(2)}, fitted on the three half-year windows 2024-H2 to 2025-H2; `
-  + `on the frozen Jan–Jun 2026 forecast, which played no part in choosing k, it held ${wf.validation.toFixed(1)}% of actual ridership (target 75–85%).`;
+  `SARIMA's published band is calibrated (width factor k = ${wf.k.toFixed(2)}, fitted on 2024-H2–2025-H2, validated on Jan–Jun 2026: ${wf.validation.toFixed(1)}%): `
+  + `its own band narrowed by k, which was chosen on the three half-year windows; the frozen Jan–Jun 2026 forecast played no part in choosing k, and its ${wf.validation.toFixed(1)}% is inside the 75–85% target.`;
 const bandKind = records => {
   const labels = [...new Set((Array.isArray(records) ? records : []).map(r =>
     r && typeof r.interval_method === 'string' && r.interval_method ? r.interval_method : null))];

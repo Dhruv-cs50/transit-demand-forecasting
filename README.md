@@ -57,8 +57,9 @@ below). The explicit `--ignore` line runs the same set.
 
 Saved results: the leaderboard's WAPE and MAE are the `2025-H2` rows of
 `website/data/backtest_windows.json` (two decimals), which also holds the other two origins. Its
-coverage column (the published P10–P90 bands) is `Coverage_pct` in
-`website/data/model_comparison.json`, whose WAPE is rounded to one decimal for the site. Prophet's,
+coverage column is `Coverage_pct` in `website/data/model_comparison.json` (the published P10–P90
+bands), except SARIMA's row, which is its own band (`Coverage_raw_pct`); that file's WAPE is
+rounded to one decimal for the site. Prophet's,
 Chronos-1's and seasonal naive's bands are conformal-calibrated (methods in
 [docs/interval-calibration.md](docs/interval-calibration.md)). SARIMA's own band, nominally 80%,
 covered 96.7% on the test window because it is too wide. The site publishes it calibrated with one
