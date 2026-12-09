@@ -58,11 +58,14 @@ below). The explicit `--ignore` line runs the same set.
 Saved results: the leaderboard's WAPE and MAE are the `2025-H2` rows of
 `website/data/backtest_windows.json` (two decimals), which also holds the other two origins. Its
 coverage column (the published P10–P90 bands) is `Coverage_pct` in
-`website/data/model_comparison.json`, whose WAPE is rounded to one decimal for the site. Three of
-those bands are calibrated: Prophet's, Chronos-1's and seasonal naive's (methods in
-[docs/interval-calibration.md](docs/interval-calibration.md)). SARIMA's is not: it is the model's
-own band, nominally 80%, which covered 96.7% on the test window because it is too wide; no
-calibration method passed validation for it. The significance
+`website/data/model_comparison.json`, whose WAPE is rounded to one decimal for the site. Prophet's,
+Chronos-1's and seasonal naive's bands are conformal-calibrated (methods in
+[docs/interval-calibration.md](docs/interval-calibration.md)). SARIMA's own band, nominally 80%,
+covered 96.7% on the test window because it is too wide. The site publishes it calibrated with one
+width factor (k = 0.75, fitted on 2024-H2–2025-H2, validated on Jan–Jun 2026: 83.7%, 95%
+station-bootstrap interval 78.0–89.0%; [docs/sarima-calibration-2026.md](docs/sarima-calibration-2026.md)).
+Because 2025-H2 is one of the windows k was fitted on, SARIMA's 93.7% there is in-sample. The table
+above shows the own band's 96.7%, and the API serves the own band. The significance
 tests and the persistence baseline at all three origins are in `docs/significance.json`. EDA output
 is in `docs/exploration/`, and experiment E001 in `experiments/`. Data rules are in
 `docs/data-pipeline-checklist.md`, `data/README.md` and `data/MANIFEST.md`.
@@ -150,8 +153,10 @@ monthly trips 2022–25, Embarcadero against Pittsburg Center;
   Chronos are seeded.
 - **Honest about intervals.** Point forecasts were never tuned on the test
   window; the interval calibration methods were revised after looking at it,
-  so treat the coverage column with care. SARIMA's own band is over-wide and is
-  published uncalibrated, labelled as such.
+  so treat the coverage column with care. SARIMA's own band is over-wide; the
+  site narrows it by a width factor k = 0.75 chosen by a rule committed before
+  the check, and validated once on Jan–Jun 2026 (83.7% coverage, target 75–85%).
+  Reproduce with `uv run python scripts/calibrate_sarima_2026.py`.
 
 Full detail — calibration methods, Chronos caveats, the largest misses, and
 superseded figures: [docs/results.md](docs/results.md).

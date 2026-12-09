@@ -1,5 +1,12 @@
 # Interval calibration (P10/P90)
 
+**Update (2026-12-09): SARIMA.** After the sprints below, SARIMA's band was calibrated with one
+width factor k = 0.75, fitted on the three half-year windows 2024-H2, 2025-H1 and 2025-H2 and
+validated once on the frozen Jan–Jun 2026 forecast: 83.7% coverage (95% station-bootstrap interval
+78.0–89.0%), inside 75–85%. The plan was committed before the computation. The website publishes
+this band; the API and the leaderboard still use SARIMA's own band. Plan, result and caveats:
+[sarima-calibration-2026.md](sarima-calibration-2026.md).
+
 **Status (Sprint 6).** A band re-centred on a recency-weighted estimate of
 the model's bias was measured for SARIMA and Chronos-1 on data up to
 `val_end`, under a rule fixed on the sprint board (ab8183c (now `249fed1`, see docs/commit-id-map.tsv)) before any of its
