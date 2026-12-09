@@ -50,10 +50,11 @@ ZIP. One file is allowed the known SARIMA refit difference explained below:
 every value that moved and accepts a number only if it moved by at most 1 trip (everything else in
 the file must be identical). It exits 0 when every other output is byte-identical and that file is
 within 1 trip, and 1 otherwise; then it keeps the temporary copy and prints its path, so the
-difference can be inspected. On 2026-12-09, on a laptop: the fast set took 2 min 8 s and every
-output was byte-identical. `--full`, run from a fresh checkout of commit `d561fa6`, took 10 min 56 s:
-every other output was byte-identical, and in `forecasts_sarima.json` 14 values in 6 rows moved by
-1 trip, so it exited 0.
+difference can be inspected. On 2026-12-09, on a laptop, each run from a fresh `git archive` of
+commit `465badc` (no `.git`, no 2026 workbooks, so the 2026 scripts read `data/actuals_2026.csv`):
+the fast set took 2 min 35 s and every output was byte-identical. `--full` took 7 min 31 s: every
+other output was byte-identical, and in `forecasts_sarima.json` 14 values moved by 1 trip, so it
+exited 0.
 
 `uv run pytest` runs the main suite on Python 3.14. It skips `tests/test_api.py` and
 `tests/assistant/` (`tests/conftest.py`), because the API and route-assistant tests need their
