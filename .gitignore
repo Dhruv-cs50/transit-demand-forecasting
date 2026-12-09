@@ -16,7 +16,7 @@ data/processed/*
 models/baselines/outputs/
 models/chronos2/outputs/
 models/chronos2/weights/
-evaluation/outputs/
+evaluation/outputs/*
 
 # Claude / agent internals
 .agents/
@@ -107,7 +107,12 @@ node_modules/
 .dataconnect
 
 # Run outputs (benchmarks, interval study cache, calibrators): regenerated, never committed
-evaluation/outputs/
+evaluation/outputs/*
+# Except the crowding stage reports: each stage needs the earlier ones committed.
+# These lines must come after every evaluation/outputs/* line.
+!evaluation/outputs/crowding/
+evaluation/outputs/crowding/*
+!evaluation/outputs/crowding/*.json
 
 # Caltrain board PDFs (downloaded cache for data/caltrain; never committed)
 data/caltrain/pdf_cache/
