@@ -4,7 +4,7 @@
 experiment table (not the leaderboard); stacked on PR #139; the lag-gap fix as its own small PR.
 The decision rule below was committed before any covariate arm was scored. Branch
 `feat/covariate-benchmark`, cut from `origin/fix/bart-station-table` @ `7598107` (first drafted on
-`origin/sprint3/pr-backlog` @ `32a75df`).
+`origin/sprint3/pr-backlog` @ `32a75df` (now `df52bfe`, see docs/commit-id-map.tsv)).
 
 ## The question, and how the run answers it
 

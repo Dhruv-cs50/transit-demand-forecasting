@@ -95,7 +95,7 @@ Expect, one JSON object per line: `options` first (with the route options and
 `caveats`, then `done` with `latency_ms` per stage. An out-of-bounds message
 (below) gives `scope` then `done`; an in-area trip with a missing end ("to SFO")
 gives `follow_up`. Smoke test on 2026-11-01 (warm,
-revision `00004`, image `e7825ae`):
+revision `00004`, image `e7825ae` (the tag is a pre-rewrite commit id, now `d29d27d`, see docs/commit-id-map.tsv)):
 
 | Question | First `options` | `done` | Notes |
 | --- | --- | --- | --- |

@@ -4,7 +4,7 @@
 forecast on either window. On the test window, observed weather made it measurably worse.
 
 The plan, with the decision rule, is in `docs/covariate-experiment-plan.md`. The rule was committed
-in `81b2089` (2026-10-24T11:01:10Z); the code that scored the arms is `d39e2fb`
+in `81b2089` (now `08064e1`, see docs/commit-id-map.tsv) (2026-10-24T11:01:10Z); the code that scored the arms is `d39e2fb` (now `2a0e9d1`, see docs/commit-id-map.tsv)
 (2026-10-24T11:29:19Z); the first run on the 2024–25 data started at 2026-10-24T11:29:42Z. One
 smoke run preceded it (11:24:35Z, after the rule), on a store whose 2024–25 weather was missing and
 whose event counts were zero-filled; its numbers were not interpreted. No arm was scored before the
@@ -46,7 +46,7 @@ read it as < 0.0001. Coverage is each model's own SARIMAX band, uncalibrated.
 An arm "improves" only if (1) its test WAPE is below SARIMA's, (2) the paired test gives p < 0.05
 with d > 0, and (3) its validation WAPE is below SARIMA's.
 
-Two notes on how the code applies it. The plan as committed in `81b2089` says only "p < 0.05" for
+Two notes on how the code applies it. The plan as committed in `81b2089` (now `08064e1`, see docs/commit-id-map.tsv) says only "p < 0.05" for
 (2); the code also requires d > 0, i.e. that the arm is the better one, which is the only reading
 under which a significant difference counts as an improvement. Under the literal text the weather
 arms, significantly *worse*, would meet (2), and they still fail (1) and (3). And (1) and (3) compare
@@ -111,7 +111,7 @@ riders difference divided by its mean ridership, which never changes the sign.
 - **A zero-filled event count looked like data.** `merge_pipeline.py` used to write 0 games for a
   month with no event archive, so a store rebuilt without the 2024–25 Sharks file would still have
   produced a Sharks row. This run's store has non-zero counts in every game month (2024-09..2025-04,
-  2025-09..12) and 0 in May–Aug. The coverage guard (S8-09, `c7fbad1`) now gives NaN for a month no
+  2025-09..12) and 0 in May–Aug. The coverage guard (S8-09, `c7fbad1` (now `d295f83`, see docs/commit-id-map.tsv)) now gives NaN for a month no
   events file covers; a Sharks arm whose training window holds one is rejected, not scored (tested
   by injecting NaN). The tracked store was rebuilt with it (S8-15): only Jan–Aug 2019 event cells
   changed, outside every arm's training window (`train_start` 2022-01), and a rerun on it gave

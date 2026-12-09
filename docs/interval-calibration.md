@@ -2,7 +2,7 @@
 
 **Status (Sprint 6).** A band re-centred on a recency-weighted estimate of
 the model's bias was measured for SARIMA and Chronos-1 on data up to
-`val_end`, under a rule fixed on the sprint board (ab8183c) before any of its
+`val_end`, under a rule fixed on the sprint board (ab8183c (now `249fed1`, see docs/commit-id-map.tsv)) before any of its
 numbers existed.
 - **Chronos-1 changes:** `shift_hl1 relative/horizon` qualified on both
   validation windows. It is the first band for Chronos-1 that passes the
@@ -16,7 +16,7 @@ numbers existed.
   [Test result, Sprint 6](#test-result-sprint-6-scored-once).
 
 **Status (Sprint 5).** Calibrations that weight recent errors were measured
-on data up to `val_end`, under a rule fixed on the sprint board (6daa610)
+on data up to `val_end`, under a rule fixed on the sprint board (6daa610 (now `bb7754d`, see docs/commit-id-map.tsv))
 before any of their numbers existed.
 - **Two models change:** SeasonalNaive gets a calibrated band for the first
   time, and Prophet moves from one half-year of errors to a rolling pool.
@@ -91,8 +91,8 @@ say, because their test split was already scored.
 
 ### Rule
 
-Fixed on `docs/sprint-board.md` in ab8183c (2026-10-25 19:50:22), before the
-study code existed (e2397f8) or ran. The rule:
+Fixed on `docs/sprint-board.md` in ab8183c (now `249fed1`, see docs/commit-id-map.tsv) (2026-10-25 19:50:22), before the
+study code existed (e2397f8 (now `7f31f7d`, see docs/commit-id-map.tsv)) or ran. The rule:
 
 > A candidate qualifies for a model if, on **both** B and V, coverage is
 > 75–85%, neither tail has more than 15% misses and the interval score is
@@ -201,7 +201,7 @@ The SARIMA and Chronos-1 incumbent rows equal Sprint 5's exactly.
 ### Test result, Sprint 6 (scored once)
 
 **Run.** `models/baselines/benchmarks.py` at 5818932, started 2026-10-25
-20:53:53, after the choice was committed (0c3dc56, 20:26:48) and after the
+20:53:53, after the choice was committed (0c3dc56 (now `e8b89da`, see docs/commit-id-map.tsv), 20:26:48) and after the
 wiring reproduced the study's deployed calibrator from data up to `val_end`.
 Scored on the 2025-H2 holdout, n = 300 per model.
 
@@ -336,8 +336,8 @@ python scripts/interval_test_breakdown.py    # reads the test split: tails, widt
 
 ### Rule
 
-Fixed on `docs/sprint-board.md` in 6daa610 (2026-10-24 03:18:18), before the
-study code existed (122fc9c) or ran. The rule:
+Fixed on `docs/sprint-board.md` in 6daa610 (now `bb7754d`, see docs/commit-id-map.tsv) (2026-10-24 03:18:18), before the
+study code existed (122fc9c (now `fb70a11`, see docs/commit-id-map.tsv)) or ran. The rule:
 
 > A candidate qualifies for a model if, on **both** 2024-H2 and 2025-H1,
 > coverage is 75–85% and neither tail has more than 15% misses. Qualifiers
@@ -569,7 +569,7 @@ asymmetric band is infinite and has no interval score (—):
 
 ### Test result (scored once)
 
-**Run.** `models/baselines/benchmarks.py` at 7cdfd11, the commit that
+**Run.** `models/baselines/benchmarks.py` at 7cdfd11 (now `f72f178`, see docs/commit-id-map.tsv), the commit that
 recorded the choice, on the rebuilt pinned env. Scored on the 2025-H2
 holdout, n = 300 per model.
 
@@ -736,7 +736,7 @@ Caveats:
 ## Sprint 4 — one validation window (PR #138)
 
 In Sprint 4 each model's method was chosen on validation data only and
-committed (215449c) before the test split was scored with it. The test result
+committed (215449c (now `3a0af90`, see docs/commit-id-map.tsv)) before the test split was scored with it. The test result
 is in [Test result](#test-result-scored-once-1):
 - **Prophet and Chronos-1 improve sharply:** 46.0% → 74.7% and 51.0% → 72.7%
   coverage. Both still fall short of the 75–85% band.
@@ -789,7 +789,7 @@ calibration.
 
 ### Selection rule
 
-**As fixed on the sprint board (056bd7b), before any validation number was
+**As fixed on the sprint board (056bd7b (now `9af8270`, see docs/commit-id-map.tsv)), before any validation number was
 seen:**
 
 > a method qualifies if every model lands in 75–85% validation coverage with
@@ -1032,7 +1032,7 @@ optimistic by construction.
 
 ### Test result (scored once)
 
-`models/baselines/benchmarks.py` at 215449c, pinned env, 2025-H2 holdout,
+`models/baselines/benchmarks.py` at 215449c (now `3a0af90`, see docs/commit-id-map.tsv), pinned env, 2025-H2 holdout,
 n = 300 per model. Two consecutive runs gave a byte-identical leaderboard,
 and so did a third after the review fixes (same configuration, re-run only to
 confirm the leaderboard did not move).

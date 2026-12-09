@@ -37,7 +37,7 @@ Verified on 2026-12-08 (20:50 PST; 2026-12-09 04:50 UTC), from a laptop with no 
 
 Verified on 2026-10-28:
 
-- The API runs image `transit-api:a156811` (deployed by digest
+- The API runs image `transit-api:a156811` (the tag is a pre-rewrite commit id, now `fc9457a`, see docs/commit-id-map.tsv) (deployed by digest
   `sha256:2d23c42f…`) and serves the cloud store published by run
   `20261028T084556Z-5e1329` (store sha256 `f19f6051…`, last month 2025-12).
 - `scripts/smoke_cloud.sh` against the live system passed 7 of 7 checks,
