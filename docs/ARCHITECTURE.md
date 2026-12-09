@@ -7,15 +7,13 @@ flowchart TD
     subgraph SRC["Data Sources"]
         S1[BART OD Reports\nbart.gov]
         S2[Open-Meteo\nWeather API]
-        S3[NHL / Ticketmaster\nEvents API]
-        S4[511 SF Bay\nTransit Feed]
+        S3[NHL schedule API\nSharks home games]
     end
 
     subgraph ING["Ingestion — machine_learning_files/"]
         I1[bart_od_from_xlsx.py\nhand-downloaded workbooks]
         I2[fetch_weather_openmeteo.py]
-        I3[fetch_events.py]
-        I4[fetch_511_transit.py]
+        I3[fetch_events.py\nNHL only: no Ticketmaster key]
     end
 
     subgraph PROC["Processing"]
@@ -64,9 +62,8 @@ flowchart TD
     S1 --> I1
     S2 --> I2
     S3 --> I3
-    S4 --> I4
 
-    I1 & I2 & I3 & I4 --> P1
+    I1 & I2 & I3 --> P1
     P1 --> P2
     P2 --> P3
     P1 --> M1
@@ -100,7 +97,7 @@ flowchart TD
 | --- | --- | --- |
 | Source configuration | `configs/sources.yaml` | API endpoints, station coordinates, venue IDs, key placeholders |
 | Model configuration | `configs/model.yaml` | Granularity, split dates, context length, horizon, quantiles |
-| Ingestion | `machine_learning_files/fetch_*.py`, `machine_learning_files/bart_od_from_xlsx.py` | Download source data into `data/raw/`; BART's workbooks are downloaded by hand and converted by `bart_od_from_xlsx.py` (bart.gov answers `fetch_bart_od.py` with HTTP 403) |
+| Ingestion | `machine_learning_files/fetch_weather_openmeteo.py`, `fetch_events.py`, `bart_od_from_xlsx.py` | Download source data into `data/raw/`; BART's workbooks are downloaded by hand and converted by `bart_od_from_xlsx.py` (bart.gov answers the retired `legacy/fetch_bart_od.py` with HTTP 403). `fetch_events.py` writes NHL (Sharks) games only: Ticketmaster needs a key the project does not have. The 511 transit feed is not used (`legacy/fetch_511_transit.py`) |
 | Feature store | `machine_learning_files/merge_pipeline.py` | Build `data/processed/feature_store.parquet` and chronological splits |
 | Feature engineering | `Processing/feature_engineering.py` | Add calendar, weather, event, lag, rolling, station covariates |
 | Validation | `evaluation/validators.py` | Schema checks, missing windows, coverage, anomaly detection |
@@ -125,7 +122,7 @@ flowchart TD
 ```
 BART OD reports ──► bart_od_from_xlsx.py†      ──► data/raw/transit/bart/
 Open-Meteo API  ──► fetch_weather_openmeteo.py ──► data/raw/weather/
-Events APIs     ──► fetch_events.py            ──► data/raw/events/
+NHL schedule    ──► fetch_events.py            ──► data/raw/events/
                            │
                            ▼
                   merge_pipeline.py
@@ -162,7 +159,7 @@ It takes no calibrator either: SARIMA's band is served raw, so none is read.
 
 † bart.gov answers automated requests with HTTP 403, so the Ridership workbooks
 are downloaded by hand (see `data/MANIFEST.md`) and converted by
-`bart_od_from_xlsx.py`. `fetch_bart_od.py` exists but cannot download them.
+`bart_od_from_xlsx.py`. `legacy/fetch_bart_od.py` was meant to download them but cannot.
 
 ### Cloud flow (serving store)
 
