@@ -70,7 +70,7 @@ These outputs are rebuilt from the committed tables with the commands in the
 Tell the instructor straight away, then revoke or rotate the key in the service that issued
 it. Deleting the file in a later commit doesn't remove the secret from Git history.
 
-**Open item (2026-12-05):** the history contains two Google API keys. One is the browser key
+**Open item (2026-12-08):** the history contains two Google API keys. One is the browser key
 in `website/transit-demo.html`, which the Google Maps page needs. Their restrictions
 (allowed websites and APIs) still need to be checked in Google Cloud. Any key that isn't
 restricted to this project's site and the APIs it uses will be restricted or replaced.
