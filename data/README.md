@@ -24,6 +24,11 @@ month.
 - The small Caltrain CSVs in `caltrain/`, which are transcribed from public reports.
 - Manifests with file names, sources and SHA-256 checksums.
 - The website's exported JSON in `website/data/`.
+- Two older, larger tables kept on purpose: `transit_eda/data/bart_clean.csv` and
+  `transit_eda/data/bart_combined.csv` (about 11 MB each). They hold average riders
+  per day by month, day type and station pair, derived from the public BART workbooks, with no
+  personal data. `machine_learning_files/bart_od_from_csv.py` reads `bart_clean.csv` to rebuild the
+  feature store offline. No new data file over 5 MB is added without updating this plan first.
 
 ## What is never committed
 
