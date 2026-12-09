@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 
 import pandas as pd
@@ -90,3 +91,66 @@ def test_created_at_needs_a_utc_offset():
     assert ff._utc_iso("2026-12-08T21:52:20-08:00") == "2026-12-09T05:52:20Z"
     with pytest.raises(Exception):
         ff._utc_iso("2026-12-09T05:52:20")
+
+
+# --- Outside a git checkout (graders unzip a `git archive`, which has no .git) ---
+
+def _no_git(error):
+    """A stand-in for ff._git that fails the way git does outside a repository."""
+    def fake(*args):
+        raise error
+    return fake
+
+
+@pytest.mark.parametrize("error", [subprocess.CalledProcessError(128, "git"),  # not a repository
+                                   OSError("git not installed")])
+def test_no_git_is_detected(monkeypatch, error):
+    monkeypatch.setattr(ff, "_git", _no_git(error))
+    assert ff.in_git_checkout() is False
+
+
+def test_zip_unpacked_inside_another_repo_is_not_a_checkout(monkeypatch, tmp_path):
+    """git answers for the enclosing repository, whose top is not REPO."""
+    monkeypatch.setattr(ff, "_git", lambda *args: str(tmp_path))
+    assert ff.in_git_checkout() is False
+
+
+def test_outside_git_reuses_the_committed_files_commit(monkeypatch, frozen, capsys):
+    """With the real frozen file and store, the commit is the one the file records, so a
+    rebuild from the ZIP renders the same bytes. The dirty check is skipped, with a note."""
+    monkeypatch.setattr(ff, "_git", _no_git(subprocess.CalledProcessError(128, "git")))
+    assert ff.inputs_commit() == frozen["metadata"]["code_commit"]
+    assert "Not a git checkout" in capsys.readouterr().err
+
+
+def _fake_repo(monkeypatch, tmp_path, store=b"store", recorded_store=b"store", snapshot=None):
+    """Point ff at a tmp copy: a store file, a frozen file recording commit 'frozen123'
+    built from `recorded_store`, and optionally a SNAPSHOT.txt."""
+    (tmp_path / ff.STORE).parent.mkdir(parents=True)
+    (tmp_path / ff.STORE).write_bytes(store)
+    out = tmp_path / "frozen.json"
+    out.write_text(json.dumps({"metadata": {
+        "code_commit": "frozen123",
+        "feature_store": {"sha256": hashlib.sha256(recorded_store).hexdigest()}}}))
+    monkeypatch.setattr(ff, "REPO", tmp_path)
+    monkeypatch.setattr(ff, "OUT_JSON", out)
+    monkeypatch.setattr(ff, "SNAPSHOT", tmp_path / "SNAPSHOT.txt")
+    if snapshot is not None:
+        ff.SNAPSHOT.write_text(snapshot)
+    return out
+
+
+def test_commit_without_git_prefers_the_frozen_file(monkeypatch, tmp_path):
+    _fake_repo(monkeypatch, tmp_path, snapshot="Commit:     snap456\n")
+    assert ff.commit_without_git()[0] == "frozen123"
+
+
+def test_commit_without_git_falls_back_to_snapshot(monkeypatch, tmp_path):
+    """A frozen file built from a different store does not vouch for this one."""
+    _fake_repo(monkeypatch, tmp_path, recorded_store=b"other", snapshot="Branch: final/pa5\nCommit:     snap456\n")
+    assert ff.commit_without_git() == ("snap456", "SNAPSHOT.txt")
+
+
+def test_commit_without_git_with_nothing_to_go_on(monkeypatch, tmp_path):
+    _fake_repo(monkeypatch, tmp_path).unlink()   # no frozen file, no SNAPSHOT.txt
+    assert ff.commit_without_git()[0] == "unknown"

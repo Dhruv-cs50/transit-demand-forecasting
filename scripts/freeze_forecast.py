@@ -16,7 +16,9 @@ The output is byte-for-byte deterministic for a given environment: keys sorted, 
 sorted, values rounded to 2 decimals, and created_at given on the command line rather
 than read from the clock. `code_commit` is the last commit that changed any input of the
 forecast (FORECAST_INPUTS), so later commits that leave those files alone do not change
-the file; the script refuses to run while any of them has uncommitted changes.
+the file; the script refuses to run while any of them has uncommitted changes. Outside a
+git checkout (an unzipped `git archive`) it skips that check and reuses the commit the
+committed file records (see commit_without_git), so the rebuild matches the shipped hash.
 
 Run from the repository root:
     uv run python scripts/freeze_forecast.py --created-at 2026-12-09T05:52:20Z
@@ -61,12 +63,57 @@ HORIZON = 6
 DECIMALS = 2
 
 
+# Written into the submitted ZIP (a `git archive`, so no .git) beside README.md; its
+# "Commit:" line names the packaged commit. scripts/baseline_experiment.py reads it too.
+SNAPSHOT = REPO / "SNAPSHOT.txt"
+
+
 def _git(*args: str) -> str:
     return subprocess.run(["git", *args], cwd=REPO, check=True, capture_output=True, text=True).stdout.strip()
 
 
+def in_git_checkout() -> bool:
+    """True if REPO is the top of a git checkout.
+
+    False for an unzipped `git archive`, including one unpacked inside some other
+    repository: that repository's git would report our files as untracked."""
+    try:
+        top = _git("rev-parse", "--show-toplevel")
+    except (OSError, subprocess.CalledProcessError):  # git missing, or not a repository
+        return False
+    return Path(top).resolve() == REPO.resolve()
+
+
+def commit_without_git() -> tuple[str, str]:
+    """(code_commit, where it came from) for a run outside git, where the last commit
+    that changed an input cannot be looked up. In order of preference:
+      1. the commit the committed frozen file already records, if that file was built
+         from this same feature store: a rebuild from the ZIP is then byte-identical to
+         it, so the shipped .sha256 still checks;
+      2. the commit named in SNAPSHOT.txt (the packaged commit, not necessarily the last
+         one that changed an input);
+      3. "unknown"."""
+    if OUT_JSON.exists():
+        meta = json.loads(OUT_JSON.read_text())["metadata"]
+        store_sha = hashlib.sha256((REPO / STORE).read_bytes()).hexdigest()
+        if meta["feature_store"]["sha256"] == store_sha:
+            return meta["code_commit"], f"the committed {OUT_JSON.name}"
+    if SNAPSHOT.exists():
+        for line in SNAPSHOT.read_text().splitlines():
+            if line.strip().startswith("Commit:"):
+                return line.split(":", 1)[1].strip(), SNAPSHOT.name
+    return "unknown", "nowhere: no frozen file or SNAPSHOT.txt"
+
+
 def inputs_commit() -> str:
-    """The last commit that changed any forecast input. Raises if one is dirty."""
+    """The last commit that changed any forecast input. Raises if one is dirty.
+
+    Outside a git checkout neither can be checked: say so, and use commit_without_git()."""
+    if not in_git_checkout():
+        commit, source = commit_without_git()
+        print("Not a git checkout: skipped the check for uncommitted forecast inputs. "
+              f"code_commit {commit} is from {source}.", file=sys.stderr)
+        return commit
     dirty = _git("status", "--porcelain", "--", *FORECAST_INPUTS)
     if dirty:
         raise SystemExit(f"Forecast inputs have uncommitted changes; commit or revert them first:\n{dirty}")
