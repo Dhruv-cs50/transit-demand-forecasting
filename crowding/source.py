@@ -4,7 +4,8 @@ The raw format is an assumption (configs/crowding.yaml, source_contract).
 Raw file -> `normalise` -> `combine` -> `write_months` -> `History`.
 
 For the full data, use `combine_and_write` instead of `combine` and `write_months`.
-It gives the same results but holds only one yearly table at a time.
+For tables from `normalise`, it gives the same results but holds only one yearly table
+at a time.
 
 Model code must read ridership only through `History`.
 
@@ -510,17 +511,53 @@ def _days_between(first: date, last: date) -> list[date]:
     return [first + timedelta(days=i) for i in range((last - first).days + 1)]
 
 
+_STATION_COLUMNS = ("origin", "destination")
+
+
+def _pack(trips: pd.DataFrame) -> pd.DataFrame:
+    """Store every column as a category: about 7 bytes a row instead of 34.
+
+    Pass only rows that are already filtered. The categories are built from them, so they
+    can't hold later values. The station columns already have the fixed STATION_DTYPE.
+    """
+    return pd.DataFrame({
+        column: trips[column].array if column in _STATION_COLUMNS
+        else pd.Categorical(trips[column]).remove_unused_categories()
+        for column in TRIP_COLUMNS})
+
+
+def _unpack(month: pd.DataFrame, rows: np.ndarray) -> pd.DataFrame:
+    """These rows (a boolean mask) of a packed month, with the types they were read with."""
+    out = {}
+    for column in TRIP_COLUMNS:
+        values = month[column].array[rows]
+        out[column] = values if column in _STATION_COLUMNS else values.astype(
+            values.categories.dtype)
+    return pd.DataFrame(out)
+
+
+def _riders_by_day(trips: pd.DataFrame) -> pd.DataFrame:
+    """Riders by service date and origin: all that `station_days` needs."""
+    return (trips.groupby(["service_date", "origin"], observed=True)["riders"].sum()
+            .reset_index())
+
+
 @dataclass(frozen=True, eq=False)
 class History:
     """Ridership as known at a cutoff. Create it with `History.until`.
 
     Later rows and the open day are filtered out while the files are read, so this
     object never holds them. It keeps no path, so it cannot read more later.
+
+    Each month is kept packed (see `_pack`), and `trips` unpacks only the rows asked for.
+    Results are the same as joining every month into one table, as this used to do.
     """
     cutoff: date
     last_full_day: date
     _first_day: date = field(repr=False)
-    _trips: pd.DataFrame = field(repr=False)
+    _months: tuple[pd.DataFrame, ...] = field(repr=False)   # packed, in month order
+    _empty: pd.DataFrame = field(repr=False)    # no rows, with the joined table's types
+    _daily: pd.DataFrame = field(repr=False)    # `_riders_by_day` of each month, joined
 
     @classmethod
     def until(cls, root: Path, cutoff: date) -> History:
@@ -550,11 +587,29 @@ class History:
             last_full_day = cutoff - timedelta(days=1)
             filters.append(("calendar_date", "<=", pd.Timestamp(cutoff)))
         filters.append(("service_date", "<=", pd.Timestamp(last_full_day)))
-        trips = pd.concat(
-            [_with_trip_types(pd.read_parquet(root / "trips" / f"{month}.parquet",
-                                              columns=TRIP_COLUMNS, filters=filters))
-             for month in months], ignore_index=True)
-        return cls(cutoff, last_full_day, month_days(months[0])[0], trips)
+        # One month is unpacked at a time. `del` frees it before the next one is read.
+        packed, empty, daily = [], [], []
+        for month in months:
+            trips = _with_trip_types(pd.read_parquet(root / "trips" / f"{month}.parquet",
+                                                     columns=TRIP_COLUMNS, filters=filters))
+            packed.append(_pack(trips))
+            daily.append(_riders_by_day(trips))
+            del trips
+            # No rows, from the packed month: a file's own category lists can't come along.
+            empty.append(_unpack(packed[-1], np.zeros(len(packed[-1]), dtype=bool)))
+        # Joining the months used to give every column one type for all of them.
+        joined = pd.concat(empty, ignore_index=True)
+        for i, template in enumerate(empty):
+            if template["riders"].dtype != joined["riders"].dtype:
+                # Sum this month's riders in the joined type, as before. Rare: `normalise`
+                # always gives int64.
+                rows = _unpack(packed[i], np.ones(len(packed[i]), dtype=bool))
+                rows["riders"] = pd.concat([joined["riders"], rows["riders"]],
+                                           ignore_index=True)
+                daily[i] = _riders_by_day(rows)
+                del rows
+        return cls(cutoff, last_full_day, month_days(months[0])[0], tuple(packed), joined,
+                   pd.concat(daily, ignore_index=True))
 
     @property
     def first_day(self) -> date:
@@ -565,12 +620,20 @@ class History:
         """Trips on service days from `start` to `end`, inclusive, without the open day."""
         if max(start, end) > self.cutoff:
             raise LeakError(f"asked for {start} to {end}, but the cutoff is {self.cutoff}")
-        wanted = self._trips["service_date"].between(pd.Timestamp(start), pd.Timestamp(end))
-        return self._trips[wanted].reset_index(drop=True)
+        parts = []
+        for month in self._months:
+            # By the dates in the month, not its file name: a file can hold any month's rows.
+            days = month["service_date"].array
+            wanted = np.flatnonzero((days.categories >= pd.Timestamp(start))
+                                    & (days.categories <= pd.Timestamp(end)))
+            if len(wanted):
+                parts.append(_unpack(month, np.isin(days.codes, wanted)))
+        # Always join with `_empty`, so every column gets the type it had in the joined table.
+        return pd.concat([self._empty, *parts], ignore_index=True)
 
     def station_days(self) -> pd.DataFrame:
         """Station-day riders from the first stored day to `last_full_day`."""
-        return station_days(self._trips, _days_between(self._first_day, self.last_full_day))
+        return station_days(self._daily, _days_between(self._first_day, self.last_full_day))
 
     def complete_weeks(self, n: int) -> list[date]:
         """Every day in the last `n` full Monday-Sunday weeks, oldest first."""

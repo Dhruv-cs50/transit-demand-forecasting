@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from crowding_old_history import OldHistory, assert_same_table
 
 from crowding import sections as sections_module
 from crowding import stations as stations_module
@@ -714,3 +715,25 @@ def test_nothing_after_the_cutoff_changes_any_result(tmp_path):
     for month in ("2026-10", "2026-11", "2026-12"):
         (root / "trips" / f"{month}.parquet").unlink()
     assert_unchanged()
+
+
+def test_forecasts_and_baselines_match_the_old_history(tmp_path):
+    """The compact History gives exactly the results that one big table gave."""
+    root = write_root(tmp_path / "root", ROWS)
+    sarima = next(spec for spec in candidates(CFG) if spec.kind == "sarima")
+    short = {**CFG, "history_start": "2026-07-01"}   # a shorter fit, to keep this fast
+    results = []
+    for cls in (History, OldHistory):
+        h = cls.until(root, CUTOFF)
+        share_rows = [shares(h, weeks, alpha, CFG) for weeks, alpha in ((1, 0), (4, 1), (8, 0.25))]
+        stations = forecast_stations(h, DAYS, sarima, short)
+        forecast = section_forecast(stations.rows, share_rows[1], NETWORK, CFG)
+        results.append([
+            *share_rows, stations.rows, pd.Series(stations.warnings).to_frame(), forecast.sections,
+            pd.DataFrame({"same_station": [forecast.same_station],
+                          "clamped": [forecast.clamped], "unassigned": [forecast.unassigned]}),
+            *(baseline_stations(h, DAYS, n, CFG) for n in (4, 8)),
+            *(baseline_sections(h, DAYS, n, NETWORK, CFG) for n in (4, 8))])
+    for got, want in zip(*results, strict=True):
+        assert len(want)
+        assert_same_table(got, want)
