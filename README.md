@@ -282,6 +282,7 @@ development window (Jul–Dec 2025): SARIMA 2.42%.
 ```bash
 uv run python models/baselines/covariate_experiment.py   # weather / Sharks arms (about 30 s); saved table: docs/covariate_experiment.csv
 uv run python scripts/ets_baseline.py --feature-store data/processed/feature_store.parquet   # writes docs/ets_baseline.json
+uv run python scripts/window_forecasts.py --feature-store data/processed/feature_store.parquet   # docs/window_forecasts.csv: per-station-month forecasts at all 3 origins (about 3 min); then rerun scripts/significance.py
 uv run python scripts/freeze_forecast.py --created-at 2026-12-09T05:52:20Z   # rebuilds forecasts/frozen/ (do not commit a rerun)
 (cd forecasts/frozen && shasum -a 256 -c bart_2026H1_sarima.json.sha256)       # verify the frozen Jan–Jun 2026 forecast
 uv run python scripts/freeze_forecast.py --score data/processed/feature_store.parquet   # score it, once 2026 months are in the store

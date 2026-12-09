@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Paired significance tests and per-origin baselines, from the committed website data only.
 
-Nothing is refit: every number comes from website/data/*.json, so this runs in seconds and anyone
-can reproduce docs/significance.json from a fresh clone.
+Nothing is refit: every number comes from website/data/*.json and docs/window_forecasts.csv (the
+per-station-month forecasts saved by scripts/window_forecasts.py), so this runs in seconds and
+anyone can reproduce docs/significance.json from a fresh clone.
 
 1. Simple baselines at all three forecast origins (the windows in backtest_windows.json):
      persistence    : every month of the window = the station's last observed month (the origin)
@@ -13,8 +14,8 @@ can reproduce docs/significance.json from a fresh clone.
 2. Stations won per window. Per-row forecasts of SARIMA, Prophet and seasonal naive are committed
    for the test window only (forecasts_*.json, Jul-Dec 2025), so the test window's counts are
    computed here and checked against backtest_windows.json. The two earlier windows' counts are
-   read from backtest_windows.json ("stations_sarima_beats"). Persistence counts exist for the
-   test window only.
+   read from backtest_windows.json ("stations_sarima_beats") and checked against
+   docs/window_forecasts.csv. Persistence counts are reported for the test window only.
 
 3. Two-sided Wilcoxon signed-rank tests of SARIMA against Prophet, persistence and seasonal naive,
    on the test window (the only window with per-row forecasts in website/data):
@@ -23,6 +24,11 @@ can reproduce docs/significance.json from a fresh clone.
      row level: one pair per station-month, absolute error, SARIMA minus the comparator; n = 300,
        normal approximation. The six months of one station are not independent, so this p-value
        overstates the evidence; it is reported only beside the station-level one.
+   These test-window numbers come from website/data/forecasts_*.json and are unchanged.
+
+4. The same station-level test on every window ("tests_by_window"): SARIMA against Prophet, ETS and
+   seasonal naive, at all three origins, from docs/window_forecasts.csv. Before testing, each
+   window's WAPEs and station counts in that file are checked against backtest_windows.json.
 
 Run from the repository root:
     uv run python scripts/significance.py
@@ -55,6 +61,24 @@ BACKTEST_NAMES = {
     "SeasonalNaive": "SeasonalNaive",
 }
 COMPARATORS = ("Prophet", "Persistence", "SeasonalNaive")
+
+# Per-station-month forecasts at all three origins (scripts/window_forecasts.py).
+WINDOW_FORECASTS = Path("docs/window_forecasts.csv")
+WINDOW_COMPARATORS = ("Prophet", "ETS", "SeasonalNaive")
+WINDOW_ROLES = {
+    "2024-H2": "tuning window: SARIMA's order, Prophet's Fourier order and the ETS configuration were chosen on it",
+    "2025-H1": "untuned",
+    "2025-H2": "test window (published holdout)",
+}
+CAVEATS = [
+    ("The 50 stations are not independent: they share system-wide shocks (holidays, return-to-office, "
+     "fare changes), so their WAPE differences are cross-sectionally correlated and the exact p-values, "
+     "which assume independent stations, overstate the evidence."),
+    ("Each p-value is conditional on one six-month window; a window is one draw of the conditions the "
+     "models face, so a small p-value on one window does not show the ranking holds on other windows."),
+    ("tests_by_window holds 9 tests (3 windows x 3 comparisons) with no multiple-comparison correction; "
+     "a Bonferroni reading would require p < 0.05 / 9 = 0.0056."),
+]
 
 
 def wape(actual, forecast) -> float:
@@ -118,6 +142,51 @@ def paired_wilcoxon(diff, method: str) -> dict:
     }
 
 
+def window_station_tests(frame: pd.DataFrame, windows: list[str]) -> list[dict]:
+    """Station-level Wilcoxon of SARIMA against each of WINDOW_COMPARATORS on every window.
+
+    ``frame`` has the columns of docs/window_forecasts.csv: window, station, month, model,
+    forecast, actual. For each window, each model's six-month WAPE per station is computed and the
+    test runs on SARIMA minus the comparator (n = number of stations, exact null distribution).
+    Raises ValueError if a comparator lacks a station SARIMA has.
+    """
+    tests = []
+    for window in windows:
+        g = frame[frame["window"] == window].rename(columns={"station": "station_id"})
+        per = {m: station_wape(g[g["model"] == m], "forecast") for m in ("SARIMA", *WINDOW_COMPARATORS)}
+        for comp in WINDOW_COMPARATORS:
+            diff = per["SARIMA"] - per[comp].reindex(per["SARIMA"].index)
+            if diff.isna().any() or len(per[comp]) != len(per["SARIMA"]):
+                raise ValueError(f"{window}: {comp} and SARIMA do not cover the same stations")
+            tests.append({
+                "window": window,
+                "role": WINDOW_ROLES.get(window, ""),
+                "comparison": f"SARIMA vs {comp}",
+                "station_level": paired_wilcoxon(diff.to_numpy(), method="exact"),
+            })
+    return tests
+
+
+def check_window_forecasts(frame: pd.DataFrame, published: dict) -> None:
+    """The saved forecasts reproduce backtest_windows.json: WAPE of SARIMA, Prophet and seasonal
+    naive in every window, and SARIMA's station wins against Prophet and seasonal naive.
+    Raises SystemExit on a mismatch."""
+    for window in frame["window"].unique():
+        g = frame[frame["window"] == window].rename(columns={"station": "station_id"})
+        per = {}
+        for model in ("SARIMA", "Prophet", "SeasonalNaive"):
+            m = g[g["model"] == model]
+            got = round(wape(m["actual"], m["forecast"]), 2)
+            if got != published[(window, model)]["wape"]:
+                raise SystemExit(f"{WINDOW_FORECASTS} {window} {model}: WAPE {got} does not match backtest_windows.json")
+            per[model] = station_wape(m, "forecast")
+        for comp in ("Prophet", "SeasonalNaive"):
+            wins = int((per["SARIMA"] < per[comp]).sum())
+            if wins != published[(window, comp)]["stations_sarima_beats"]:
+                raise SystemExit(f"{WINDOW_FORECASTS} {window}: SARIMA beats {comp} at {wins} stations, "
+                                 f"not as backtest_windows.json says")
+
+
 def _load(name: str):
     return json.loads((DATA / name).read_text(encoding="utf-8"))
 
@@ -178,8 +247,8 @@ def build() -> dict:
                                "SeasonalNaive agree with backtest_windows.json); Chronos1_ZeroShot from "
                                "backtest_windows.json")
         else:
-            entry["source"] = ("backtest_windows.json (stations_sarima_beats); website/data has no per-row "
-                               "forecasts for this window")
+            entry["source"] = ("backtest_windows.json (stations_sarima_beats); the Prophet and SeasonalNaive "
+                               "counts agree with docs/window_forecasts.csv")
         wins.append(entry)
 
     # 3. Paired tests on the test window.
@@ -194,11 +263,23 @@ def build() -> dict:
             "row_level": paired_wilcoxon(row_diff.to_numpy(), method="approx"),
         })
 
+    # 4. The station-level test on every window, from the saved per-station-month forecasts.
+    window_frame = pd.read_csv(WINDOW_FORECASTS, dtype={"station": str})
+    check_window_forecasts(window_frame, published)
+    window_ids = [w["id"] for w in backtest["windows"]]
+    tests_by_window = window_station_tests(window_frame, window_ids)
+    # On the test window the file must give the same station counts as the tests above.
+    for t in tests_by_window:
+        same = next((x for x in tests if x["window"] == t["window"] and x["comparison"] == t["comparison"]), None)
+        if same and same["station_level"]["sarima_better"] != t["station_level"]["sarima_better"]:
+            raise SystemExit(f"{t['window']} {t['comparison']}: {WINDOW_FORECASTS} and forecasts_*.json disagree")
+
     return {
         "generated_by": "scripts/significance.py",
         "command": COMMAND,
         "inputs": [f"website/data/{n}" for n in
-                   ("ridership_actuals.json", "backtest_windows.json", *FORECAST_FILES.values())],
+                   ("ridership_actuals.json", "backtest_windows.json", *FORECAST_FILES.values())]
+                  + [str(WINDOW_FORECASTS)],
         "definitions": {
             "wape": "sum |forecast - actual| / sum actual * 100, pooled over the rows",
             "persistence": "every month of the window = the station's actual in the origin month (the last observed month)",
@@ -210,12 +291,19 @@ def build() -> dict:
                           "comparator; normal approximation. The six months of a station are dependent, so "
                           "this p-value overstates the evidence."),
             "sarima_beats": "number of stations where SARIMA's six-month WAPE is lower than the comparator's",
+            "tests_by_window": ("the station-level test (as station_level above) at each of the three origins, "
+                                "from docs/window_forecasts.csv (written by scripts/window_forecasts.py, which "
+                                "refits the models; this script only reads it)"),
         },
         "baselines_by_origin": origins,
         "wins_by_window": wins,
         "tests": tests,
-        "tests_scope": ("Only the test window (Jul-Dec 2025) has per-row forecasts in website/data, so the "
-                        "Wilcoxon tests cover that window only."),
+        "tests_scope": ("'tests' covers the test window (Jul-Dec 2025) only, from website/data/forecasts_*.json, "
+                        "at station and row level. 'tests_by_window' repeats the station-level test at all three "
+                        "origins (Jul-Dec 2024, Jan-Jun 2025, Jul-Dec 2025) against Prophet, ETS and seasonal naive, "
+                        "from docs/window_forecasts.csv; its Jul-Dec 2025 counts agree with 'tests'."),
+        "tests_by_window": tests_by_window,
+        "caveats": CAVEATS,
     }
 
 
@@ -229,6 +317,9 @@ def main() -> int:
         s, r = t["station_level"], t["row_level"]
         print(f"{t['comparison']}: station level {s['sarima_better']}/{s['n']}, p = {s['p_value']:.3g}; "
               f"row level {r['sarima_better']}/{r['n']}, p = {r['p_value']:.3g}")
+    for t in result["tests_by_window"]:
+        s = t["station_level"]
+        print(f"{t['window']} {t['comparison']}: station level {s['sarima_better']}/{s['n']}, p = {s['p_value']:.3g}")
     print(f"wrote {OUT}")
     return 0
 
