@@ -1,0 +1,179 @@
+"""Raw hourly uploads (crowding/upload.py). All made up."""
+import hashlib
+import json
+import subprocess
+import sys
+from datetime import date
+
+import pytest
+
+from crowding.upload import main, read_uploads, upload_file
+from machine_learning_files.cloud_store import LocalStorage
+
+ROWS = b"2026-11-01,3,12,OA,7\n2026-11-01,4,OA,12,9\n"
+SHA = hashlib.sha256(ROWS).hexdigest()
+FOLDER = f"raw/hourly/{SHA[:12]}/"
+URL = "https://example.com/made-up/date-hour-soo-dest-2026.csv.gz"
+
+
+@pytest.fixture
+def raw(tmp_path):
+    path = tmp_path / "files" / "date-hour-soo-dest-2026.csv"
+    path.parent.mkdir()
+    path.write_bytes(ROWS)
+    return path
+
+
+@pytest.fixture
+def bucket(tmp_path):
+    root = tmp_path / "bucket"
+    return f"file://{root}", LocalStorage(root)
+
+
+def snapshot(store):
+    return {o.name: (store.read_bytes(o.name), o.generation) for o in store.list()}
+
+
+def run(raw, uri, *, url=URL, on="2026-12-03"):
+    return main([str(raw), "--bucket", uri, "--source-url", url, "--downloaded-on", on])
+
+
+def lines(capsys):
+    out = capsys.readouterr()
+    found = [json.loads(line) for line in out.out.splitlines() if line]
+    return found, out
+
+
+def test_upload_writes_the_file_and_its_source(raw, bucket, capsys):
+    uri, store = bucket
+    assert run(raw, uri) == 0
+    assert store.read_bytes(FOLDER + raw.name)[0] == ROWS
+    source = json.loads(store.read_bytes(FOLDER + "source.json")[0])
+    assert source == {"sha256": SHA, "filename": raw.name, "size": len(ROWS),
+                      "source_url": URL, "downloaded_on": "2026-12-03"}
+    [line], out = lines(capsys)
+    assert line["severity"] == "INFO" and line["status"] == "stored"
+    assert line["sha256"] == SHA and line["object"] == FOLDER + raw.name
+    assert "OA" not in out.out and out.err == ""
+
+
+def test_source_json_is_written_last_and_everything_is_create_only(raw, bucket):
+    _, store = bucket
+    writes = []
+
+    class Recording:
+        def __getattr__(self, name):
+            return getattr(store, name)
+
+        def upload(self, src, name, *, if_generation_match=None):
+            writes.append((name, if_generation_match))
+            return store.upload(src, name, if_generation_match=if_generation_match)
+
+        def write_bytes(self, name, data, *, if_generation_match):
+            writes.append((name, if_generation_match))
+            return store.write_bytes(name, data, if_generation_match=if_generation_match)
+
+    upload_file(Recording(), raw, source_url=URL, downloaded_on=date(2026, 12, 3))
+    assert writes == [(FOLDER + raw.name, 0), (FOLDER + "source.json", 0)]
+
+
+def test_re_uploading_the_same_file_changes_nothing(raw, bucket, capsys):
+    uri, store = bucket
+    assert run(raw, uri) == 0
+    before = snapshot(store)
+    capsys.readouterr()
+    assert run(raw, uri) == 0
+    assert snapshot(store) == before
+    [line], _ = lines(capsys)
+    assert line["status"] == "already_stored"
+
+
+def test_a_different_source_is_kept_as_first_recorded(raw, bucket, capsys):
+    uri, store = bucket
+    assert run(raw, uri) == 0
+    before = snapshot(store)
+    capsys.readouterr()
+    assert run(raw, uri, url="https://example.com/other.csv", on="2026-12-05") == 0
+    assert snapshot(store) == before
+    [line], _ = lines(capsys)
+    assert line["severity"] == "WARNING" and line["status"] == "already_stored"
+    assert line["source_differs"] is True
+
+
+def test_a_different_file_never_replaces_one(raw, bucket, capsys):
+    uri, store = bucket
+    # A different file whose sha256 shares the first 12 hex digits (made by hand).
+    store.write_bytes(FOLDER + raw.name, b"other bytes", if_generation_match=0)
+    store.write_bytes(FOLDER + "source.json", json.dumps({
+        "sha256": SHA[:12] + "0" * 52, "filename": raw.name, "size": 11,
+        "source_url": URL, "downloaded_on": "2026-12-01"}).encode(), if_generation_match=0)
+    before = snapshot(store)
+    assert run(raw, uri) == 1
+    assert snapshot(store) == before
+    [line], out = lines(capsys)
+    assert line["severity"] == "ERROR" and "Traceback" not in out.out + out.err
+
+
+def test_a_partial_upload_is_finished_after_checking_the_stored_bytes(raw, bucket):
+    uri, store = bucket
+    store.write_bytes(FOLDER + raw.name, ROWS, if_generation_match=0)
+    stored = snapshot(store)
+    assert run(raw, uri) == 0
+    assert {k: v for k, v in snapshot(store).items() if k in stored} == stored
+    assert json.loads(store.read_bytes(FOLDER + "source.json")[0])["sha256"] == SHA
+
+
+def test_a_partial_upload_with_other_bytes_is_refused(raw, bucket):
+    uri, store = bucket
+    store.write_bytes(FOLDER + raw.name, b"cut off", if_generation_match=0)
+    before = snapshot(store)
+    assert run(raw, uri) == 1
+    assert snapshot(store) == before
+
+
+def test_a_file_named_source_json_is_refused(tmp_path, bucket):
+    uri, store = bucket
+    path = tmp_path / "source.json"
+    path.write_bytes(ROWS)
+    assert run(path, uri) == 1
+    assert store.list() == []
+
+
+@pytest.mark.parametrize("args", [
+    dict(url="ftp://example.com/x.csv"),
+    dict(url=""),
+    dict(on="2026-13-01"),
+])
+def test_bad_arguments_exit_without_writing(raw, bucket, capsys, args):
+    uri, store = bucket
+    assert run(raw, uri, **args) != 0
+    assert store.list() == []
+    out = capsys.readouterr()
+    for line in (out.out + out.err).splitlines():
+        json.loads(line)
+
+
+def test_a_missing_file_exits_one(tmp_path, bucket, capsys):
+    uri, store = bucket
+    assert run(tmp_path / "nope.csv", uri) == 1
+    assert store.list() == []
+    [line], _ = lines(capsys)
+    assert line["severity"] == "ERROR"
+
+
+def test_read_uploads_lists_recorded_sources(raw, bucket):
+    uri, store = bucket
+    run(raw, uri)
+    [found] = read_uploads(store)
+    assert found["sha256"] == SHA and found["object"] == FOLDER + raw.name
+
+
+def test_the_command_runs_as_a_module(raw, bucket):
+    uri, store = bucket
+    done = subprocess.run(
+        [sys.executable, "-m", "crowding.upload", str(raw), "--bucket", uri,
+         "--source-url", URL, "--downloaded-on", "2026-12-03"],
+        capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["status"] == "stored"
+    assert store.read_bytes(FOLDER + raw.name)[0] == ROWS
