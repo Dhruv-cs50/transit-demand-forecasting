@@ -36,7 +36,7 @@ Persistence beat seasonal naive overall, and at **38 of 50 stations**.
 | Month (2025) | Jul | Aug | Sep | Oct | Nov | Dec |
 |---|---:|---:|---:|---:|---:|---:|
 | Seasonal naive WAPE | 11.4 | 10.6 | 10.6 | 9.7 | 10.5 | 12.0 |
-| Persistence WAPE | 3.1 | 5.4 | 7.4 | 12.6 | 8.4 | 7.0 |
+| Persistence WAPE | 3.1 | 5.3 | 7.4 | 12.6 | 8.4 | 7.0 |
 
 ## Interpretation (development result)
 
