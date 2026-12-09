@@ -25,8 +25,8 @@ when each sprint opens.
 | S12-05c | Memory, part 2: `History` keeps compact months in memory (Task 5 estimated up to 5.4 GB) | implementer | S12-05b | identical results; leak tests pass; `until` under 1.0 GB and its users under 1.8 GB at 48M rows | done (99ced45; one docs-only fix). Measured at 48.1M rows: until 869 MB, station_days 830 MB, shares 964 MB; baseline_sections 1.0 GB at 24M rows (est. 1.23 GB at 48M) |
 | S12-06a | Evaluation part 1: scoring, ship rule, report guards, periods (Task 6 was split) | implementer | S12-05c | exact 5% / 8-of-12 / test tests; reports cannot be overwritten | done (11e9777; two review fixes to the git guards) |
 | S12-06b | Evaluation part 2: selection, comparison and test stages, CLI, replay, worker memory | implementer | S12-06a | stages run in order on committed reports; repeated runs are identical; replay is labelled `backtest`; worker memory measured | done (c02ff7c; review fix: replay scores a month from its own file) |
-| S12-07 | Labels and serving table | implementer | S12-06b | threshold boundary tests; table under 5 MB | in progress |
-| S12-08 | Saved forecasts, scores and raw uploads (Task 8, part a) | implementer | S12-07 | create-only, live, completed and revised tests | todo |
+| S12-07 | Labels and serving table | implementer | S12-06b | threshold boundary tests; table under 5 MB | done (08a5741; review fix: a day with no forecast is refused) |
+| S12-08 | Saved forecasts, scores and raw uploads (Task 8, part a) | implementer | S12-07 | create-only, live, completed and revised tests | in progress |
 | S12-09 | Monthly job (Task 8, part b) | implementer | S12-08 | run-order, partial-run, race, dry-run and late-file tests | todo |
 
 ## Sprint 11 — All four models on all three windows; site polish (opened 2026-10-28)  |  Deadline: 2026-11-03  |  Status: Closed 2026-10-29 (PR #160, both hosts live)
