@@ -13,9 +13,11 @@
 # the end it compares the new files with that copy (diff -r) instead of using git.
 # Exit status: 0 if every output matches the copy, 1 if anything changed or a command failed.
 #
-# Known, documented difference (README): with --full, website/data/forecasts_sarima.json can
-# differ by about 1 trip in a handful of values between SARIMA fits, and docs/window_forecasts.csv
-# can likewise move in a few digits. Every metric stays the same; the diff below will name the file.
+# One file is allowed a known, documented difference (README): with --full,
+# website/data/forecasts_sarima.json can differ by 1 trip in a handful of values between SARIMA
+# fits. That file is compared with scripts/compare_json_within.py, which prints every value that
+# moved and passes only if each number is within 1 trip and everything else is identical. Every
+# other file must be byte-identical. If anything differs, the copy is kept and its path printed.
 set -euo pipefail
 
 # Run from the repository root, wherever the script is called from.
@@ -31,7 +33,9 @@ OUTPUT_DIRS=(docs experiments website/data forecasts/frozen)
 
 # 1. Copy the committed outputs before anything runs.
 SNAP="$(mktemp -d)"
-trap 'rm -rf "$SNAP"' EXIT
+# Delete the copy at the end only if everything matched; otherwise keep it for inspection.
+status=1
+trap 'if [[ $status == 0 ]]; then rm -rf "$SNAP"; else echo "Copy kept for inspection: $SNAP"; fi' EXIT
 for d in "${OUTPUT_DIRS[@]}"; do
   mkdir -p "$SNAP/$(dirname "$d")"
   cp -R "$d" "$SNAP/$d"
@@ -79,12 +83,20 @@ if cmp evaluation/outputs/covariate_experiment.csv docs/covariate_experiment.csv
 else
   status=1
 fi
+# forecasts_sarima.json is left out of diff -r and compared with a 1-trip tolerance below.
+SARIMA_JSON=forecasts_sarima.json
 for d in "${OUTPUT_DIRS[@]}"; do
-  if diff -rq "$SNAP/$d" "$d"; then echo "same: $d/"; else status=1; fi
+  if diff -rq -x "$SARIMA_JSON" "$SNAP/$d" "$d"; then echo "same: $d/"; else status=1; fi
 done
-if [[ $status == 0 ]]; then
-  echo "All outputs are byte-identical to the committed ones."
+if uv run python scripts/compare_json_within.py --tolerance 1 \
+     "$SNAP/website/data/$SARIMA_JSON" "website/data/$SARIMA_JSON"; then
+  echo "within 1 trip: website/data/$SARIMA_JSON"
 else
-  echo "Some outputs differ (listed above). See the README for the known SARIMA +/-1 trip case."
+  status=1
+fi
+if [[ $status == 0 ]]; then
+  echo "All outputs match the committed ones (byte-identical, or within 1 trip for $SARIMA_JSON)."
+else
+  echo "Some outputs differ (listed above)."
 fi
 exit $status
