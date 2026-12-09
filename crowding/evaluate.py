@@ -17,7 +17,7 @@ This file also has the guards that keep stage reports fixed once written, the
 evaluation periods, the three stages, the replay and the command line:
 
     python -m crowding.evaluate {selection,comparison,test} --data ROOT --network PATH \
-        --out evaluation/outputs/crowding --workers N [--config configs/crowding.yaml]
+        --out evaluation/outputs/crowding [--workers 4] [--config configs/crowding.yaml]
     python -m crowding.evaluate replay --target 2026-12 --cutoff 2026-10-31 --data ROOT \
         --network PATH --method configs/crowding_method.json --out PATH
 
@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import logging
 import math
@@ -38,7 +39,7 @@ import sys
 import traceback
 from collections import Counter
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -382,8 +383,17 @@ def write_report(path: Path, payload: dict) -> str:
     including a symlink. The bytes are made before the file is created, so a payload
     that isn't JSON leaves no file.
     """
-    content = (json.dumps(payload, sort_keys=True, indent=2, allow_nan=False)
-               + "\n").encode("utf-8")
+    return _write_new(path, _report_bytes(payload))
+
+
+def _report_bytes(payload: dict) -> bytes:
+    """Canonical JSON: sorted keys, 2-space indent, a final newline, no NaN."""
+    return (json.dumps(payload, sort_keys=True, indent=2, allow_nan=False)
+            + "\n").encode("utf-8")
+
+
+def _write_new(path: Path, content: bytes) -> str:
+    """Write `content` to a new file and return its sha256. Never overwrites."""
     with open(path, "xb") as f:
         f.write(content)
     return hashlib.sha256(content).hexdigest()
@@ -442,7 +452,14 @@ def require_committed(path: Path) -> None:
 
 def code_identity(repo: Path) -> dict:
     """`{"commit": HEAD's sha, "dirty": bool}`. Dirty means tracked files under
-    `crowding/` or `configs/crowding.yaml` differ from HEAD. Untracked files don't count."""
+    `crowding/` or `configs/crowding.yaml` differ from HEAD, or an untracked `.py` file
+    is under `crowding/` (R57: Python can import it, but the commit doesn't record it)."""
+    commit, tracked, untracked = _code_state(repo)
+    return {"commit": commit, "dirty": tracked or untracked}
+
+
+def _code_state(repo: Path) -> tuple[str, bool, bool]:
+    """HEAD's sha, whether tracked code differs from HEAD, and `untracked_code`."""
     top = _top_level(Path(repo))
     head = _git(top, "rev-parse", "--verify", "HEAD")
     if head.returncode != 0:
@@ -450,8 +467,8 @@ def code_identity(repo: Path) -> dict:
     diff = _git(top, "diff", "--quiet", "HEAD", "--", *_CODE)
     if diff.returncode not in (0, 1):
         raise RuntimeError(f"git diff failed in {top}: {diff.stderr.strip()}")
-    return {"commit": head.stdout.strip(),
-            "dirty": diff.returncode == 1 or _hidden_changes(top)}
+    tracked = diff.returncode == 1 or _hidden_changes(top)
+    return head.stdout.strip(), tracked, untracked_code(top)
 
 
 def _hidden_changes(top: Path) -> bool:
@@ -497,15 +514,25 @@ def scored_days(month: str, actual_history: History) -> list[date]:
     Only ACTUALS_CUTOFF, the still-open last day of the test period, may be left out.
     Any other missing day raises ValueError.
     """
+    return _days_through(month, actual_history, ACTUALS_CUTOFF)
+
+
+def _replay_days(target: str, actuals: History) -> list[date]:
+    """The days of `target` that a replay scores: up to `actuals.last_full_day`. Only the
+    target's own last day, still open in calendar-dated data, may be left out."""
+    return _days_through(target, actuals, month_days(target)[-1])
+
+
+def _days_through(month: str, history: History, open_day: date) -> list[date]:
+    """Every day of `month` up to `history.last_full_day`. Only `open_day` may be missing."""
     days = month_days(month)
-    if days[0] < actual_history.first_day:
-        raise ValueError(f"{month} starts before the first stored day, "
-                         f"{actual_history.first_day}")
-    scored = [day for day in days if day <= actual_history.last_full_day]
+    if days[0] < history.first_day:
+        raise ValueError(f"{month} starts before the first stored day, {history.first_day}")
+    scored = [day for day in days if day <= history.last_full_day]
     missing = days[len(scored):]
-    if missing and missing != [ACTUALS_CUTOFF]:
+    if missing and missing != [open_day]:
         raise ValueError(f"{month} is missing {len(missing)} days from {missing[0]}; "
-                         f"only {ACTUALS_CUTOFF} may be left out")
+                         f"only {open_day} may be left out")
     return scored
 
 
@@ -541,12 +568,11 @@ def untracked_code(repo: Path) -> bool:
 
 
 def run_identity(repo: Path) -> dict:
-    """The code a run used. `dirty` is True if tracked crowding code differs from HEAD
-    (`tracked_changes`, see `code_identity`) or `untracked_code` is True."""
-    code = code_identity(repo)
-    untracked = untracked_code(repo)
-    return {"code_commit": code["commit"], "dirty": code["dirty"] or untracked,
-            "tracked_changes": code["dirty"], "untracked_code": untracked}
+    """The code a run used. `dirty` is `code_identity`'s: True if tracked crowding code
+    differs from HEAD (`tracked_changes`) or `untracked_code` is True."""
+    commit, tracked, untracked = _code_state(repo)
+    return {"code_commit": commit, "dirty": tracked or untracked,
+            "tracked_changes": tracked, "untracked_code": untracked}
 
 
 def _file_sha256(path: Path) -> str:
@@ -846,7 +872,7 @@ def _selection(stage: _Stage, months: list[str]) -> dict:
                                                     peaks)
                 except FitFailed as e:      # only this removes a station model
                     models[i].removed, rows[i] = str(e), {}
-        del history
+        del history, actual, peaks
     best = _best(models, "station_wape", "station")
     chosen_rows = rows[best]
     del rows
@@ -875,7 +901,8 @@ def _selection(stage: _Stage, months: list[str]) -> dict:
                 del trips
         for k, n in enumerate(ns):
             stage.baseline(bases[k], history, month, n, actual, peaks)
-        del history
+        # The month's actual trips and sections go with its History, before the next.
+        del history, actual, peaks
     share = _best(splits, "section_wape", "share")
     if not bases:
         raise RuntimeError("no baseline candidate is left: baseline_days is empty")
@@ -928,7 +955,7 @@ def _fixed(stage: _Stage, months: list[str], chosen: dict
         stage.score_trips(model, month, trips, actual)
         del trips
         stage.baseline(base, history, month, n, actual, peaks)
-        del history
+        del history, actual, peaks, rows
     return model, base, actual_outside
 
 
@@ -946,18 +973,19 @@ def _records(frame: pd.DataFrame) -> list[dict]:
             for r in frame.itertuples()]
 
 
-def _earlier_reports(out: Path, stage: str, network_sha: str,
-                     config_sha: str) -> dict[str, tuple[dict, str]]:
-    """The committed earlier reports and their sha256, checked against this run."""
+def _earlier_reports(out: Path, stage: str, config_sha: str) -> dict[str, tuple[dict, str]]:
+    """The earlier reports and their sha256, each read once, right after the check that
+    it is committed. Checks that each is the right report, made with this config file
+    (R60: any byte change is refused), and that comparison.json used this selection.json.
+    """
     found = {}
     for name in _EARLIER[stage]:
-        content = (out / f"{name}.json").read_bytes()
+        path = out / f"{name}.json"
+        require_committed(path)
+        content = path.read_bytes()
         report = json.loads(content)
         if report.get("stage") != name or report.get("kind") != REPORT_KIND:
-            raise ValueError(f"{out / name}.json is not a {name} report")
-        if report["inputs"]["network_sha256"] != network_sha:
-            raise ValueError(f"{name}.json used a different network; every stage must use "
-                             "the same one")
+            raise ValueError(f"{path} is not a {name} report")
         if report["inputs"]["config_sha256"] != config_sha:
             raise ValueError(f"{name}.json used a different config file; no setting may "
                              "change between stages")
@@ -966,6 +994,14 @@ def _earlier_reports(out: Path, stage: str, network_sha: str,
                                   != found["selection"][1]):
         raise ValueError("comparison.json was made from a different selection.json")
     return found
+
+
+def _same_inputs(earlier: dict[str, tuple[dict, str]], key: str, value, what: str) -> None:
+    """Every earlier report's `inputs[key]` must equal this run's."""
+    for name, (report, _) in earlier.items():
+        if report["inputs"][key] != value:
+            raise ValueError(f"{name}.json used {what} other than this run's; every "
+                             "stage must use the same")
 
 
 def _month_entry(month: str, actuals: History) -> dict:
@@ -984,10 +1020,13 @@ def run_stage(stage: str, *, data: Path, network: Path, out: Path, workers: int,
 
     `cfg` is the config file's path (default configs/crowding.yaml), and `repo` is the
     repository whose crowding code is recorded (default: this package's). Checks, in
-    this order: the source is confirmed; the earlier reports are committed; the report
-    (and for `test`, `method_out`) doesn't exist yet; the data doesn't start before
-    `history_start`; the code isn't dirty, unless `allow_dirty` (tests only). Then the
-    earlier reports must have used the same network and config file.
+    this order: the source is confirmed; the earlier reports are committed, and were made
+    with this config file (and, for `test`, comparison.json from this selection.json);
+    the report (and for `test`, `method_out`) doesn't exist yet; the earlier reports used
+    this network and these data files; the data doesn't start before `history_start`;
+    the code isn't dirty and the config file is committed, unless `allow_dirty` (tests
+    only). Only the `history_start` check needs the actuals loaded, so every refusal
+    before it is cheap.
 
     Only `FitFailed` and `NoShares` remove a selection candidate. Any other error stops
     the run, and nothing is written. The `test` stage also writes `method_out`.
@@ -997,10 +1036,10 @@ def run_stage(stage: str, *, data: Path, network: Path, out: Path, workers: int,
     if workers < 1:
         raise ValueError(f"workers must be at least 1, got {workers}")
     config, config_sha = _read_config(cfg)
+    config_path = Path(DEFAULT_CONFIG if cfg is None else cfg)
     require_confirmed(config)
     data, out, method_out = Path(data), Path(out), Path(method_out)
-    for name in _EARLIER[stage]:
-        require_committed(out / f"{name}.json")
+    earlier = _earlier_reports(out, stage, config_sha)
     report_path = out / f"{stage}.json"
     for path in [report_path, *([method_out] if stage == "test" else [])]:
         if os.path.lexists(path):
@@ -1008,16 +1047,24 @@ def run_stage(stage: str, *, data: Path, network: Path, out: Path, workers: int,
     if stage == "test" and not method_out.parent.is_dir():
         raise FileNotFoundError(f"{method_out.parent} is not a folder")
 
+    net = load_network(network)
+    _same_inputs(earlier, "network_sha256", net.sha256, "a network")
     last_month = f"{ACTUALS_CUTOFF:%Y-%m}"
     files = _data_files(data, last_month)
+    _same_inputs(earlier, "data_files", files, "data files")
     actuals = History.until(data, ACTUALS_CUTOFF)
     _check_start(actuals, config)
     identity = run_identity(_PACKAGE if repo is None else Path(repo))
-    if identity["dirty"] and not allow_dirty:
-        raise RuntimeError("the crowding code is dirty: commit it, and remove untracked .py "
-                           "files under crowding/, so the report can say which code ran")
-    net = load_network(network)
-    earlier = _earlier_reports(out, stage, net.sha256, config_sha)
+    if not allow_dirty:
+        if identity["dirty"]:
+            raise RuntimeError("the crowding code is dirty: commit it, and remove untracked "
+                               ".py files under crowding/, so the report can say which "
+                               "code ran")
+        try:
+            require_committed(config_path)
+        except RuntimeError as e:
+            raise RuntimeError(f"the config file must be committed, so the report can say "
+                               f"which settings ran: {e}") from e
 
     months = stage_months(stage, config)
     context = _Stage(data, net, config, workers, actuals, actuals.station_days())
@@ -1068,37 +1115,21 @@ def run_stage(stage: str, *, data: Path, network: Path, out: Path, workers: int,
 # --- Replay ----------------------------------------------------------------------
 
 
-def _complete_cutoff(data: Path, month: str) -> date | None:
-    """A cutoff whose History has every day of `month`, or None if the data doesn't yet.
-
-    With calendar dates, a day's last trips are dated the next day, so the month after
-    must be stored too.
-    """
-    if not (data / "trips" / f"{month}.parquet").exists():
-        return None
-    meta = json.loads((data / "meta.json").read_text())
-    last = month_days(month)[-1]
-    if meta.get("date_meaning") == "service":
-        return last
-    following = str(pd.Period(month, "M") + 1)
-    if (meta.get("last_day_complete", {}).get(month) is True
-            and (data / "trips" / f"{following}.parquet").exists()):
-        return last + timedelta(days=1)
-    return None
-
-
 def _replay_scores(data: Path, target: str, rows: pd.DataFrame, sections: pd.DataFrame,
                    trips: pd.DataFrame | None, network: Network, cfg: dict
                    ) -> tuple[dict | None, dict]:
-    """Scores against the reconstructed actuals, and the data files read for them."""
-    cutoff = _complete_cutoff(data, target)
-    if cutoff is None:
+    """Scores against the reconstructed actuals, and the data files read for them.
+
+    R59: the target is scored from its own file, read through its last day, and never
+    from a later month's. With calendar dates that day stays open, so it is left out
+    and the scores cover the days before it. The later full-month score is Task 8's,
+    never a new replay. Returns `(None, {})` only if the target's file is missing.
+    """
+    if not (data / "trips" / f"{target}.parquet").exists():
         return None, {}
-    files = _data_files(data, f"{cutoff:%Y-%m}")
-    actuals = History.until(data, cutoff)
-    days = month_days(target)
-    if actuals.last_full_day < days[-1]:
-        return None, {}
+    files = _data_files(data, target)
+    actuals = History.until(data, month_days(target)[-1])
+    days = _replay_days(target, actuals)
     actual = _Actual(days, _on_days(actuals.station_days(), days),
                      _on_days(actuals.trips(days[0], days[-1]), days))
     del actuals
@@ -1106,16 +1137,18 @@ def _replay_scores(data: Path, target: str, rows: pd.DataFrame, sections: pd.Dat
     actual_sections = _on_days(found, days)
     station = _totals(station_errors(_on_days(rows, days), actual.stations))
     month = _section_month(_on_days(sections, days), actual_sections, network, cfg)
+    block = _section_block({target: month})
+    scored = set(days)
     scores = {"days_covered": len(days), "first_day": days[0].isoformat(),
-              "last_day": days[-1].isoformat(), "station_day": _rates(station),
-              "section": _section_block({target: month}),
+              "last_day": days[-1].isoformat(),
+              "left_out": [d.isoformat() for d in month_days(target) if d not in scored],
+              "station_day": _rates(station),
+              "section": {**_rates(month["total"]), "by_day_type": block["by_day_type"],
+                          "by_holiday": block["by_holiday"]},
               "outside_share": {
                   "forecast": _outside_block({target: month["outside"]}),
                   "actual": _outside_block({target: _outside(actual_sections, network,
                                                              cfg)})}}
-    scores["section"] = {**_rates(month["total"]),
-                         "by_day_type": scores["section"]["by_day_type"],
-                         "by_holiday": scores["section"]["by_holiday"]}
     if trips is not None:
         scores["od_hour"] = _od_rows(od_errors(_on_days(trips, days), actual.trips, cfg))
     return scores, files
@@ -1127,8 +1160,11 @@ def replay(target: str, cutoff: date, *, data: Path, network: Path, method: Path
 
     Never searches. Writes `<out>/replay-<target>.json` ("kind": "backtest") and the
     station and section forecasts as `-stations.parquet` and `-sections.parquet`, all new
-    files. Scores them only if every day of `target` is in the data; otherwise the
-    scores are null and the status is "waiting for data".
+    files. Scores them against the target's own file (R59): with calendar dates its
+    last day is still open, so it is left out and listed in `scores.left_out`. Only if
+    the target's file is missing are the scores null and the status "waiting for data".
+    Every file's bytes are made before the first file is created, so a failure leaves
+    nothing behind to block a rerun.
     """
     config, config_sha = _read_config(cfg)
     require_confirmed(config)
@@ -1177,7 +1213,8 @@ def replay(target: str, cutoff: date, *, data: Path, network: Path, method: Path
     found.add_largest(rows, _past_peaks(history))
     del history
     scores, scored_files = _replay_scores(data, target, rows, sections, trips, net, config)
-    if _data_files(data, f"{cutoff:%Y-%m}") != files:
+    if (_data_files(data, f"{cutoff:%Y-%m}") != files
+            or (scored_files and _data_files(data, target) != scored_files)):
         raise RuntimeError("the data files changed during the replay, so nothing was written")
 
     payload = {
@@ -1191,11 +1228,15 @@ def replay(target: str, cutoff: date, *, data: Path, network: Path, method: Path
                      "largest_forecast": found.largest, "warnings": _warnings([found])},
         "status": "scored" if scores is not None else WAITING, "scores": scores,
         "label_match": None}   # Task 7
+    # M8: every file's bytes first, so a payload that isn't JSON leaves no file.
+    contents = {"report": _report_bytes(payload)}
+    for name, frame in (("stations", rows), ("sections", sections)):
+        buffer = io.BytesIO()
+        frame.to_parquet(buffer, index=False)
+        contents[name] = buffer.getvalue()
     out.mkdir(parents=True, exist_ok=True)
-    for name in ("stations", "sections"):
-        with open(paths[name], "xb") as f:
-            (rows if name == "stations" else sections).to_parquet(f, index=False)
-    write_report(paths["report"], payload)
+    for name in ("stations", "sections", "report"):
+        _write_new(paths[name], contents[name])
     return payload
 
 
@@ -1222,7 +1263,9 @@ def _parser() -> argparse.ArgumentParser:
         found.add_argument("--network", type=Path, required=True)
         found.add_argument("--out", type=Path, required=True,
                            help="the reports folder, e.g. evaluation/outputs/crowding")
-        found.add_argument("--workers", type=int, required=True)
+        found.add_argument("--workers", type=int, default=4,
+                           help="worker processes (default 4: projected, not measured; "
+                                "Task 11 measures it)")
         found.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     found = commands.add_parser("replay", help="forecast one month with the shipped method")
     found.add_argument("--target", required=True, help="YYYY-MM")

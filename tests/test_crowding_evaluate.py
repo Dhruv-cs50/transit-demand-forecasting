@@ -721,7 +721,12 @@ def test_code_identity_reports_dirty_crowding_code(repo, tmp_path):
 
     (repo / "notes.txt").write_text("changed\n")
     (repo / "configs/other.yaml").write_text("b: 2\n")
-    (repo / "crowding/new.py").write_text("untracked\n")      # untracked: not counted
+    (repo / "crowding/notes.txt").write_text("not Python\n")
+    assert code_identity(repo) == {"commit": head, "dirty": False}
+    # R57: an untracked .py under crowding/ counts, because Python can import it.
+    (repo / "crowding/new.py").write_text("untracked\n")
+    assert code_identity(repo) == {"commit": head, "dirty": True}
+    (repo / "crowding/new.py").unlink()
     assert code_identity(repo) == {"commit": head, "dirty": False}
 
     (repo / "configs/crowding.yaml").write_text("a: 2\n")
@@ -870,7 +875,20 @@ def small_config():
 
 
 def write_config(path, cfg):
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(cfg, sort_keys=False))
+    return path
+
+
+STAGE_CONFIG = "configs/stage.yaml"    # not configs/crowding.yaml, so not the code's
+
+
+def commit_config(repo, cfg):
+    """Write the config into `repo` and commit it, alone, if it changed (M2)."""
+    path = write_config(repo / STAGE_CONFIG, cfg)
+    git(repo, "add", STAGE_CONFIG)
+    if git(repo, "status", "--porcelain", "--", STAGE_CONFIG):
+        git(repo, "commit", "-q", "-m", "config", "--", STAGE_CONFIG)
     return path
 
 
@@ -941,10 +959,20 @@ class Spy:
         self.spans = []                       # every History.trips (start, end)
         self.specs = defaultdict(list)        # stage -> (cutoff, spec) forecast
         self.scored = defaultdict(lambda: defaultdict(set))   # stage -> function -> dates
+        self.actuals_before = []              # live month actuals when each one is made
         live = weakref.WeakSet()
+        live_actuals = weakref.WeakSet()
         real_until = History.until.__func__
         real_trips = History.trips
         real_forecast = station_methods.forecast_stations
+        real_actual = evaluate_module._Stage.actual
+
+        def actual(stage, month, sections):
+            gc.collect()
+            self.actuals_before.append(len(live_actuals))
+            found = real_actual(stage, month, sections)
+            live_actuals.add(found)
+            return found
 
         def until(cls, root, cutoff):
             gc.collect()
@@ -967,6 +995,7 @@ class Spy:
 
         mp.setattr(History, "until", classmethod(until))
         mp.setattr(History, "trips", trips)
+        mp.setattr(evaluate_module._Stage, "actual", actual)
         mp.setattr(station_methods, "forecast_stations", forecast)
         for name in ("section_errors", "station_errors", "od_errors"):
             def scoring(*args, _real=getattr(evaluate_module, name), _name=name, **kwargs):
@@ -985,7 +1014,7 @@ def pipeline(tmp_path_factory, stage_data):
     """
     base = tmp_path_factory.mktemp("pipeline")
     repo = stage_repo(base / "repo")
-    cfg = write_config(base / "crowding.yaml", small_config())
+    cfg = commit_config(repo, small_config())
     out, method = repo / REPORTS, base / "crowding_method.json"
     args = dict(data=stage_data, network=SMALL_NETWORK, out=out, workers=1, cfg=cfg,
                 repo=repo, method_out=method)
@@ -1055,6 +1084,27 @@ def test_at_most_two_histories_are_open_and_trips_are_read_a_month_at_a_time(pip
     assert pipeline.spy.most_open == 2
     assert pipeline.spy.spans
     assert all((end - start).days < 31 for start, end in pipeline.spy.spans)
+    # M6: the last month's actual trips and sections are gone before the next month's.
+    assert pipeline.spy.actuals_before and max(pipeline.spy.actuals_before) == 0
+
+
+def test_a_history_is_freed_by_del_alone(stage_data):
+    """M7: History holds no reference cycle, so `del` frees it at once, with no gc. The
+    count of open Histories above relies on this."""
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        for cutoff in (date(2026, 4, 30), ACTUALS_CUTOFF):
+            history = History.until(stage_data, cutoff)
+            history.station_days()
+            history.trips(date(2026, 3, 1), date(2026, 3, 31))
+            evaluate_module._past_peaks(history)
+            ref = weakref.ref(history)
+            del history
+            assert ref() is None, cutoff
+    finally:
+        if enabled:
+            gc.enable()
 
 
 def test_the_open_last_day_of_the_test_is_never_scored(pipeline):
@@ -1235,12 +1285,21 @@ def fresh(tmp_path, stage_data, monkeypatch):
         raise Reached
 
     monkeypatch.setattr(station_methods, "forecast_stations", forecast)
+    opened = []
+    real_until = History.until.__func__
+
+    def until(cls, root, cutoff):
+        opened.append(cutoff)
+        return real_until(cls, root, cutoff)
+
+    monkeypatch.setattr(History, "until", classmethod(until))
     return SimpleNamespace(
         repo=repo, out=repo / REPORTS, cfg=cfg, forecasts=forecasts, tmp=tmp_path,
+        opened=opened,
         args=lambda **changes: {
             "data": stage_data, "network": SMALL_NETWORK, "out": repo / REPORTS,
-            "workers": 1, "cfg": write_config(tmp_path / "crowding.yaml", cfg), "repo": repo,
-            "method_out": tmp_path / "crowding_method.json", **changes})
+            "workers": 1, "repo": repo, "method_out": tmp_path / "crowding_method.json",
+            **changes, "cfg": changes.get("cfg") or commit_config(repo, cfg)})
 
 
 def commit_report(repo, source, name):
@@ -1252,36 +1311,81 @@ def commit_report(repo, source, name):
 
 
 def test_comparison_checks_come_in_order(fresh, pipeline):
-    """Unconfirmed, earlier report not committed, report exists, data starts before
-    history_start, dirty code, then a different network: each refused in that order."""
+    """Unconfirmed, earlier report not committed, a different config, report exists, a
+    different network, then dirty code: each refused in that order. Every refusal before
+    the dirty code comes before any History is opened (M1)."""
     out = fresh.out
     out.mkdir(parents=True)
     shutil.copy(pipeline.out / "selection.json", out / "selection.json")
     (out / "comparison.json").write_text("{}\n")
     (fresh.repo / "crowding/model.py").write_text("x = 2\n")
     fresh.cfg["source_contract"]["confirmed"] = False
-    fresh.cfg["history_start"] = "2025-12-01"
+    fresh.cfg["ship_rule"]["min_wins"] = 2
     with pytest.raises(UnconfirmedSource):
         run_stage("comparison", **fresh.args())
     fresh.cfg["source_contract"]["confirmed"] = True
     with pytest.raises(RuntimeError, match="not tracked"):
         run_stage("comparison", **fresh.args())
     git(fresh.repo, "add", f"{REPORTS}/selection.json")
-    git(fresh.repo, "commit", "-q", "-m", "selection")   # model.py stays changed
+    git(fresh.repo, "commit", "-q", "-m", "selection", "--", f"{REPORTS}/selection.json")
+    with pytest.raises(ValueError, match="config"):
+        run_stage("comparison", **fresh.args())
+    fresh.cfg["ship_rule"]["min_wins"] = 1     # the selection's config, byte for byte
     with pytest.raises(FileExistsError):
         run_stage("comparison", **fresh.args())
     (out / "comparison.json").unlink()
-    with pytest.raises(ValueError, match="history_start"):
-        run_stage("comparison", **fresh.args())
-    fresh.cfg["history_start"] = DATA_FIRST.isoformat()
-    with pytest.raises(RuntimeError, match="dirty"):
-        run_stage("comparison", **fresh.args())
-    git(fresh.repo, "checkout", "-q", "--", "crowding/model.py")
     toy = Path("tests/fixtures/crowding/toy_network.json")
     with pytest.raises(ValueError, match="network"):
         run_stage("comparison", **fresh.args(network=toy))
+    assert fresh.opened == []
+    with pytest.raises(RuntimeError, match="dirty"):     # model.py is still changed
+        run_stage("comparison", **fresh.args())
+    git(fresh.repo, "checkout", "-q", "--", "crowding/model.py")
     assert fresh.forecasts == []
     assert not (out / "comparison.json").exists()
+    with pytest.raises(Reached):        # every check passes
+        run_stage("comparison", **fresh.args())
+
+
+def test_history_start_is_checked_before_dirty_code(fresh):
+    (fresh.repo / "crowding/model.py").write_text("x = 2\n")
+    fresh.cfg["history_start"] = "2025-12-01"
+    with pytest.raises(ValueError, match="history_start"):
+        run_stage("selection", **fresh.args())
+    fresh.cfg["history_start"] = DATA_FIRST.isoformat()
+    with pytest.raises(RuntimeError, match="dirty"):
+        run_stage("selection", **fresh.args())
+    assert fresh.forecasts == []
+
+
+def test_a_config_file_that_is_not_committed_is_refused_unless_allowed(fresh, pipeline):
+    """M2: a config outside the repository, or not committed in it, can't be recovered."""
+    loose = write_config(fresh.tmp / "loose" / "crowding.yaml", fresh.cfg)
+    with pytest.raises(RuntimeError, match="config"):
+        run_stage("selection", **fresh.args(cfg=loose))
+    assert fresh.forecasts == []
+    with pytest.raises(Reached):
+        run_stage("selection", **fresh.args(cfg=loose), allow_dirty=True)
+    # Inside the repository, but changed since its commit.
+    inside = commit_config(fresh.repo, fresh.cfg)
+    inside.write_text(inside.read_text() + "# changed\n")
+    with pytest.raises(RuntimeError, match="config"):
+        run_stage("selection", **fresh.args(cfg=inside))
+    # Committed in another repository (the pipeline's) is fine.
+    with pytest.raises(Reached):
+        run_stage("selection", **fresh.args(cfg=pipeline.cfg))
+    assert not (fresh.out / "selection.json").exists()
+
+
+def test_comparison_refuses_selection_made_from_other_data_files(fresh, pipeline):
+    """M3: every stage must read the same data files."""
+    changed = read_json(pipeline.out / "selection.json")
+    changed["inputs"]["data_files"]["trips/2026-01.parquet"] = "0" * 64
+    (fresh.tmp / "selection.json").write_text(json.dumps(changed))
+    commit_report(fresh.repo, fresh.tmp / "selection.json", "selection.json")
+    with pytest.raises(ValueError, match="data files"):
+        run_stage("comparison", **fresh.args(cfg=pipeline.cfg))
+    assert fresh.opened == [] and fresh.forecasts == []
 
 
 def test_comparison_refuses_a_different_config_from_selection(fresh, pipeline):
@@ -1289,7 +1393,7 @@ def test_comparison_refuses_a_different_config_from_selection(fresh, pipeline):
     fresh.cfg["ship_rule"]["min_wins"] = 2
     with pytest.raises(ValueError, match="config"):
         run_stage("comparison", **fresh.args())
-    assert fresh.forecasts == []
+    assert fresh.forecasts == [] and fresh.opened == []
 
 
 def test_test_stage_needs_committed_comparison_and_no_method_file(fresh, pipeline):
@@ -1316,7 +1420,30 @@ def test_test_stage_refuses_a_selection_report_the_comparison_did_not_use(fresh,
     commit_report(fresh.repo, fresh.tmp / "selection.json", "selection.json")
     with pytest.raises(ValueError, match="selection"):
         run_stage("test", **fresh.args(cfg=pipeline.cfg))
-    assert fresh.forecasts == []
+    assert fresh.forecasts == [] and fresh.opened == []
+
+
+def test_the_test_stage_writes_the_method_file_after_rules_1_and_2_failed(
+        fresh, pipeline, monkeypatch, actual_station_days):
+    """M9 (D8): a station method three times too high fails rules 1 and 2. The test
+    stage still runs and writes the method file, saying the baseline ships."""
+    monkeypatch.setattr(station_methods, "forecast_stations", lambda history, days, *a, **k: (
+        fake_forecast(days, lambda d, s: 3.0 * actual_station_days.get((d, s), 0))))
+    commit_report(fresh.repo, pipeline.out / "selection.json", "selection.json")
+    comparison = run_stage("comparison", **fresh.args(cfg=pipeline.cfg))
+    assert comparison["rules"] == {"improvement": False, "wins": False}
+    git(fresh.repo, "add", f"{REPORTS}/comparison.json")
+    git(fresh.repo, "commit", "-q", "-m", "comparison", "--", f"{REPORTS}/comparison.json")
+    test = run_stage("test", **fresh.args(cfg=pipeline.cfg))
+    decision = test["decision"]
+    assert decision["method"] == "baseline"
+    assert (decision["rules"]["improvement"], decision["rules"]["wins"]) == (False, False)
+    assert isinstance(decision["rules"]["test"], bool)      # rule 3 is still reported
+    assert decision["test_wape_model"] > decision["test_wape_baseline"]
+    method = read_json(fresh.tmp / "crowding_method.json")
+    assert method["method"] == "baseline"
+    assert method["reports_sha256"] == {
+        stage: file_sha(fresh.out / f"{stage}.json") for stage in STAGES}
 
 
 @pytest.mark.parametrize("problem", ["changed", "untracked", "ignored"])
@@ -1476,8 +1603,10 @@ def test_untracked_python_under_crowding_counts_as_dirty(repo):
     (repo / "crowding/deeper/new.py").write_text("y = 1\n")
     assert untracked_code(repo) is True
     assert run_identity(repo) == {**clean, "dirty": True, "untracked_code": True}
+    assert code_identity(repo) == {"commit": head, "dirty": True}
     (repo / ".git/info/exclude").write_text("crowding/deeper/\n")    # ignored still counts
     assert untracked_code(repo) is True
+    assert code_identity(repo) == {"commit": head, "dirty": True}
     (repo / "crowding/deeper/new.py").unlink()
     (repo / "crowding/model.py").write_text("x = 2\n")
     assert run_identity(repo) == {**clean, "dirty": True, "tracked_changes": True}
@@ -1515,52 +1644,98 @@ def method_as(pipeline, tmp_path, kind):
 
 
 @pytest.mark.parametrize("kind", ["stations", "baseline"])
-def test_replay_waits_for_a_month_that_is_not_complete(pipeline, tmp_path, kind):
+def test_replay_waits_only_for_a_month_with_no_file(pipeline, tmp_path, kind):
+    """Task 15: December from October's cutoff, before December's file exists."""
     out = tmp_path / "replay"
     method = method_as(pipeline, tmp_path, kind)
-    report = replay("2026-10", date(2026, 8, 31), **replay_args(pipeline, out, method=method))
+    assert not (pipeline.data / "trips/2026-12.parquet").exists()
+    report = replay("2026-12", date(2026, 10, 31), **replay_args(pipeline, out, method=method))
     assert report["kind"] == "backtest"
     assert (report["status"], report["scores"]) == ("waiting for data", None)
     assert report["method"] == kind
     assert sorted(p.name for p in out.iterdir()) == [
-        "replay-2026-10-sections.parquet", "replay-2026-10-stations.parquet",
-        "replay-2026-10.json"]
-    assert read_json(out / "replay-2026-10.json") == report
-    stations = pd.read_parquet(out / "replay-2026-10-stations.parquet")
+        "replay-2026-12-sections.parquet", "replay-2026-12-stations.parquet",
+        "replay-2026-12.json"]
+    assert read_json(out / "replay-2026-12.json") == report
+    stations = pd.read_parquet(out / "replay-2026-12-stations.parquet")
     assert len(stations) == 31 * len(STATIONS)
     assert report["inputs"]["network_sha256"] == NETWORK_SHA
     assert report["inputs"]["method_sha256"] == file_sha(method)
     assert set(report["inputs"]["data_files"]) == {
-        "meta.json", *[f"trips/{m}.parquet" for m in DATA_MONTHS if m <= "2026-08"]}
+        "meta.json", *[f"trips/{m}.parquet" for m in DATA_MONTHS]}
     if kind == "baseline":
         cfg = small_config()
-        history = History.until(pipeline.data, date(2026, 8, 31))
-        expected = baseline_sections(history, month_days("2026-10"),
+        history = History.until(pipeline.data, date(2026, 10, 31))
+        expected = baseline_sections(history, month_days("2026-12"),
                                      report["settings"]["baseline_days"],
                                      load_network(SMALL_NETWORK), cfg)
         pd.testing.assert_frame_equal(
-            pd.read_parquet(out / "replay-2026-10-sections.parquet"), expected)
+            pd.read_parquet(out / "replay-2026-12-sections.parquet"), expected)
 
 
 @pytest.mark.parametrize("kind", ["stations", "baseline"])
-def test_replay_scores_a_complete_month_like_the_test_stage(pipeline, tmp_path, kind):
+def test_replay_scores_a_month_from_its_own_file_like_the_test_stage(pipeline, tmp_path, kind):
+    """I1 (R59): October's file is the last one, so October's open last day is left out,
+    exactly as the test stage left it out. The forecast is the test stage's October."""
     out = tmp_path / "replay"
     method = method_as(pipeline, tmp_path, kind)
-    report = replay("2026-09", date(2026, 7, 31),
-                    **replay_args(pipeline, out, method=method))
+    assert not (pipeline.data / "trips/2026-11.parquet").exists()
+    report = replay("2026-10", date(2026, 8, 31), **replay_args(pipeline, out, method=method))
     assert (report["kind"], report["status"], report["method"]) == ("backtest", "scored", kind)
-    assert report["scores"]["days_covered"] == 30
-    assert (report["scores"]["first_day"], report["scores"]["last_day"]) == (
-        "2026-09-01", "2026-09-30")
-    assert "trips/2026-10.parquet" in report["inputs"]["data_files"]
-    assert ("od_hour" in report["scores"]) == (kind == "stations")
-    # The test stage forecast September with the same cutoff and settings.
+    scores = report["scores"]
+    assert scores["days_covered"] == 30
+    assert (scores["first_day"], scores["last_day"]) == ("2026-10-01", "2026-10-30")
+    assert scores["left_out"] == ["2026-10-31"]
+    assert set(report["inputs"]["data_files"]) == {
+        "meta.json", *[f"trips/{m}.parquet" for m in DATA_MONTHS]}
+    assert ("od_hour" in scores) == (kind == "stations")
     test = read_json(pipeline.out / "test.json")
     for level in ("station_day", "section"):
-        september = test["scores"][kind][level]["by_month"][0]
-        assert september["month"] == "2026-09"
+        october = test["scores"][kind][level]["by_month"][1]
+        assert october["month"] == "2026-10"
         for key in ("abs_err", "actual", "forecast"):
-            assert report["scores"][level][key] == september[key], (level, key)
+            assert scores[level][key] == october[key], (level, key)
+    # The forecast itself covers the whole month.
+    assert (report["forecast"]["first_day"], report["forecast"]["last_day"]) == (
+        "2026-10-01", "2026-10-31")
+
+
+def test_replay_never_reads_the_month_after_its_target(pipeline, tmp_path):
+    """I1 (R59): September is scored from files up to September's alone, even though
+    October's is stored, so its last day stays open."""
+    out = tmp_path / "replay"
+    method = method_as(pipeline, tmp_path, "baseline")
+    report = replay("2026-09", date(2026, 7, 31), **replay_args(pipeline, out, method=method))
+    scores = report["scores"]
+    assert (scores["days_covered"], scores["left_out"]) == (29, ["2026-09-30"])
+    assert (scores["first_day"], scores["last_day"]) == ("2026-09-01", "2026-09-29")
+    assert "trips/2026-10.parquet" not in report["inputs"]["data_files"]
+    assert "trips/2026-09.parquet" in report["inputs"]["data_files"]
+
+
+def test_replay_days_leave_out_only_the_targets_last_day(roots):
+    days_through = evaluate_module._replay_days
+    calendar = History.until(roots["calendar"], date(2026, 9, 30))
+    assert days_through("2026-09", calendar) == _days(date(2026, 9, 1), date(2026, 9, 29))
+    service = History.until(roots["service"], date(2026, 9, 30))
+    assert days_through("2026-09", service) == month_days("2026-09")
+    with pytest.raises(ValueError):     # more than the last day is missing
+        days_through("2026-09", History.until(roots["calendar"], date(2026, 9, 15)))
+    with pytest.raises(ValueError):     # before the first stored day
+        days_through("2026-07", calendar)
+
+
+def test_a_replay_whose_report_fails_leaves_no_files(pipeline, tmp_path, monkeypatch):
+    """M8: the report's bytes are made before any file is created."""
+    out = tmp_path / "replay"
+    method = method_as(pipeline, tmp_path, "baseline")
+    monkeypatch.setattr(evaluate_module, "_now", lambda: float("nan"))
+    with pytest.raises(ValueError):
+        replay("2026-12", date(2026, 10, 31), **replay_args(pipeline, out, method=method))
+    assert not out.exists() or list(out.iterdir()) == []
+    monkeypatch.undo()
+    replay("2026-12", date(2026, 10, 31), **replay_args(pipeline, out, method=method))
+    assert len(list(out.iterdir())) == 3       # so a rerun works
 
 
 def test_replay_refuses_a_wrong_cutoff_a_different_network_and_existing_files(
@@ -1590,6 +1765,13 @@ def test_the_command_line_passes_its_flags_on(monkeypatch, capsys):
                  "--workers", "4"]) == 0
     assert seen == {"stage": "comparison", "data": Path("d"), "network": Path("n.json"),
                     "out": Path("o"), "workers": 4, "cfg": Path("configs/crowding.yaml")}
+    seen.clear()
+    # R58: 4 workers unless told otherwise.
+    assert main(["test", "--data", "d", "--network", "n.json", "--out", "o"]) == 0
+    assert seen["workers"] == 4
+    assert main(["test", "--data", "d", "--network", "n.json", "--out", "o",
+                 "--workers", "2"]) == 0
+    assert seen["workers"] == 2
     seen.clear()
     monkeypatch.setattr(evaluate_module, "replay",
                         lambda target, cutoff, **kw: seen.update(
@@ -1631,3 +1813,8 @@ def test_the_module_runs_from_the_command_line():
     assert done.returncode == 0
     for name in (*STAGES, "replay"):
         assert name in done.stdout
+    workers = subprocess.run([sys.executable, "-m", "crowding.evaluate", "test", "--help"],
+                             capture_output=True, text=True, check=False)
+    assert workers.returncode == 0
+    text = " ".join(workers.stdout.split())
+    assert "default 4" in text and "projected, not measured" in text
