@@ -1,0 +1,71 @@
+"""Known-answer and split tests for scripts/baseline_experiment.py (experiment E001)."""
+import importlib.util
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("baseline_experiment", ROOT / "scripts" / "baseline_experiment.py")
+be = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(be)
+
+
+def test_wape_known_answer():
+    # |110 - 100| + |180 - 200| = 30, out of 300 actual trips: 10%
+    assert be.wape([100, 200], [110, 180]) == pytest.approx(10.0)
+
+
+def test_wape_is_pooled_not_averaged():
+    # Per-row errors are 100% and 1%; the pooled WAPE weights by volume: 101 / 1100 = 9.18%
+    assert be.wape([100, 1000], [200, 1001]) == pytest.approx(101 / 1100 * 100)
+
+
+@pytest.mark.parametrize("actual,forecast", [([0, 0], [1, 1]), ([], []), ([1], [1, 2]), ([1], [float("nan")])])
+def test_wape_rejects_bad_input(actual, forecast):
+    with pytest.raises(ValueError):
+        be.wape(actual, forecast)
+
+
+def _toy():
+    months = pd.date_range("2024-01-01", "2025-12-01", freq="MS")
+    rows = [(s, m, float(base + i)) for s, base in (("AA", 1000), ("BB", 50)) for i, m in enumerate(months)]
+    return pd.DataFrame(rows, columns=["station_id", "period", "ridership"])
+
+
+def test_seasonal_naive_uses_the_same_month_last_year():
+    store = _toy()
+    hist = be.history_until(store, pd.Timestamp("2025-06-30"))
+    got = be.seasonal_naive(hist, [pd.Timestamp("2025-07-01"), pd.Timestamp("2025-12-01")])
+    aa = got[got.station_id == "AA"].set_index("period")["forecast"]
+    assert aa[pd.Timestamp("2025-07-01")] == 1006.0   # July 2024 is month index 6
+    assert aa[pd.Timestamp("2025-12-01")] == 1011.0   # December 2024 is month index 11
+
+
+def test_persistence_uses_the_last_observed_month():
+    hist = be.history_until(_toy(), pd.Timestamp("2025-06-30"))
+    got = be.persistence(hist, [pd.Timestamp("2025-07-01"), pd.Timestamp("2025-12-01")])
+    assert set(got[got.station_id == "BB"]["forecast"]) == {67.0}   # June 2025 is month index 17
+
+
+def test_forecasts_ignore_everything_after_the_origin():
+    store = _toy()
+    split = {"val_end": "2025-06-30", "test_end": "2025-12-31"}
+    before, _ = be.evaluate(store, split)
+    changed = store.copy()
+    after_origin = changed["period"] > pd.Timestamp("2025-06-30")
+    changed.loc[after_origin, "ridership"] *= 7   # only actuals may change
+    after, _ = be.evaluate(changed, split)
+    pd.testing.assert_series_equal(before["seasonal_naive"], after["seasonal_naive"])
+    pd.testing.assert_series_equal(before["persistence"], after["persistence"])
+
+
+def test_committed_store_reproduces_the_published_seasonal_naive_score():
+    import yaml
+    store = pd.read_parquet(ROOT / "data/processed/feature_store.parquet")
+    split = yaml.safe_load((ROOT / "configs/model.yaml").read_text())["data"]
+    _, results = be.evaluate(store, split)
+    sn = results["seasonal_naive"]
+    assert sn["n"] == 300
+    assert sn["wape_pct"] == pytest.approx(10.75, abs=0.005)
+    assert sn["mae"] == pytest.approx(10333, abs=0.5)
