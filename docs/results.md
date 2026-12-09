@@ -66,6 +66,13 @@ Downtown Berkeley (bias −9.75%, after +23% year-over-year growth in Jul–Dec
 2025; +17.2% over the full year). Source:
 [review-2026-10-28.md](review-2026-10-28.md).
 
+## Clean test on Jan–Jun 2026
+
+The default forecast (SARIMA, fitted through Dec 2025) was frozen on 2026-12-09, before the 2026
+workbooks entered the project, then scored: WAPE 4.21% against 12.56% for seasonal naive, better at
+48 of 50 stations, P10–P90 coverage 94.3%, March and June about 6.7% too low. Reproduce with
+`uv run python scripts/score_frozen_2026.py`; detail in [frozen_2026_score.json](frozen_2026_score.json).
+
 ## All four models across three half-years
 
 `models/baselines/backtest_windows.py` reruns every model with the benchmark's

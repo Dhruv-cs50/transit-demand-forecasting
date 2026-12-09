@@ -96,6 +96,15 @@ monthly trips 2022–25, Embarcadero against Pittsburg Center;
 | Chronos-1 zero-shot (`chronos-t5-small`) | 9.70% | 9,321 | 84.7% |
 | Seasonal naive ("same month last year") | 10.75% | 10,333 | 83.7% |
 
+- **Clean test on Jan–Jun 2026.** The Jan–Jun 2026 SARIMA forecast was frozen on
+  2026-12-09 from data through Dec 2025, before the 2026 workbooks entered the project
+  (BART had already published them). Scored afterwards: WAPE 4.21% against 12.56% for
+  seasonal naive, SARIMA better at 48 of 50 stations, P10–P90 coverage 94.3%. Worst months
+  are March and June, about 6.7% too low. Reproduce with
+  `uv run python scripts/score_frozen_2026.py` (result: `docs/frozen_2026_score.json`). The
+  six workbooks must be downloaded by hand from bart.gov's ridership page into
+  `data/raw/bart/` (git ignores it); their sha256 hashes are in `data/MANIFEST.md` and in
+  `workbooks_sha256` in the JSON.
 - **SARIMA is best on the test window.** It beats Prophet at 46, persistence at
   48 and seasonal naive at 48 of 50 stations. Against Prophet, a two-sided
   Wilcoxon signed-rank test with the station as the unit (n = 50) gives
@@ -314,7 +323,7 @@ uv run python scripts/growth_flag_check.py   # docs/growth_flag_check.json: flag
 uv run python scripts/ensemble_check.py   # docs/ensemble_check.json (after-the-fact, equal weights, nothing tuned): (SARIMA + pooled) / 2 has test WAPE 3.12% vs SARIMA 3.21%, better at 29 of 50 stations, Wilcoxon p = 0.072
 (cd forecasts/frozen && shasum -a 256 -c bart_2026H1_sarima.json.sha256)       # verify the frozen Jan–Jun 2026 forecast: "OK" (run this before any rerun)
 uv run python scripts/freeze_forecast.py --created-at 2026-12-09T05:52:20Z   # rebuilds forecasts/frozen/ (overwrites both files; do not commit a rerun)
-uv run python scripts/freeze_forecast.py --score data/processed/feature_store.parquet   # score it, once 2026 months are in the store
+uv run python scripts/score_frozen_2026.py   # score it against BART's 2026 workbooks (download by hand into data/raw/bart/; hashes in data/MANIFEST.md) -> docs/frozen_2026_score.json: WAPE 4.21%, seasonal naive 12.56%
 ```
 
 The covariate experiment reads the enriched store, so run `Processing/feature_engineering.py`

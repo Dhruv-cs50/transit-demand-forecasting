@@ -2,7 +2,7 @@
 
 `bart_2026H1_sarima.json` is the forecast the deployed API serves by default (`POST /forecast`, no `as_of`):
 SARIMA (0,1,1)(0,1,1,12) fitted per station on Jan 2022 to Dec 2025, P10/P50/P90 for Jan to Jun 2026, all 50 stations.
-It was frozen on 2026-12-09, before any 2026 actual was available. The P10/P90 band is SARIMA's own band and is **not calibrated** (`metadata.interval`).
+It was frozen on 2026-12-09 from data through Dec 2025, before the 2026 workbooks entered the project (BART had published them). The P10/P90 band is SARIMA's own band and is **not calibrated** (`metadata.interval`).
 `metadata` records the commit of the forecast code, the feature store's sha256, and the Python and statsmodels versions.
 
 Verify the hash: `cd forecasts/frozen && shasum -a 256 -c bart_2026H1_sarima.json.sha256` (or `sha256sum -c`).
@@ -10,6 +10,11 @@ Reproduce the file: `uv run python scripts/freeze_forecast.py --created-at 2026-
 
 From the unzipped submission ZIP (a `git archive`, so no `.git`), the same command also rebuilds the file byte-identically: with no git history to look up, the script reuses the `code_commit` recorded in the committed file (when that file was built from the same feature store), so the rebuild still matches the shipped `.sha256`. Run the verify step above before any rerun, because a rerun overwrites both files.
 
-To score it, add BART's 2026 workbooks and rebuild the feature store (see `data/MANIFEST.md`). Then run
-`uv run python scripts/freeze_forecast.py --score data/processed/feature_store.parquet`. It checks the hash, then prints the P50 WAPE and P10–P90 coverage over the frozen station-months present in the store.
-Never regenerate the file after any 2026 month is in the store: the script refuses a store that ends after 2025-12.
+To score it, download BART's six 2026 workbooks by hand from <https://www.bart.gov/about/reports/ridership> into `data/raw/bart/` (git ignores that folder; `data/MANIFEST.md` lists their sha256), then run
+`uv run python scripts/score_frozen_2026.py`. It checks the frozen file's hash, reads the workbooks with the pipeline's own code, checks them against BART's Grand Total rows, and writes `docs/frozen_2026_score.json`. It leaves the committed `feature_store.parquet` alone (it writes `data/processed/feature_store_2026.parquet`, which git ignores). Options: `--workbooks DIR`, `--out FILE`.
+Never regenerate the frozen file after any 2026 month is in the store: `freeze_forecast.py` refuses a store that ends after 2025-12.
+
+Result (`docs/frozen_2026_score.json`, 300 station-months, Jan to Jun 2026):
+- P50 WAPE 4.21%, against 12.56% for seasonal naive (same month of 2025); SARIMA is better at 48 of 50 stations.
+- P10 to P90 coverage 94.3% (the band is not calibrated and is too wide); overall bias -2.13%.
+- Worst months are March and June, about 6.7% too low.
