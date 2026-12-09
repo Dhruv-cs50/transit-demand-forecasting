@@ -122,6 +122,26 @@ python models/baselines/benchmarks.py                # the unchanged leaderboard
 | `evaluation/outputs/covariate_experiment.csv` | `0bf4ab0ce8f3035902774045b6becc9945d3b37bf8997e51e17a210612a60a19` |
 | `evaluation/outputs/covariate_experiment_stations.csv` | `57894d4ef6a01f2f8f598f5883a2a886ecb0458328ed1dcc3403becb6296f702` |
 
+**Saved copy of the result table: [`docs/covariate_experiment.csv`](covariate_experiment.csv)**,
+sha256 `f113fbec722ee31b1e58ef78e37bbc5b6a64588dc610dc0e198df35d8076155f`. It is
+`evaluation/outputs/covariate_experiment.csv` (gitignored) from a run on 2026-12-08 on the
+committed store (`6cde32d4…`), enriched by `Processing/feature_engineering.py`
+(`feature_store_enriched.parquet` sha256 `978e6072af8ccdbe211e2053e5d085d5015a8c91ed0b09b0cecdd69dfd3b9b26`),
+in the locked environment (`uv.lock`, Python 3.14.0). It needs no workbooks and takes about half a
+minute:
+
+```bash
+uv sync
+uv run python Processing/feature_engineering.py
+uv run python models/baselines/covariate_experiment.py
+shasum -a 256 evaluation/outputs/covariate_experiment.csv   # f113fbec…
+```
+
+Every figure in the tables above is the same in that run (test: SARIMA 3.21, weather 3.79, Sharks
+3.19 with p = 0.54, both 4.12; validation 4.27 / 4.67 / 4.63 / 5.27). Its hash differs from the
+October one in the table above; the October run used a different store (`aa02436d…`) and
+environment, and no score in the tables moved.
+
 Two consecutive runs of `covariate_experiment.py` on that store wrote byte-identical CSVs. SARIMA's
 maximum-likelihood fit has no random step. Open-Meteo's archive is a reanalysis that can be revised,
 so a later re-fetch of the weather may not match these hashes byte for byte.
