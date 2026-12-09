@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 import numpy as np
 import pytest
@@ -11,6 +11,7 @@ from crowding.contract import (
     is_sunday_service,
     load_config,
     month_days,
+    other_holidays,
     require_confirmed,
     service_slot,
     wape_pct,
@@ -124,3 +125,19 @@ def test_ordinary_day_types():
     assert day_type(date(2026, 12, 5), cfg) == "saturday"
     assert day_type(date(2026, 12, 6), cfg) == "sunday_holiday"
     assert not is_sunday_service(date(2026, 12, 6), cfg)
+
+
+def test_other_holidays_agrees_with_the_single_day_check():
+    cfg = load_config()
+    first, last = date(2021, 12, 1), date(2029, 1, 31)
+    days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
+    assert other_holidays(first, last, cfg) == {d for d in days if is_other_holiday(d, cfg)}
+
+
+def test_observed_holidays_on_a_friday_are_other_holidays():
+    cfg = load_config()
+    # July 4, 2026 and January 1, 2028 are Saturdays. The second is observed in the year before.
+    for day in (date(2026, 7, 3), date(2027, 12, 31)):
+        assert is_other_holiday(day, cfg)
+        assert day in other_holidays(date(2026, 1, 1), date(2027, 12, 31), cfg)
+        assert day_type(day, cfg) == "weekday"

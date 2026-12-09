@@ -18,10 +18,12 @@ when each sprint opens.
 |---|---|---|---|---|---|
 | S12-01 | Contract, service days and configuration | implementer | — | tests pass; config matches the spec periods | done (8604f82) |
 | S12-02 | Source checks, month ends and leak-proof history | implementer | S12-01 | every bad-file test fails closed; no reads past the cutoff | done (7ed4ce2; one review fix) |
-| S12-03 | Network, paths and rider assignment | implementer | S12-01 | exact entry- and exit-hour split tests pass | in progress |
-| S12-04 | Daily station forecasts | implementer | S12-02 | weekly season; future data has no effect; `models/` unchanged | todo |
-| S12-05 | Section forecasts and the baseline | implementer | S12-03, S12-04 | riders preserved; the same network everywhere | todo |
-| S12-06 | Evaluation stages and the ship rule | implementer | S12-05 | exact 5% and 8-of-12 tests; reports cannot be overwritten | todo |
+| S12-03 | Network, paths and rider assignment | implementer | S12-01 | exact entry- and exit-hour split tests pass | done (bee8fa8; one review fix) |
+| S12-04 | Daily station forecasts | implementer | S12-02 | weekly season; future data has no effect; `models/` unchanged | done (2f5dcbf; one review fix) |
+| S12-05 | Section forecasts and the baseline | implementer | S12-03, S12-04 | riders preserved; the same network everywhere | done (d5f92d9) |
+| S12-05b | Memory, part 1: `combine_and_write` handles one yearly table at a time (Task 5 estimated 8-9 GB for `combine`; design by systems-architect, 2026-12-01) | implementer | S12-05 | matches `combine` + `write_months` for tables from `normalise`, apart from the error for no tables; `root` unchanged if an input check fails; under about 2.5 GB at 48M rows | done (854d01f; one docs-only review fix). Writing alone: 638 MB measured at 48M rows. The full path with `normalise` is estimated at 1.9-2.5 GB and not measured; Task 11 tests one real file first |
+| S12-05c | Memory, part 2: `History` keeps compact months in memory (Task 5 estimated up to 5.4 GB) | implementer | S12-05b | identical results; leak tests pass; `until` under 1.0 GB and its users under 1.8 GB at 48M rows | in progress |
+| S12-06 | Evaluation stages and the ship rule | implementer | S12-05c | exact 5% and 8-of-12 tests; reports cannot be overwritten | todo |
 | S12-07 | Labels and serving table | implementer | S12-06 | threshold boundary tests; table under 5 MB | todo |
 | S12-08 | Saved forecasts, scores and raw uploads (Task 8, part a) | implementer | S12-07 | create-only, live, completed and revised tests | todo |
 | S12-09 | Monthly job (Task 8, part b) | implementer | S12-08 | run-order, partial-run, race, dry-run and late-file tests | todo |

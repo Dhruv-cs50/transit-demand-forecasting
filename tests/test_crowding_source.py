@@ -1,15 +1,21 @@
 """Source checks and the History boundary. All ridership here is made up."""
 import copy
+import gc
 import gzip
 import hashlib
 import json
 import logging
 import shutil
+import stat
 import sys
+import tempfile
 import traceback
+import tracemalloc
+import weakref
 from datetime import date, timedelta
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 import pytest
@@ -84,6 +90,28 @@ def root(tmp_path, load):
     write_months(load(made_rows(date(2026, 8, 1), date(2026, 12, 31))), path,
                  date_meaning="calendar")
     return path
+
+
+@pytest.fixture
+def temp_folder(tmp_path, monkeypatch):
+    """Temporary folders go here, so tests can check that they are removed."""
+    path = tmp_path / "temp"
+    path.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(path))
+    return path
+
+
+def write_in_two_tables(trips, root, *, date_meaning):
+    """`combine_and_write`, with each month's rows split between two tables."""
+    return source.combine_and_write(iter([trips[::2], trips[1::2]]), root,
+                                    date_meaning=date_meaning)
+
+
+@pytest.fixture(params=["write_months", "combine_and_write"])
+def write(request, temp_folder):
+    """Run a test on both functions, and check that no temporary files are left."""
+    yield write_months if request.param == "write_months" else write_in_two_tables
+    assert not list(temp_folder.iterdir())
 
 
 @pytest.fixture
@@ -604,18 +632,25 @@ def test_second_date_meaning_is_refused_and_nothing_changes(load, root):
     assert snapshot() == before
 
 
-def test_failed_write_keeps_the_old_month_and_leaves_no_partial_file(load, root, monkeypatch):
+def test_failed_write_keeps_the_old_month_and_leaves_no_partial_file(
+        load, root, monkeypatch, write):
     def snapshot():   # meta.json may change: the month's flag is lowered first
         return {p: p.read_bytes() for p in root.rglob("*")
                 if p.is_file() and p.name != "meta.json"}
     before = snapshot()
+    real_write = pd.DataFrame.to_parquet
+    half_written = []
 
     def half_write(self, path, **kwargs):
+        if not Path(path).is_relative_to(root):   # combine_and_write's temporary files
+            return real_write(self, path, **kwargs)
+        half_written.append(Path(path).name)
         Path(path).write_bytes(b"PAR1 half a file")
         raise OSError("disk full")
     monkeypatch.setattr(pd.DataFrame, "to_parquet", half_write)
     with pytest.raises(OSError, match="disk full"):
-        write_months(november(load, bump=5), root, date_meaning="calendar")
+        write(november(load, bump=5), root, date_meaning="calendar")
+    assert len(half_written) == 1 and "2026-11.parquet" in half_written[0]
     assert snapshot() == before
 
 
@@ -639,7 +674,7 @@ def test_last_day_flags_are_stored_and_updated_one_month_at_a_time(load, root):
     ("complete", "open"), ("complete", "complete"), ("open", "open"),
 ])
 def test_failure_at_any_point_never_marks_an_open_month_complete(
-        start, end, load, tmp_path, monkeypatch):
+        start, end, load, tmp_path, monkeypatch, write):
     """Stop the run before each file replacement in turn, then check the result."""
     frames = {"open": november(load),
               "complete": load(made_rows(date(2026, 11, 1), date(2026, 12, 1), bump=1))}
@@ -662,7 +697,7 @@ def test_failure_at_any_point_never_marks_an_open_month_complete(
         with monkeypatch.context() as m:
             m.setattr(source.os, "replace", failing_replace)
             try:
-                write_months(frames[end], root, date_meaning="calendar")
+                write(frames[end], root, date_meaning="calendar")
                 finished = True
             except OSError:
                 finished = False
@@ -687,7 +722,7 @@ def test_failure_at_any_point_never_marks_an_open_month_complete(
 
 
 def test_failure_between_parquet_and_meta_leaves_the_new_month_rejected(
-        load, root, monkeypatch):
+        load, root, monkeypatch, write):
     """The parquet file is replaced, then saving its flag fails."""
     write_months(november(load), root, date_meaning="calendar")
     real_replace = source.os.replace
@@ -699,8 +734,8 @@ def test_failure_between_parquet_and_meta_leaves_the_new_month_rejected(
 
     monkeypatch.setattr(source.os, "replace", meta_fails)
     with pytest.raises(OSError, match="stopped"):
-        write_months(load(made_rows(date(2026, 11, 1), date(2026, 12, 1))), root,
-                     date_meaning="calendar")
+        write(load(made_rows(date(2026, 11, 1), date(2026, 12, 1))), root,
+              date_meaning="calendar")
     stored = pd.read_parquet(root / "trips" / "2026-11.parquet")
     assert (stored.calendar_date == pd.Timestamp("2026-12-01")).any()   # it was replaced
     with pytest.raises(SourceError, match="^open_day .*2026-11"):
@@ -708,7 +743,7 @@ def test_failure_between_parquet_and_meta_leaves_the_new_month_rejected(
 
 
 def test_complete_month_rewritten_as_open_is_rejected_if_the_run_then_fails(
-        load, root, monkeypatch):
+        load, root, monkeypatch, write):
     """Let the parquet replacement happen, then stop the run at once."""
     assert stored_flags(root)["2026-11"] is True
     real_replace = source.os.replace
@@ -720,12 +755,354 @@ def test_complete_month_rewritten_as_open_is_rejected_if_the_run_then_fails(
 
     monkeypatch.setattr(source.os, "replace", stop_after_parquet)
     with pytest.raises(OSError, match="stopped"):
-        write_months(november(load), root, date_meaning="calendar")
+        write(november(load), root, date_meaning="calendar")
     stored = pd.read_parquet(root / "trips" / "2026-11.parquet")
     assert not (stored.calendar_date == pd.Timestamp("2026-12-01")).any()   # now open
     with pytest.raises(SourceError, match="^open_day .*2026-11"):
         History.until(root, date(2026, 12, 31))
     assert History.until(root, date(2026, 11, 30)).last_full_day == date(2026, 11, 29)
+
+
+# --- combine_and_write --------------------------------------------------------
+
+
+def files_in(root):
+    """The exact bytes of every file, or None if the folder does not exist."""
+    if not root.exists():
+        return None
+    return {p.relative_to(root).as_posix(): p.read_bytes()
+            for p in root.rglob("*") if p.is_file()}
+
+
+def make_root(name, start, load, tmp_path, cfg=CFG):
+    """`new` does not exist. `existing` has September 2025 to February 2026."""
+    root = tmp_path / name
+    if start == "existing":
+        write_months(load(made_rows(date(2025, 9, 1), date(2026, 2, 28), bump=7), cfg), root,
+                     date_meaning=cfg["source_contract"]["date_meaning"])
+    return root
+
+
+# Each gets the tables for October 15 to December 31, January to February, and March 1-10.
+TABLES = {
+    "in_order": lambda a, b, c: [a, b, c],
+    "one_table": lambda a, b, c: [a],      # December 31 stays open in calendar-dated files
+    "files_and_rows_shuffled": lambda a, b, c: [
+        c, b.sample(frac=1, random_state=0), a.sample(frac=1, random_state=1)],
+    "months_split_between_tables": lambda a, b, c: [b[1::2], c, a, b[::2]],
+    "other_types": lambda a, b, c: [
+        a.astype({"origin": str, "destination": str}),
+        b.astype({"calendar_date": "datetime64[s]", "service_date": "datetime64[ns]"})],
+    "mixed_number_types": lambda a, b, c: [
+        a.astype({"riders": "int32", "service_hour": "int8"}), b, c.assign(riders=c.riders / 2)],
+    "extra_column": lambda a, b, c: [a.assign(extra=1), b],
+    "some_empty": lambda a, b, c: [b[:0], a, b, b[:0]],
+    "all_empty": lambda a, b, c: [a[:0], b[:0]],
+    "month_without_rows": lambda a, b, c: [
+        b.assign(service_date=b.service_date - timedelta(days=800))],
+}
+
+
+@pytest.mark.parametrize("start", ["new", "existing"])
+@pytest.mark.parametrize("cfg", [CFG, SERVICE_CFG], ids=["calendar", "service"])
+@pytest.mark.parametrize("tables", TABLES.values(), ids=TABLES)
+def test_combine_and_write_matches_combine_then_write_months(
+        tables, cfg, start, load, tmp_path, temp_folder, caplog):
+    meaning = cfg["source_contract"]["date_meaning"]
+    frames = tables(load(made_rows(date(2025, 10, 15), date(2025, 12, 31)), cfg),
+                    load(made_rows(date(2026, 1, 1), date(2026, 2, 28)), cfg),
+                    load(made_rows(date(2026, 3, 1), date(2026, 3, 10)), cfg))
+    for frame in frames:
+        frame.attrs = {"dropped_rows": 4}
+    before = [frame.copy() for frame in frames]
+    roots = [make_root(name, start, load, tmp_path, cfg) for name in ("a", "b")]
+    results, logs = [], []
+    with caplog.at_level(logging.INFO, logger="crowding.source"):
+        for root, run in zip(roots, [
+                lambda root: write_months(combine(frames), root, date_meaning=meaning),
+                lambda root: source.combine_and_write(iter(frames), root, date_meaning=meaning)]):
+            caplog.clear()
+            results.append(run(root))
+            logs.append(caplog.messages[:])
+
+    assert list(results[0].items()) == list(results[1].items())   # same order as well
+    assert logs[0] == logs[1]
+    old, new = [files_in(root) for root in roots]
+    assert list(old) and old["meta.json"] == new["meta.json"]
+    assert old == new   # same bytes, so the same rows, types and schema
+    for month in results[1]:
+        schema = pq.read_schema(roots[1] / "trips" / f"{month}.parquet")
+        assert schema.names == COLUMNS
+        assert json.loads(schema.metadata[b"pandas"])["attributes"] == {}
+    for frame, copied in zip(frames, before):
+        pd.testing.assert_frame_equal(frame, copied)
+        assert frame.attrs == copied.attrs
+    assert not list(temp_folder.iterdir())
+
+
+def test_combine_and_write_completes_december_31_from_the_next_table(load, tmp_path):
+    tables = [load(made_rows(date(2026, 1, 1), date(2026, 1, 31))),
+              load(made_rows(date(2025, 12, 1), date(2025, 12, 31)))]
+    info = source.combine_and_write(iter(tables), tmp_path / "root", date_meaning="calendar")
+    assert [(m, i.last_day_complete) for m, i in info.items()] == [
+        ("2025-12", True), ("2026-01", False)]
+    night = History.until(tmp_path / "root", date(2026, 1, 31)).trips(
+        date(2025, 12, 31), date(2025, 12, 31))
+    assert sorted(night.service_hour.unique()) == [3, 8, 23, 24, 26]
+
+
+# Each gets November and December 1-5. Only November is written. November 1's
+# 12-3 AM rows belong to October, which has no source dates here.
+DUPLICATES = {
+    "in_a_written_month": (lambda nov, dec: [nov, dec, nov[10:13]], 3),
+    "triples": (lambda nov, dec: [nov[10:13], nov, nov[10:13], dec], 6),
+    "in_one_table": (lambda nov, dec: [nov, pd.concat([dec, dec[-2:]])], 2),
+    "only_in_a_partial_month": (lambda nov, dec: [nov, dec, dec[-2:]], 2),
+    "only_in_a_month_without_source_dates": (lambda nov, dec: [nov, nov[:4]], 4),
+    "in_several_months": (lambda nov, dec: [nov, dec, nov, dec], 350),
+}
+
+
+@pytest.mark.parametrize("start", ["new", "existing"])
+@pytest.mark.parametrize("tables,total", DUPLICATES.values(), ids=DUPLICATES)
+def test_combine_and_write_finds_duplicates_before_changing_root(
+        tables, total, start, load, tmp_path, temp_folder):
+    frames = tables(load(odd_rows(date(2026, 11, 1), date(2026, 11, 30))),
+                    load(odd_rows(date(2026, 12, 1), date(2026, 12, 5))))
+    root = make_root("root", start, load, tmp_path)
+    before = files_in(root)
+    with pytest.raises(SourceError, match=f"^duplicate across files: {total} rows ") as expected:
+        combine(frames)
+    with pytest.raises(SourceError) as caught:
+        source.combine_and_write(iter(frames), root, date_meaning="calendar")
+    assert str(caught.value) == str(expected.value)
+    assert_no_raw_value(caught.value, ODD_NUMBER)
+    assert files_in(root) == before
+    assert not list(temp_folder.iterdir())
+
+
+def test_combine_and_write_allows_shared_dates_without_duplicates(load, tmp_path):
+    frames = [load(made_rows(date(2026, 11, 1), date(2026, 12, 1), hours=(3, 8))),
+              load(made_rows(date(2026, 11, 10), date(2026, 11, 30), hours=(0, 2, 23)))]
+    old = write_months(combine(frames), tmp_path / "a", date_meaning="calendar")
+    new = source.combine_and_write(iter(frames), tmp_path / "b", date_meaning="calendar")
+    assert list(new) == ["2026-11"] and new == old
+    assert files_in(tmp_path / "a") == files_in(tmp_path / "b")
+
+
+BAD_TABLES = {
+    "station": (SourceError, "^station 1 unknown origin codes$"),
+    "missing_column": (KeyError, "riders"),
+    "missing_date": (ValueError, "NaT"),
+    "impossible_date": (NotImplementedError, "Timestamps"),
+    "normalise": (SourceError, "^station .*first at data row 8$"),
+    "normalise_not_utf8": (SourceError, "^unreadable "),
+    "interrupt": (KeyboardInterrupt, None),
+}
+
+
+@pytest.mark.parametrize("start", ["new", "existing"])
+@pytest.mark.parametrize("bad", BAD_TABLES)
+def test_bad_later_file_leaves_root_unchanged(bad, start, load, tmp_path, temp_folder):
+    root = make_root("root", start, load, tmp_path)
+    before = files_in(root)
+    good = load(odd_rows(date(2026, 11, 1), date(2026, 11, 30)))
+    later = load(odd_rows(date(2026, 12, 1), date(2026, 12, 31)))
+    saved, raised = [], []
+
+    def bad_table():
+        if bad == "station":
+            frame = later.astype({"origin": str})
+            frame.loc[3, "origin"] = ODD_CODE
+            return frame
+        if bad == "missing_column":
+            return later.drop(columns="riders")
+        if bad == "missing_date":
+            return later.assign(calendar_date=later.calendar_date.where(later.index != 9))
+        if bad == "impossible_date":
+            return later.assign(calendar_date=np.datetime64("20000-01-01", "us"))
+        if bad == "normalise":
+            return load(with_value(2, ODD_CODE))
+        if bad == "normalise_not_utf8":
+            raw = tmp_path / "bad.csv"
+            raw.write_bytes(f"{ODD_CODE},{ODD_NUMBER},".encode() + b"\xff,MONT,3\n")
+            return normalise(raw, CFG, as_of=date(2026, 12, 1))
+        raise KeyboardInterrupt
+
+    def tables():
+        yield good
+        saved.extend(temp_folder.rglob("*.parquet"))
+        try:
+            yield bad_table()
+        except BaseException as e:
+            raised.append(e)
+            raise
+
+    error, message = BAD_TABLES[bad]
+    with pytest.raises(error, match=message) as caught:
+        source.combine_and_write(tables(), root, date_meaning="calendar")
+    assert saved   # there were temporary files to remove
+    assert not list(temp_folder.iterdir())
+    assert files_in(root) == before
+    # Errors from the caller come through as they are.
+    assert [e for e in raised if not isinstance(e, GeneratorExit)] == (
+        [caught.value] if bad.startswith("normalise") or bad == "interrupt" else [])
+    if error is SourceError:
+        assert_no_raw_value(caught.value, ODD_CODE, ODD_NUMBER)
+        assert caught.value.__cause__ is None and caught.value.__context__ is None
+
+
+def test_no_tables_is_an_error_and_leaves_root_unchanged(load, tmp_path, temp_folder):
+    for start in ("new", "existing"):
+        root = make_root(start, start, load, tmp_path)
+        before = files_in(root)
+        with pytest.raises(ValueError, match="at least one table"):
+            source.combine_and_write(iter([]), root, date_meaning="calendar")
+        assert files_in(root) == before
+    assert not list(temp_folder.iterdir())
+
+
+def test_settings_are_checked_before_the_first_table_is_requested(root, tmp_path):
+    def tables():
+        raise AssertionError("a table was requested")
+        yield
+
+    with pytest.raises(ValueError, match="date_meaning: 'local'"):
+        source.combine_and_write(tables(), tmp_path / "new", date_meaning="local")
+    assert not (tmp_path / "new").exists()
+    before = files_in(root)
+    with pytest.raises(SourceError, match="^meta .*calendar-dated months, not service$"):
+        source.combine_and_write(tables(), root, date_meaning="service")
+    assert files_in(root) == before
+    (root / "meta.json").write_text("{")
+    with pytest.raises(SourceError, match="^meta .* is not valid$"):
+        source.combine_and_write(tables(), root, date_meaning="calendar")
+
+
+def test_flags_changed_while_tables_are_read_are_kept(load, root):
+    """Using flags read at the start would mark November complete again."""
+    august = load(made_rows(date(2026, 8, 1), date(2026, 8, 31)))
+
+    def tables():
+        write_months(november(load), root, date_meaning="calendar")   # now open
+        yield august
+
+    assert stored_flags(root)["2026-11"] is True
+    source.combine_and_write(tables(), root, date_meaning="calendar")
+    assert stored_flags(root)["2026-11"] is False
+
+
+def test_temporary_files_are_private_and_removed_month_by_month(
+        load, tmp_path, temp_folder, monkeypatch):
+    root = tmp_path / "root"
+    frames = [load(made_rows(date(2026, 9, 1), date(2026, 10, 31))),
+              load(made_rows(date(2026, 11, 1), date(2026, 11, 30)))]
+    modes, during = [], {}
+
+    def temp_files():
+        return sorted("/".join(p.parts[-2:]) for p in temp_folder.rglob("*.parquet"))
+
+    def tables():
+        yield frames[0]
+        modes.extend(stat.S_IMODE(p.stat().st_mode) for p in temp_folder.iterdir())
+        during["reading"] = temp_files()
+        yield frames[1]
+
+    real_replace = source.os.replace
+
+    def recording_replace(src, dst):
+        real_replace(src, dst)
+        if Path(dst).suffix == ".parquet":
+            during[Path(dst).stem] = temp_files()
+
+    monkeypatch.setattr(source.os, "replace", recording_replace)
+    source.combine_and_write(tables(), root, date_meaning="calendar")
+    assert modes == [0o700]
+    november_parts = ["2026-11/1.parquet"]
+    october_parts = ["2026-10/0.parquet", "2026-10/1.parquet"]   # October 31 is in both tables
+    other = ["2026-08/0.parquet"]                                # never written
+    assert during == {
+        "reading": ["2026-08/0.parquet", "2026-09/0.parquet", "2026-10/0.parquet"],
+        "2026-09": other + ["2026-09/0.parquet"] + october_parts + november_parts,
+        "2026-10": other + october_parts + november_parts,
+        "2026-11": other + november_parts,
+    }
+    assert not list(temp_folder.iterdir())
+
+
+@pytest.mark.parametrize("error", [OSError("disk full"), KeyboardInterrupt()],
+                         ids=["disk_full", "interrupt"])
+@pytest.mark.parametrize("start", ["new", "existing"])
+def test_failed_temporary_write_leaves_root_unchanged(
+        start, error, load, tmp_path, temp_folder, monkeypatch):
+    root = make_root("root", start, load, tmp_path)
+    before = files_in(root)
+    half_written = []
+
+    def half_write(self, path, **kwargs):
+        half_written.append(Path(path))
+        Path(path).write_bytes(b"PAR1 half a file")
+        raise error
+
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", half_write)
+    with pytest.raises(type(error)):
+        source.combine_and_write(iter([november(load)]), root, date_meaning="calendar")
+    assert len(half_written) == 1 and half_written[0].is_relative_to(temp_folder)
+    assert files_in(root) == before
+    assert not list(temp_folder.iterdir())
+
+
+def test_interrupt_while_writing_months_removes_temporary_files(
+        load, tmp_path, temp_folder, monkeypatch):
+    def interrupt(src, dst):
+        assert list(temp_folder.iterdir())
+        raise KeyboardInterrupt
+    monkeypatch.setattr(source.os, "replace", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        source.combine_and_write(iter([november(load)]), tmp_path / "root",
+                                 date_meaning="calendar")
+    assert not list(temp_folder.iterdir())
+
+
+def test_each_table_is_freed_before_the_next_is_requested(tmp_path, temp_folder):
+    """A leftover view of a table would keep its NumPy arrays but not the table itself."""
+    codes = np.tile(np.arange(50, dtype="int8"), 50 * 20)
+    slots = pd.DataFrame({
+        "origin": pd.Categorical.from_codes(np.sort(codes[:50 * 50]).repeat(20),
+                                            dtype=source.STATION_DTYPE),
+        "destination": pd.Categorical.from_codes(codes, dtype=source.STATION_DTYPE),
+        "service_hour": np.arange(50 * 50 * 20) % 1000 // 50 + 3})
+    refs, alive, used = [], [], []
+
+    def numpy_bytes():
+        wanted = tracemalloc.DomainFilter(True, np.lib.tracemalloc_domain)
+        return sum(t.size for t in tracemalloc.take_snapshot().filter_traces([wanted]).traces)
+
+    def make(day):
+        frame = slots.assign(calendar_date=pd.Timestamp(2026, 11, day).as_unit("us"),
+                             service_date=pd.Timestamp(2026, 11, day).as_unit("us"),
+                             riders=np.arange(len(slots)))[COLUMNS]
+        refs.append(weakref.ref(frame))
+        return frame
+
+    def tables():
+        used.append(numpy_bytes())
+        for day in (1, 2, 3):
+            yield make(day)
+            alive.append(refs[-1]() is not None)
+            used.append(numpy_bytes())
+
+    size = int(make(1).memory_usage(index=False).sum())
+    refs.clear()
+    gc.disable()   # a table that is only freed by garbage collection could stay too long
+    tracemalloc.start()
+    try:
+        source.combine_and_write(tables(), tmp_path / "root", date_meaning="service")
+    finally:
+        tracemalloc.stop()
+        gc.enable()
+    assert size > 1_500_000 and alive == [False, False, False]
+    assert max(used) - used[0] < size / 20
 
 
 # --- station_days ------------------------------------------------------------
@@ -925,6 +1302,15 @@ def test_meta_without_flags_is_refused_for_earlier_months(root):
 def test_first_day_cutoff_has_no_full_days(root):
     h = History.until(root, date(2026, 8, 1))
     assert everything(h).empty and h.station_days().empty
+
+
+def test_first_day_is_the_first_stored_day_and_is_read_only(root):
+    h = History.until(root, date(2026, 10, 31))
+    assert type(h.first_day) is date and h.first_day == date(2026, 8, 1)
+    assert h.station_days().service_date.min() == pd.Timestamp(h.first_day)
+    with pytest.raises(AttributeError):
+        h.first_day = date(2026, 9, 1)
+    assert h.first_day == date(2026, 8, 1)
 
 
 def test_complete_weeks_end_by_the_last_full_day(root):

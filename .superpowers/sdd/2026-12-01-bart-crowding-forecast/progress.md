@@ -96,3 +96,85 @@ Task 3: minor (deferred): the builder has no 1,440-minute limit, so load_network
 - CHECKPOINT 2026-12-01 04:52 PST: 5-hour limit at 96% (resets 14:20 UTC / 06:20 PST), weekly 31%, context 57%. PAUSED: no agents running. A background timer restarts work just after 14:22 UTC.
 - Exact next step: send the scoped re-review (sonnet, re-review-prompt.md) of Task 3 fix round 1, using review-4e6e1e3..bee8fa8.diff and the two findings above. If it's clean, log the round, mark S12-03 done on the board, then dispatch Task 4 (opus). Check usage first.
   Pass on to Task 4: compute the is_other_holiday flags once per date (about 4.5 ms per call), not once per station.
+- RESUMED 2026-12-01 06:22 PST from wip/feature-bart-crowding-20261201T121929Z (5-hour limit at 2%). Scoped re-review of Task 3 round 1 sent (sonnet).
+Task 3: fix round 1/5 (2 addressed, 0 open; commits 4e6e1e3..bee8fa8; re-review a565561ba49be3cfb clean)
+Task 3: minor (deferred): a tiny loss within the rounding allowance can make unassigned negative instead of positive (documented; never rounded to 0)
+Task 3: complete (commits 4f74eb0..bee8fa8, review clean)
+- Ruling R26: candidates order = SARIMA (order outer, fourier_k inner), then Prophet by yearly_order. — matches the config's tie-break order — low cost.
+- Ruling R27: a station with no riders in its whole fit history gets a forecast of 0, plus a recorded warning. An exog column that never changes in training is left out of the fit and the forecast, also with a warning. — a zero-variance series can't be fitted, and a flag never seen in training has no estimate — low cost; real stations have riders.
+- Ruling R28: any exception while fitting or predicting becomes FitFailed(station). It must survive pickling between worker processes. — the plan says candidates with failed fits are out — low cost.
+- Ruling R29: comparable days exclude every holiday (both flags). An other_holiday target uses its normal weekday. Fewer than n comparable days raises ValueError. comparable_days(history, day, n, cfg) is public, so Task 5 can reuse it. — one shared baseline rule — low cost.
+- Ruling R30: Task 4 may edit contract.py and its tests only to add other_holidays(start, end, cfg) -> set[date], which is_other_holiday reuses, and to add the M1 tests. This closes Task 1 minors M1 and M2. — a per-day lookup would add about 10 minutes to the benchmark — low cost.
+- Ruling R31: prediction days must be after last_full_day (otherwise ValueError), with no duplicates. Fourier terms use a fixed epoch and 365.25 days. Prophet gets a fixed seed. — repeatable runs — low cost.
+- Task 4: dispatched (opus), BASE ee6e5c5
+- Task 4: implementer (ae6c118bf43d561d0) DONE_WITH_CONCERNS at 129e698 (63 new tests; 1005 passed, 2 skipped, 38 warnings; new tests about 52 s). Estimated time for 3,600 fits: 27-42 min with 4 workers, 22-32 min with 8. No convergence warnings on made-up data. Handling, before review:
+  - Ruling R32 (replaces part of R28): FitFailed gives the station and the original exception's type only, with no library message and nothing in __cause__ or __context__. — my dispatch asked for the message and for no ridership values, and library text can't guarantee both. The privacy rule wins — cost: less detail when debugging; a local rerun shows it.
+  - Ruling R33: add a public read-only `History.first_day` property (source.py plus a test) and use it instead of `_first_day`. — no private access across modules — low cost.
+  - Pass on to Task 6: BrokenProcessPool means the whole run failed, not that a candidate failed.
+  - Open: exact 1-vs-4-worker matches are untested on Linux. Check the GitHub CI result for Task 4.
+- Task 4: pre-review fixes R32 and R33 done at 495d57d (240 focused tests pass with -W error; 1009 passed, 2 skipped, 38 warnings). RED showed FitFailed could contain a ridership value. Captured warnings now keep only their type. GitHub CI passed on 129e698 (Linux), including the exact 1-vs-4-worker test. CI for 495d57d is still to check.
+  Review next on ee6e5c5..495d57d (opus). Usage: 5-hour 9%, weekly 33%, context 59%.
+  Pass on to Tasks 6 and 8b: an import error for Prophet or cmdstanpy is raised as is and means a broken install, not a failed candidate. Don't log it with a traceback, because it may include paths.
+- Task 4 review (a97f8c0ea6f17ec80): quality Approved. Spec ❌ for two small departures, with no wrong results or leaks found:
+  - S1 (M1): comparable_days does the other_holidays lookup once per target day (stations.py:365, 378), not once per date.
+  - S2 (M2): more tests use fake models than the two allowed exceptions. Ruling R34: tests :405 and :417 must use real fits (the zero-rider results for both models, and one real sparse-station fit). The other fakes (:203, 298, 308, 385, 462) are accepted, because they need exact inputs or a forced result that real fits can't give reliably. — each one checks our own logic, not the libraries — low cost.
+  - Checked concentrate_scale=True: it's the same SARIMA model with the variance solved directly. Differences (up to 0.54%, for (0,1,1) specs) come from where the search stops. Fine.
+  - ⚠️ CI for 495d57d was in progress; check it. Worker-count matches over the full history on Linux -> Task 13 parity check. The real benchmark runs on this Mac.
+  - ⚠️ extreme but finite forecasts (189,046 riders/day for a station with two riders, both on the last full day): real stations aren't like that, and bad forecasts lower a candidate's score. Tasks 6 and 8b: report the largest station-day forecast compared with that station's history. 8b's network-total check stays.
+  - Fix round 1 sent to ae6c118bf43d561d0, FIX_BASE 495d57d.
+Task 4: minor (deferred): no test compares captured warnings across worker counts (stations tests :253)
+Task 4: minor (deferred): unreachable Prophet line-search branch and its fake test case (stations.py:226-227, tests :484)
+Task 4: minor (deferred): the concentrate_scale comment overstates the speed-up; say 1/3 to 1/2 of the time, and mention the forecast difference of up to 0.54% (stations.py:210-211)
+Task 4: minor (deferred): misleading name `open_day` in test_crowding_stations.py:740
+- Task 4 fix round 1: implementer done at 2f5dcbf (67 station tests pass with -W error). Scoped re-review next on 495d57d..2f5dcbf (sonnet).
+Task 4: fix round 1/5 (2 addressed, 0 open; commits 495d57d..2f5dcbf; re-review ac275cc5084e15ebb clean). CI passed on 495d57d (Linux).
+Task 4: minor (deferred): the one-rider test needs a forecast above 0 on at least one day, checked on macOS only -> check CI for 2f5dcbf
+Task 4: complete (commits ee6e5c5..2f5dcbf, review clean)
+- Ruling R35: stations.py gets a public comparable_days_for(history, days, n, cfg) -> dict[date, list[date]], which both baselines use (one holiday lookup per call). Task 5 may edit stations.py and its tests only for this. — DRY and the once-per-date rule — low cost.
+- Ruling R36: "same network.sha256" test: perfect station totals and that day's own shares must give exactly the reconstructed actuals. Swapping in a second network must change the forecast, baseline and actuals in the same way. No function may load a network itself. — results carry no hash until Tasks 6 and 8 record it — low cost.
+- Ruling R37: shares cover stations with riders since history_start. One of those with no riders in the chosen weeks raises NoShares. A station with no riders ever has no share rows, and split raises NoShares only if it's given positive riders for it. — real stations all have riders, and zero forecasts need no split — low cost.
+- Ruling R38: sections.py raises UnassignedRiders if abs(unassigned) > 1e-9 * max(1, input riders). With whole riders it must be exactly 0. — the pass-on from Task 3 — low cost.
+- Ruling R39: split's output has the Task 2 trip columns, with calendar_date = service_date + 1 day for hours of 24 or more, and float riders. Same-station shares are kept, and assign counts them. — low cost.
+- Task 5: dispatched (opus), BASE 62ced35
+- RISK R-MEM (found by the controller before Task 5): this Mac has 8 GB RAM. History.until holds every trip row up to the cutoff (about 48M for 2022-01..2026-10), concat briefly needs about twice that, and `combine` checks for duplicates across all years at once. Task 5 measures a made-up year of 10M rows. If projected peaks for the full data go over about 4 GB, add a story before Task 6 to reduce History's memory use and process the years separately in combine/write_months. The public interface and leak rules stay the same. Don't leave this until Task 11.
+- Task 5: implementer (aab3f23dc8eaec9c4) DONE_WITH_CONCERNS at d5f92d9 (102 new tests; 1114 passed, 2 skipped, 38 warnings; 38/38 deliberate mistakes caught). Review next on 62ced35..d5f92d9 (opus).
+  - R-MEM confirmed (estimates for 48M rows, scaled up from smaller runs): combine about 8-9 GB; History.until + station_days about 5.4 GB; + baseline_sections about 4.7 GB; + shares about 4.2 GB; History.until alone about 3.8 GB; normalise under 4 GB (1.85 GB measured for one 10M-row file). The Mac also had about 9.4 of 10 GB of swap in use. A memory story goes before Task 6, after Task 5's review.
+  - Ruling R40: accept shares' extra ValueError when its weeks start before history_start. — without it, shares would use data the design leaves out — no cost.
+  - shares rereads the history on each call (about 10 s at 48M rows, unmeasured; about 12 min for 72 calls). Cover this in the memory story.
+- Task 5 review (a3f5516accc69475b): spec ✅, quality Approved. No Critical or Important findings.
+  - ⚠️ NoPath risk from alpha or fallback shares on the real network: covered by Task 11, which must already find a connected path for every pair of different stations on every day type (or stop). Not a gap.
+  - ⚠️ history_start fairness: pass on to Tasks 6 and 8b. Raise an error if history.first_day is before history_start; otherwise only the baselines could use the earlier days.
+  - ⚠️ reported runs: the controller gate re-runs them at the end of the sprint.
+Task 5: minor (deferred): split skips the total check for share rows with a missing or unknown day_type (sections.py:212, 219-221)
+Task 5: minor (deferred): a huge finite alpha (1e308) overflows and gives an empty shares table (sections.py:94, 110-111)
+Task 5: minor (deferred): split's documented sort order isn't tested across origins (test_crowding_sections.py:360-384)
+Task 5: complete (commits 62ced35..d5f92d9, review clean). CI passed on 62ced35 (Linux), including the one-rider test.
+- Ruling R41: add story S12-05b, a memory fix before Task 6, because of R-MEM. The architect (a6b92cba9a0b9553e) is designing it now. — the full data wouldn't fit on this 8 GB Mac — cost: one or two more stories before Task 6, about a day at most.
+- S12-05b design (a6b92cba9a0b9553e) is approved and saved in memory-design.md. Estimated peaks at 48M rows: writing about 1.9-2.4 GB; History steps 0.7-1.3 GB (neither measured at full size). Split into two stories, done in order: S12-05b (writing), then S12-05c (History).
+- Ruling R42: use the architect's picks: temporary monthly files for writing, and packed months in memory for History. — it's the smallest change, keeps History's no-path leak rule exactly, and doesn't need a hash check on every read — cost: History grows about 60-70 MB a year.
+- Ruling R43: rules for measuring at pressure level 2 are in memory-design.md. This Mac was at level 2 earlier, so waiting only for level 1 could block measuring indefinitely. — keep the user's Mac safe without stalling — cost: some large runs may stay unmeasured until there's free memory.
+- Pass on to Task 6: keep at most two History objects across all processes (forecast and actuals); read actuals month by month; never call trips() over the whole history; measure main + worker memory, including CmdStan, and choose 4 or 8 workers from that (architect's estimate with History and shares: about 29-41 min with 8, 34-51 min with 4).
+- Pass on to Tasks 8b, 11 and 12: use combine_and_write, never `combine`, on the full data. Pass on to Task 13: in Cloud Run, temporary files may use memory, so measure them.
+- S12-05b: dispatched (opus), BASE 4f17969
+- S12-05b: implementer (a4d12b0e8e070a7d3) DONE_WITH_CONCERNS at af1f66c (87 new tests; 1201 passed, 2 skipped, 38 warnings; old functions identical in 138/138 cases; combine_and_write in 136, and in the other 2 only the old path creates root). Review next on 4f17969..af1f66c (opus).
+  - Measured: writing only, 48.18M rows: 638 MB peak, nearly flat (was an estimated 8-9 GB), with 59.6 MB of temporary disk. Largest completed run: 866 MB (3 real-path files, 9.09M rows). The full real path (normalise + write) wasn't measured: estimated 1.9-2.5 GB, mostly normalise (1.85 GB per 10M-row file). The 2.5 GB target isn't confirmed.
+  - Ruling R44: don't change normalise now. Task 11 runs the first real yearly file alone under the watcher, before any others. If its footprint goes over 2.3 GB, add a story to reduce normalise's memory use first (ideas are in the architect's notes). — the writing problem is fixed, and real file sizes are unknown — cost: maybe a short delay in Task 11.
+  - Ruling R45: accept the rider-text differences (ArrowInvalid, sometimes quoting a raw value), because normalise can't produce that input. Log the raw-value text as a deferred minor. — unreachable from real files — low cost.
+  - Measuring incident (agent's own report): after a pressure stop (level 1 to 2), a loop started a 508 MB run. No harm: swap didn't grow and the level stayed at 2. The watcher now enforces a 2-minute wait. Tell the user.
+Task 5b: minor (deferred): pyarrow errors for non-numeric riders (can't come from normalise) can include raw values, in the old and new paths
+Task 5b: minor (deferred): SIGKILL can leave private temporary files behind (inside root only if the system temp folder is)
+- S12-05b review (a39d58ea40697fe7c): spec ❌ 1 (plan-mandated), quality Needs fixes. No differences found for normalise output. Crash safety, checks and freeing are OK.
+  - Important 1 (plan-mandated): "any input" isn't met for object-type riders (None, mixed numbers, Decimal), missing hours, or hours >= 32.
+  - Ruling R46: limit the promise to `normalise` output (and tables with the same types and valid hours). Fix the docstring (449), the comment (478), memory-design.md and the report; don't change the logic. — normalise makes riders int64 and hours 3-26, and real files go through it. Extra checks would add memory use or change results — cost: none for real data; a future caller that skips normalise is warned by the docstring.
+  - Leftover folders in the system temp folder (3, with one 8 KB file of made-up data each): the implementer must confirm they're theirs, then delete them by exact path.
+  - Fix round 1 sent to a4d12b0e8e070a7d3, FIX_BASE af1f66c.
+Task 5b: minor (deferred): three tests don't use temp_folder (843, 884, 982)
+Task 5b: minor (deferred): rmtree(ignore_errors=True) hides real deletion failures (source.py:488)
+Task 5b: minor (deferred): the impossible-year test matches only "Timestamps" (897)
+Task 5b: minor (deferred): add a docstring note that temporary files could be inside root if the system temp folder is (460)
+- S12-05b fix round 1: implementer done at 854d01f (docs only; 247 source tests pass; the 3 leftover folders were confirmed as its own and deleted). Scoped re-review next on af1f66c..854d01f (sonnet).
+Task 5b: fix round 1/5 (1 addressed, 0 open; commits af1f66c..854d01f; re-review a4d2644eb4cebd790 clean). CI passed on af1f66c.
+Task 5b: complete (commits 4f17969..854d01f, review clean). The unlimited promise in source.py:7's header goes to 5c, which edits that file.
+- S12-05c: dispatched (opus), BASE f63fdcc
+- 2026-12-08 18:07 PST: the S12-05c implementer (ab95aae9dca7432b0) stopped when the earlier session ended. It left no commits, working-tree changes or report. Restart S12-05c from scratch with the same dispatch, from BASE f63fdcc. Part A is handed off to its own session, because the user moved this one to course assignments.
+- Next steps: S12-05c (memory-design.md "S12-05c"), review, then Tasks 6, 7, 8a, 8b, then the final branch review. Gated work (Tasks 9-16) stays gated.

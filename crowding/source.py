@@ -3,6 +3,9 @@
 The raw format is an assumption (configs/crowding.yaml, source_contract).
 Raw file -> `normalise` -> `combine` -> `write_months` -> `History`.
 
+For the full data, use `combine_and_write` instead of `combine` and `write_months`.
+It gives the same results but holds only one yearly table at a time.
+
 Model code must read ridership only through `History`.
 
 Trip frames have TRIP_COLUMNS. Dates are midnight datetime64[us]. Stations are
@@ -16,8 +19,10 @@ import json
 import logging
 import os
 import re
+import shutil
+import tempfile
 import zlib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -223,7 +228,7 @@ def _check_dates(source_dates: pd.Series, name: str, as_of: date) -> None:
                           f"and {last.date()}, first {missing[0].date()}")
 
 
-def _check_duplicates(trips: pd.DataFrame, name: str) -> None:
+def _count_duplicates(trips: pd.DataFrame) -> int:
     # (service date, service hour) and the source's (date, hour) match one to one,
     # so this also finds repeated source keys. One integer per row keeps it small.
     n = len(STATION_DTYPE.categories)
@@ -231,7 +236,10 @@ def _check_duplicates(trips: pd.DataFrame, name: str) -> None:
     key = key * 32 + trips["service_hour"].to_numpy()
     key = key * n + trips["origin"].cat.codes.to_numpy()
     key = key * n + trips["destination"].cat.codes.to_numpy()
-    repeats = int(pd.Series(key).duplicated().sum())
+    return int(pd.Series(key).duplicated().sum())
+
+
+def _check_duplicates(repeats: int, name: str) -> None:
     if repeats:
         raise SourceError(f"duplicate {name}: {repeats} rows repeat an earlier "
                           "(date, hour, origin, destination)")
@@ -259,7 +267,7 @@ def normalise(raw: Path, cfg: dict, as_of: date) -> pd.DataFrame:
     _check_dates(rows["date"], raw.name, as_of)
     trips = _add_service_slots(rows, date_meaning)
     del rows
-    _check_duplicates(trips, raw.name)
+    _check_duplicates(_count_duplicates(trips), raw.name)
 
     early = trips["service_date"] < pd.Timestamp(cfg["history_start"])
     dropped = {"dropped_rows": int(early.sum()),
@@ -287,11 +295,13 @@ def _with_trip_types(trips: pd.DataFrame) -> pd.DataFrame:
 def combine(frames: list[pd.DataFrame]) -> pd.DataFrame:
     """Join the yearly files. Do this before `write_months`.
 
+    This holds every table at once, so use `combine_and_write` for the full data.
+
     December 31's 12-3 AM trips are in the next year's calendar-dated file. The
     per-file drop counts are not carried over.
     """
     trips = pd.concat([_with_trip_types(f) for f in frames], ignore_index=True)
-    _check_duplicates(trips, "across files")
+    _check_duplicates(_count_duplicates(trips), "across files")
     return trips
 
 
@@ -346,39 +356,50 @@ def _month_info(rows: pd.DataFrame, last_day: date, last_day_complete: bool) -> 
     return MonthInfo(digest.hexdigest(), body, last_day_complete)
 
 
-def write_months(trips: pd.DataFrame, root: Path, *,
-                 date_meaning: DateMeaning) -> dict[str, MonthInfo]:
-    """Write `trips/YYYY-MM.parquet` for each service month whose source dates are all present.
-
-    Returns only the months written. Never deletes a month. Each file is replaced in
-    one step, so a failed write leaves the old version in place.
-
-    meta.json keeps each month's `last_day_complete`. A flag becomes false before its
-    month file is replaced, and true only afterwards. If a run fails at any point, a
-    true flag still means that the month file on disk is complete.
-    """
-    root = Path(root)
+def _check_meta(root: Path, date_meaning: DateMeaning) -> dict | None:
+    """Return `_read_meta(root)`, after checking that it has the same date meaning."""
     _check_meaning(date_meaning)
     meta = _read_meta(root)
     if meta and meta["date_meaning"] != date_meaning:
         raise SourceError(f"meta {root} holds {meta['date_meaning']}-dated months, "
                           f"not {date_meaning}")
-    trips = _with_trip_types(trips)
+    return meta
+
+
+def _source_dates(trips: pd.DataFrame, date_meaning: DateMeaning) -> pd.Series:
+    """The different dates in the source's own date column."""
+    return trips["calendar_date" if date_meaning == "calendar" else "service_date"
+                 ].drop_duplicates()
+
+
+def _days_and_months(source_dates: Iterable[pd.Timestamp]) -> tuple[set[date], list[str]]:
+    days = {stamp.date() for stamp in source_dates}
+    return days, sorted({f"{day:%Y-%m}" for day in days})
+
+
+def _write_each_month(root: Path, meta: dict | None, date_meaning: DateMeaning,
+                      source_dates: Iterable[pd.Timestamp],
+                      trips_for: Callable[[str], pd.DataFrame],
+                      ) -> Iterator[tuple[str, MonthInfo]]:
+    """Write each month whose source dates are all present. Yield it once it's written.
+
+    Check every input first, because this changes `root`. `trips_for(month)` returns
+    checked trips. It must include all of that month's rows, and can include others.
+    """
     if meta is None:
         # Written first, so months never exist without their date meaning.
         meta = {"date_meaning": date_meaning, "last_day_complete": {}}
         _write_meta(root, meta)
     flags = meta["last_day_complete"]
 
-    source_dates = trips["calendar_date" if date_meaning == "calendar" else "service_date"]
-    present = {stamp.date() for stamp in source_dates.drop_duplicates()}
-    written = {}
-    for month in sorted({f"{day:%Y-%m}" for day in present}):
+    present, months = _days_and_months(source_dates)
+    for month in months:
         days = month_days(month)
         if not present.issuperset(days):
             log.info("%s not written: %d of its dates are missing", month,
                      len(set(days) - present))
             continue
+        trips = trips_for(month)
         in_month = trips["service_date"].between(pd.Timestamp(days[0]), pd.Timestamp(days[-1]))
         rows = trips[in_month].sort_values(
             ["service_date", "service_hour", "origin", "destination"])
@@ -392,7 +413,82 @@ def write_months(trips: pd.DataFrame, root: Path, *,
         if complete:
             flags[month] = True
             _write_meta(root, meta)
-        written[month] = info
+        yield month, info
+
+
+def write_months(trips: pd.DataFrame, root: Path, *,
+                 date_meaning: DateMeaning) -> dict[str, MonthInfo]:
+    """Write `trips/YYYY-MM.parquet` for each service month whose source dates are all present.
+
+    Returns only the months written. Never deletes a month. Each file is replaced in
+    one step, so a failed write leaves the old version in place.
+
+    meta.json keeps each month's `last_day_complete`. A flag becomes false before its
+    month file is replaced, and true only afterwards. If a run fails at any point, a
+    true flag still means that the month file on disk is complete.
+    """
+    root = Path(root)
+    meta = _check_meta(root, date_meaning)
+    trips = _with_trip_types(trips)
+    return dict(_write_each_month(root, meta, date_meaning, _source_dates(trips, date_meaning),
+                                  lambda month: trips))
+
+
+def _save_by_month(trips: pd.DataFrame, folder: Path, name: str) -> None:
+    """Save the rows as `<folder>/<service month>/<name>.parquet`."""
+    # Integers, so rows without a date form a group too. Their month is "NaT".
+    months = trips["service_date"].to_numpy().astype("datetime64[M]").astype("int64")
+    for month in pd.unique(months):
+        path = folder / str(np.datetime64(int(month), "M")) / f"{name}.parquet"
+        path.parent.mkdir(exist_ok=True)
+        trips[months == month].to_parquet(path, index=False)
+
+
+def combine_and_write(frames: Iterable[pd.DataFrame], root: Path, *,
+                      date_meaning: DateMeaning) -> dict[str, MonthInfo]:
+    """For tables from `normalise`, same as `combine` then `write_months`, one at a time.
+
+    Those tables have integer riders, and service hours 3-26 with none missing. Other
+    tables may give different results, and this does not check for that.
+
+    Pass a generator that doesn't keep its tables. Rows wait on disk, by service month,
+    in a private temporary folder. It is removed at the end, even after an error.
+
+    `root` changes only after every table has been checked. No tables is a ValueError.
+    """
+    root = Path(root)
+    _check_meta(root, date_meaning)   # fail before the slow part
+    source_dates: set[pd.Timestamp] = set()
+    empty = []   # a 0-row copy of each table, so each month gets the types `combine` would give
+    with tempfile.TemporaryDirectory(prefix="crowding-") as tmp:
+        folder = Path(tmp)
+
+        def trips_for(month: str) -> pd.DataFrame:
+            parts = [_with_trip_types(pd.read_parquet(path))
+                     for path in sorted((folder / month).glob("*.parquet"))]
+            return pd.concat(empty + parts, ignore_index=True)
+
+        # `enumerate` and `zip` would keep the last table while the next one is read.
+        for table in frames:
+            trips = _with_trip_types(table)
+            del table
+            source_dates.update(_source_dates(trips, date_meaning))
+            _save_by_month(trips, folder, str(len(empty)))
+            empty.append(trips.iloc[:0].copy())
+            del trips
+        if not empty:
+            raise ValueError("combine_and_write needs at least one table")
+        # Duplicates always share a month, because `normalise` only allows valid hours.
+        _check_duplicates(sum(_count_duplicates(trips_for(path.name))
+                              for path in folder.iterdir()), "across files")
+
+        # Read meta.json again: its flags may have changed while the tables were read.
+        meta = _check_meta(root, date_meaning)
+        _days_and_months(source_dates)   # a bad date fails here, before `root` changes
+        written = {}
+        for month, info in _write_each_month(root, meta, date_meaning, source_dates, trips_for):
+            written[month] = info
+            shutil.rmtree(folder / month, ignore_errors=True)   # may not exist
     return written
 
 
@@ -459,6 +555,11 @@ class History:
                                               columns=TRIP_COLUMNS, filters=filters))
              for month in months], ignore_index=True)
         return cls(cutoff, last_full_day, month_days(months[0])[0], trips)
+
+    @property
+    def first_day(self) -> date:
+        """The first stored service day."""
+        return self._first_day
 
     def trips(self, start: date, end: date) -> pd.DataFrame:
         """Trips on service days from `start` to `end`, inclusive, without the open day."""
