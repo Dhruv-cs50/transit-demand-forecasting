@@ -1,6 +1,6 @@
 # Sprint board
 
-## Sprint 12 — BART crowding: offline foundation (planned 2026-12-01)  |  Status: In progress (plan approved 2026-12-01)
+## Sprint 12 — BART crowding: offline foundation (planned 2026-12-01)  |  Status: Closed 2026-12-09 (final review clean; delivery audit applied; CI green on 2e7c88e)
 
 **Goal.** Build and test Track A of the [crowding plan](superpowers/plans/2026-12-01-bart-crowding-forecast.md)
 (Tasks 1-8) with made-up data. No real results, no cloud resources and no site changes. The
@@ -17,17 +17,19 @@ when each sprint opens.
 | ID | Goal | Owner | Depends on | Acceptance check | State |
 |---|---|---|---|---|---|
 | S12-01 | Contract, service days and configuration | implementer | — | tests pass; config matches the spec periods | done (8604f82) |
-| S12-02 | Source checks, month ends and leak-proof history | implementer | S12-01 | every bad-file test fails closed; no reads past the cutoff | done (7ed4ce2; one review fix) |
+| S12-02 | Source checks, month ends and leak-proof history | implementer | S12-01 | every bad-file test fails closed; no reads past the cutoff | done (0a7ae42; two review fixes: 6d51d04, 7ed4ce2) |
 | S12-03 | Network, paths and rider assignment | implementer | S12-01 | exact entry- and exit-hour split tests pass | done (bee8fa8; one review fix) |
-| S12-04 | Daily station forecasts | implementer | S12-02 | weekly season; future data has no effect; `models/` unchanged | done (2f5dcbf; one review fix) |
+| S12-04 | Daily station forecasts | implementer | S12-02 | weekly season; future data has no effect; `models/` unchanged | done (129e698; two review fixes: 495d57d, 2f5dcbf) |
 | S12-05 | Section forecasts and the baseline | implementer | S12-03, S12-04 | riders preserved; the same network everywhere | done (d5f92d9) |
 | S12-05b | Memory, part 1: `combine_and_write` handles one yearly table at a time (Task 5 estimated 8-9 GB for `combine`; design by systems-architect, 2026-12-01) | implementer | S12-05 | matches `combine` + `write_months` for tables from `normalise`, apart from the error for no tables; `root` unchanged if an input check fails; under about 2.5 GB at 48M rows | done (854d01f; one docs-only review fix). Writing alone: 638 MB measured at 48M rows. The full path with `normalise` is estimated at 1.9-2.5 GB and not measured; Task 11 tests one real file first |
-| S12-05c | Memory, part 2: `History` keeps compact months in memory (Task 5 estimated up to 5.4 GB) | implementer | S12-05b | identical results; leak tests pass; `until` under 1.0 GB and its users under 1.8 GB at 48M rows | done (99ced45; one docs-only fix). Measured at 48.1M rows: until 869 MB, station_days 830 MB, shares 964 MB; baseline_sections 1.0 GB at 24M rows (est. 1.23 GB at 48M) |
+| S12-05c | Memory, part 2: `History` keeps compact months in memory (Task 5 estimated up to 5.4 GB) | implementer | S12-05b | identical results; leak tests pass; `until` under 1.0 GB and its users under 1.8 GB at 48M rows | done (6e111bc, perf 1ede74e; one docs-only fix 99ced45). Measured at 48.1M rows: until 869 MB, station_days 830 MB, shares 964 MB; baseline_sections 1.0 GB at 24M rows (est. 1.23 GB at 48M) |
 | S12-06a | Evaluation part 1: scoring, ship rule, report guards, periods (Task 6 was split) | implementer | S12-05c | exact 5% / 8-of-12 / test tests; reports cannot be overwritten | done (11e9777; two review fixes to the git guards) |
 | S12-06b | Evaluation part 2: selection, comparison and test stages, CLI, replay, worker memory | implementer | S12-06a | stages run in order on committed reports; repeated runs are identical; replay is labelled `backtest`; worker memory measured | done (c02ff7c; review fix: replay scores a month from its own file) |
 | S12-07 | Labels and serving table | implementer | S12-06b | threshold boundary tests; table under 5 MB | done (08a5741; review fix: a day with no forecast is refused) |
-| S12-08 | Saved forecasts, scores and raw uploads (Task 8, part a) | implementer | S12-07 | create-only, live, completed and revised tests | done (2b6f5f1; review fixes: verify forecasts before scoring, fail closed on bad bucket objects) |
-| S12-09 | Monthly job (Task 8, part b) | implementer | S12-08 | run-order, partial-run, race, dry-run and late-file tests | done (e89f4b0; review fixes: lock expiry, per-month serving, visible scores, per-day-type output check) |
+| S12-08 | Saved forecasts, scores and raw uploads (Task 8, part a) | implementer | S12-07 | create-only, live, completed and revised tests | done (17136f1; review fixes 508d431: verify forecasts before scoring, fail closed on bad bucket objects; 2b6f5f1: bad score files can't block the scorecard; e89f4b0 adds the optional `next_raw_sha256` score key) |
+| S12-09 | Monthly job (Task 8, part b) | implementer | S12-08 | run-order, partial-run, race, dry-run and late-file tests | done (511aa6f; review fixes 8447dce: lock expiry, per-month serving, visible scores, per-day-type output check; e89f4b0: next-month file in scores, holiday floor; final-review fix 2e7c88e: one unscorable forecast can't block every run) |
+
+**Close-out (2026-12-09).** Stories S12-07 (4b55f8d, 08a5741) also edit `crowding/evaluate.py` to fill in label matching. All 1105 crowding tests pass; CI green on 2e7c88e. Part B (Tasks 11-12) waits for the user's BART hourly files for 2022-01 to 2026-11.
 
 **Pass-ons from the Sprint 12 final review (2026-12-09), for the later sprints:**
 - **Task 9 (assistant):** check the 62-day freshness again for each date. The archive doesn't enforce the month-ahead cutoff or freshness itself (m8).
