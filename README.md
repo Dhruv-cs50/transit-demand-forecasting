@@ -29,8 +29,8 @@ Reproduce the results the report relies on:
 
 ```bash
 uv sync
-uv run pytest -q                               # 769 passed, 3 skipped (80 subtests)
-uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # 769 passed, 3 skipped (80 subtests)
+uv run pytest -q                               # 783 passed, 3 skipped (80 subtests)
+uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # 783 passed, 3 skipped (80 subtests)
 uv run python scripts/eda_claims.py            # docs/exploration/: claim table, summary, figures
 uv run python scripts/baseline_experiment.py   # experiments/E001-baseline-rule/: 10.75% vs 7.41% WAPE (--record also logs to experiments/records.csv)
 uv run python scripts/significance.py          # docs/significance.json: Wilcoxon tests, per-origin baselines; SARIMA vs Prophet, station level: p = 3.0e-13
@@ -120,11 +120,13 @@ monthly trips 2022–25, Embarcadero against Pittsburg Center;
   `data/raw/bart/` (git ignores it); their sha256 hashes are in `data/MANIFEST.md` and in
   `workbooks_sha256` in the JSON.
   - After the fact (run Dec 9–10 after the 2026 workbooks entered the project, data through Dec 2025 only, no settings chosen on 2026; only SARIMA was frozen in advance), the other models on the same months: pooled 4.43% (SARIMA better at 29/50 stations, Wilcoxon p = 0.11), ETS 5.04% (31/50, p = 0.057), Prophet 6.41% (42/50, p = 1.4e-8); the SARIMA+pooled average, 4.10%, beats SARIMA at 36/50 (p = 0.12, not significant). See `docs/alternatives_2026_score.json` (`uv run python scripts/score_2026_alternatives.py`).
+  - Weekday-count test (after the fact: designed once the March and June misses were seen; nothing deployed changed): SARIMA fitted on trips per working weekday (Mon–Fri minus federal holidays) and scaled back cuts March 6.90% → 5.16% and June 6.84% → 4.10%, the two months with one more weekday than in 2025, but January and May, with one fewer, get worse (2.40% → 6.16%, 2.90% → 7.88%), so Jan–Jun WAPE rises 4.21% → 4.83% (better at 16 of 50 stations, Wilcoxon p = 0.006), and it is worse in all three backtest windows too. See `docs/weekday_adjustment.json` (`uv run python scripts/weekday_adjustment.py`).
 - **SARIMA is best on the test window.** It beats Prophet at 46, persistence at
   48 and seasonal naive at 48 of 50 stations. Against Prophet, a two-sided
   Wilcoxon signed-rank test with the station as the unit (n = 50) gives
   p = 3.0e-13; the row-level test (n = 300 dependent station-months) gives
   8.0e-21 and overstates the evidence. See `docs/significance.json`.
+- **How sure are the WAPE gaps?** A station-cluster bootstrap (2,000 resamples of the 50 stations, seed 163) gives 95% intervals on SARIMA's pooled WAPE minus each comparator's, which weights stations by trips (the Wilcoxon test weights them equally). On the test window every gap excludes zero: pooled −0.79 pp [−1.34, −0.22], ETS −0.85 [−1.23, −0.46], Prophet −2.54 [−2.95, −2.01], seasonal naive −7.54 [−8.67, −6.31]. On Jan–Jun 2025 only ETS and seasonal naive exclude zero; on the tuning window SARIMA is worse than pooled, ETS and Prophet. No 2026 interval: the other methods' 2026 per-station forecasts are not saved. See `docs/wape_difference_ci.json` (`uv run python scripts/wape_difference_ci.py`).
 - **No clear growth of error with the horizon** on this one window: under 4.5%
   at every step (2.6 / 2.5 / 3.3 / 3.5 / 4.4 / 2.9% for months 1–6).
 - **All four models, three half-years.** Each model refit at each origin and
@@ -365,8 +367,8 @@ covariate table compared with `docs/covariate_experiment.csv`).
 Tests:
 
 ```bash
-uv run pytest -q                                                                      # 769 passed, 3 skipped (80 subtests)
-uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # pipeline, models, ingest, export: 769 passed, 3 skipped (80 subtests)
+uv run pytest -q                                                                      # 783 passed, 3 skipped (80 subtests)
+uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # pipeline, models, ingest, export: 783 passed, 3 skipped (80 subtests)
 ```
 
 CI (`.github/workflows/ci.yml`) runs the explicit `--ignore` command on Python 3.14, installing
