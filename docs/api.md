@@ -39,9 +39,13 @@ same functions `benchmarks.py` scores (`fit_station` / `predict_station` in
   exactly; that is where the 3.21% WAPE comes from. The default forecast, refit
   through Dec 2025, was frozen and later scored on BART's Jan–Jun 2026 workbooks:
   4.21% WAPE (`docs/frozen_2026_score.json`, `scripts/score_frozen_2026.py`).
-- P10/P90 are SARIMA's own band (nominal 80%). It is not calibrated, because no
-  method passed validation, and it covered 96.7% of test actuals (over-wide).
-  Every response says so in its `interval` field.
+- P10/P90 are SARIMA's own band (nominal 80%), served without calibration; it
+  covered 96.7% of test actuals (over-wide). Every response says so in its
+  `interval` field, whose reason text ("no method passed validation") comes from
+  `configs/model.yaml` and was written before the width factor below.
+- The website publishes this band narrowed by one width factor, k = 0.75, which
+  held 83.7% of Jan–Jun 2026 actuals ([sarima-calibration-2026.md](sarima-calibration-2026.md)).
+  The API does not apply it.
 - A NaN or infinite bound comes back as `null`, with a line in `warnings`.
 
 ## Response

@@ -239,9 +239,12 @@ than 24 such months is a `400`; an unknown station is a `404`. A NaN or infinite
 P10/P90 is returned as `null` with a `warnings` line.
 
 `interval` says which P10/P90 band the response carries; `label` is the
-leaderboard's `Interval_method` string. Today it is SARIMA's own band (nominal
-80%), not calibrated because no method passed validation (`calibrated: false`,
-`method: "none"`). If `configs/model.yaml` names a method for SARIMA and no
+benchmark leaderboard's `Interval_method` string. Today it is SARIMA's own band
+(nominal 80%), served without calibration (`calibrated: false`,
+`method: "none"`); the label's reason, "no method passed validation", comes from
+`configs/model.yaml` and was written before the width factor k = 0.75 that the
+website applies to its SARIMA band ([sarima-calibration-2026.md](sarima-calibration-2026.md)).
+The API does not apply that factor. If `configs/model.yaml` names a method for SARIMA and no
 matching saved calibrator is in the image, `/forecast` returns `503` rather than
 serve the raw band under a calibrated label. See
 [interval-calibration.md](interval-calibration.md#serving).
