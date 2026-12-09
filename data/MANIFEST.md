@@ -210,10 +210,11 @@ python Processing/feature_engineering.py
 
 Produces 60 monthly parquets → 3,000 station-month rows (60 x 50).
 
-`machine_learning_files/bart_od_from_csv.py` is a fallback that builds months
-from the checked-in `transit_eda/data/bart_clean.csv`. That CSV contains only
-the three `Avg` sheets, so it **cannot** define the `Total Trips` target;
-`load_bart()` raises if any month lacks exactly one Total block.
+`legacy/bart_od_from_csv.py` is a retired fallback that built months from
+`transit_eda/data/bart_clean.csv` (removed from the snapshot on 2026-12-08; see
+`data/README.md`). That CSV contains only the three `Avg` sheets, so it
+**cannot** define the `Total Trips` target; `load_bart()` raises if any month
+lacks exactly one Total block.
 
 ## Other sources
 

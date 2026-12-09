@@ -25,21 +25,22 @@ month.
 - Manifests with file names, sources and SHA-256 checksums.
 - The website's exported JSON in `website/data/`.
 
-### Legacy CSVs in `transit_eda/data/`
+### Legacy CSVs removed from `transit_eda/data/`
 
-These CSVs were committed early in the project, before the plan above existed. They stay in place
-so older code and history still resolve. None of them feeds the feature store, the models, the API
-or the website.
+Five CSVs (about 22 MB) were committed early in the project, in `4951148` (2026-05-05), before
+the plan above existed. None of them fed the feature store, the models, the API or the website,
+and on 2026-12-08 nothing current read them, so they were removed from the snapshot. They remain
+in the Git history; recover one with `git show 4951148:<path> > <file>`.
 
-| File | Size | What it is | Read by |
+| File | Size | What it was | Last reader |
 |---|---:|---|---|
-| `bart_clean.csv` | 11 MB | BART origin-destination rows (`year, month, day_type, origin, destination, riders`), 2019 and 2022–2024; only the Weekday, Saturday and Sunday average sheets, so it cannot give the Total Trips target | `machine_learning_files/bart_od_from_csv.py`, a fallback loader; see [MANIFEST.md](MANIFEST.md) |
-| `bart_combined.csv` | 10 MB | The same columns for 2019 and 2022–2023, plus a `Total` day type | nothing in the current code |
-| `vta_yearly_clean.csv` | 116 KB | VTA boardings by route, line type and day of week, 2006–2017 | nothing in the current code |
-| `vta/Ridership_by_Route_Cumulative_Yearly.csv` | 124 KB | The raw VTA yearly table | `transit_eda/legacy/eda_complete.py` |
+| `bart_clean.csv` | 11 MB | BART origin-destination rows (`year, month, day_type, origin, destination, riders`), 2019 and 2022–2024, written by the first-pass EDA script from bart.gov's Weekday, Saturday and Sunday average sheets; it cannot give the Total Trips target | `legacy/bart_od_from_csv.py`, a retired fallback loader |
+| `bart_combined.csv` | 10 MB | The same columns for 2019 and 2022–2023, plus a `Total` day type | nothing |
+| `vta_yearly_clean.csv` | 116 KB | VTA boardings by route, line type and day of week, 2006–2017 | nothing |
+| `vta/Ridership_by_Route_Cumulative_Yearly.csv` | 124 KB | The raw VTA yearly table | `transit_eda/legacy/eda_complete.py`, which already could not run from a clean checkout |
 | `vta/Bus_Light_Rail_Ridership_Averages_by_Route.csv` | 172 KB | Raw VTA weekday averages by route, monthly columns from July 2005 | `transit_eda/legacy/eda_complete.py` |
 
-The legacy script and why its target differs are described in
+The legacy EDA script and why its target differs are described in
 [`transit_eda/legacy/README.md`](../transit_eda/legacy/README.md).
 
 ## What is never committed
