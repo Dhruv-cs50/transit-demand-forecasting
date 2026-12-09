@@ -21,9 +21,12 @@ holds the lock or won a race (spec section 9; bucket layout in `crowding.archive
    from that month's file and reconstructed with the forecast's **own** saved network,
    labels with its own thresholds. The month's open last day is left out until it is
    complete; once it is, the score also names the next month's upload, which holds that
-   day's 12-3 AM trips (`next_raw_sha256`, calendar-dated sources only). Live and backtest rows are split with `live_days(f, f.saved_at)` only.
-   A forecast whose own data or folder fails (ValueError, KeyError, SourceError) is
-   logged and skipped; the run goes on, and exits 1. Any other error ends the run.
+   day's 12-3 AM trips (`next_raw_sha256`, calendar-dated sources only). Live and
+   backtest rows are split with `live_days(f, f.saved_at)` only. A forecast that can't
+   be scored (`_UNSCORABLE`: its own data or folder fails, ValueError, KeyError or
+   SourceError, or its saved network can't carry the actuals, NoPath or
+   UnassignedRiders) is logged and skipped; the run goes on, and exits 1. Any other
+   error ends the run.
 3. **Plan.** `L` is the latest written month. A month-ahead forecast for `L+2` is made
    if `official()` finds none and the month hasn't ended (if its official forecast
    can't be identified, `L+2` is skipped with an ERROR line and the run exits 1 after
@@ -133,7 +136,7 @@ from crowding.contract import (
     require_confirmed,
 )
 from crowding.evaluate import label_counts, run_identity, section_errors, station_errors
-from crowding.network import Network, load_network
+from crowding.network import Network, NoPath, load_network
 from crowding.source import (
     TRIP_COLUMNS,
     History,
@@ -174,6 +177,9 @@ _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 _GIT_SHA = re.compile(r"[0-9a-f]{40}")
 # Their messages can hold paths, so they are logged by type only.
 _TYPE_ONLY = (ImportError, OSError, BrokenProcessPool)
+# One forecast's own problems while scoring it: its data or folder, or its saved network
+# can't carry the actuals. They skip that forecast only (rulings R73, R78).
+_UNSCORABLE = (ValueError, KeyError, SourceError, NoPath, section_methods.UnassignedRiders)
 
 
 class CheckFailed(RuntimeError):
@@ -530,8 +536,9 @@ def _score(store: Store, f: SavedForecast, data: _Data, info: MonthInfo, cfg: di
 def _score_all(store: Store, loaded: list[SavedForecast], data: _Data, cfg: dict,
                now: datetime, work: Path, dry_run: bool) -> int:
     """Score every forecast whose month is written. Returns how many failed: a
-    forecast's own data or folder problem (ValueError, KeyError, SourceError) is logged
-    and skipped; anything else, such as MemoryError or a store error, ends the run."""
+    forecast that can't be scored (`_UNSCORABLE`: its own data or folder, or a saved
+    network that can't carry the actuals) is logged and skipped; anything else, such as
+    MemoryError or a store error, ends the run."""
     failed = 0
     for f in loaded:
         info = data.months.get(f.manifest["month"])
@@ -551,7 +558,7 @@ def _score_all(store: Store, loaded: list[SavedForecast], data: _Data, cfg: dict
                 save_score(store, f, score)
         except PreconditionFailed:
             raise Race(f"another run saved {name} first") from None
-        except (ValueError, KeyError, SourceError) as e:   # its own data or folder
+        except _UNSCORABLE as e:     # this forecast only
             failed += 1
             _note(logging.ERROR, event="score_failed", forecast_id=f.forecast_id,
                   error=_safe(e))

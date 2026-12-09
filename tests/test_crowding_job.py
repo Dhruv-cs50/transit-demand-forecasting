@@ -1458,3 +1458,38 @@ def test_a_lock_from_the_future_is_unreadable(fresh, caplog, ahead, code):
     assert line["exit_code"] == code
     if code == 1:
         assert "future" in line["error"] and job.LOCK in line["error"]
+
+
+# --- A forecast that can't be scored (final review I1, ruling R78) ----------------------
+
+
+@pytest.mark.parametrize("error", [
+    "NoPath",               # the old network has no path for a trip in the actuals
+    "UnassignedRiders",     # riders lost while assigning the actuals to its sections
+])
+def test_a_forecast_that_cant_be_scored_with_its_own_network_doesnt_block_the_run(
+        tmp_path, monkeypatch, caplog, error):
+    """December's refreshed forecast was saved with NET_A. Reconstructing the actuals
+    with NET_A fails, so that forecast is skipped with one ERROR line; the run, which
+    uses NET_B, still saves and serves February, and exits 1 so someone looks."""
+    from crowding.network import NoPath
+    raised = {"NoPath": NoPath, "UnassignedRiders": sections_module.UnassignedRiders}[error]
+    h = Harness(tmp_path)
+    assert h.run(at(2026, 12, 8), upload=["2026_aug_nov"]) == 0
+    [december] = h.forecasts(forecast_type="refreshed", month="2026-12")
+    real = sections_module.reconstruct
+
+    def old_network_fails(trips, network, cfg):
+        if network.sha256 == sha(NET_A):
+            raise raised("made up: the old network can't carry these trips")
+        return real(trips, network, cfg)
+
+    monkeypatch.setattr(sections_module, "reconstruct", old_network_fails)
+    caplog.set_level(logging.INFO)
+    assert h.run(at(2027, 1, 8), upload=["2026_12"], net=NET_B) == 1
+    failed = [line for line in json_lines(caplog) if line.get("event") == "score_failed"]
+    assert [line["forecast_id"] for line in failed] == [december.forecast_id]
+    assert error in failed[0]["error"]
+    february = official(h.loaded(), "2027-02")
+    assert february is not None and february.manifest["network_sha256"] == sha(NET_B)
+    assert served_ids(h.current())[-1] == february.forecast_id
