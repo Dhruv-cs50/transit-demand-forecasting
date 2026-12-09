@@ -1,5 +1,10 @@
 # Python environments
 .venv/
+# Credentials: never commit keys or local environment files
+.env.*
+*.pem
+*.p12
+*service-account*.json
 .venv311/
 __pycache__/
 *.pyc
