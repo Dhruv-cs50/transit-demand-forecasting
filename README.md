@@ -8,7 +8,7 @@ Google Cloud.
 
 | | |
 | --- | --- |
-| 🌐 **Website** | https://cs-163-final-project-tra-f1136.web.app (also on [App Engine](https://cs-163-final-project-tra-f1136.wl.r.appspot.com)) |
+| 🌐 **Website** | https://cs-163-final-project-tra-f1136.web.app (Firebase Hosting) |
 | 🗺 **Live map demo** | https://cs-163-final-project-tra-f1136.web.app/transit-demo.html |
 | ⚡ **API playground** | https://cs-163-final-project-tra-f1136.web.app/api-demo.html |
 | 🔌 **Forecast API** | https://transit-api-308878596074.us-west2.run.app/docs |
@@ -192,7 +192,7 @@ flowchart LR
         SCH[Cloud Scheduler\n03:15 daily] --> JOB[Cloud Run Job\ntransit-ingest]
         JOB -->|fetch weather + Sharks\nrebuild, gate, publish| GCS[(Cloud Storage\nraw/ + processed/)]
         GCS -->|read-only mount| API[Cloud Run\nFastAPI · SARIMA]
-        WEB[App Engine + Firebase\nstatic website]
+        WEB[Firebase Hosting\nstatic website]
     end
 
     BART([BART workbooks\nuploaded by hand]) --> GCS
@@ -228,8 +228,8 @@ Infrastructure, deploy commands, the gate, and the bucket layout:
 
 ## Website and demos
 
-A static React site in `website/` (no build step), served by App Engine and
-Firebase. It reads JSON exported from the benchmark run, so every number on the
+A static React site in `website/` (no build step), served by Firebase Hosting. (An older copy
+is still on App Engine; it is not updated, so use the Firebase address.) It reads JSON exported from the benchmark run, so every number on the
 page comes from the data.
 
 - **Results page:** the leaderboard, every model's forecasts with their bands

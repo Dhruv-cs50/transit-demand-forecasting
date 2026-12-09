@@ -135,14 +135,14 @@ the averaging window or a non-finite average.
 ### 7. Deploy website
 
 ```bash
-gcloud app deploy website/app.yaml --quiet
+firebase deploy --only hosting
 ```
 
-The live site (https://cs-163-final-project-tra-f1136.wl.r.appspot.com) is served
-by App Engine Standard, configured via `website/app.yaml` — not Firebase
-Hosting. `firebase deploy --only hosting` will succeed without error but
-publishes to an unused Firebase Hosting site, leaving the real production URL
-unchanged.
+The live site is Firebase Hosting (https://cs-163-final-project-tra-f1136.web.app),
+configured in `firebase.json`, which serves the `website/` folder. An older copy of
+the site is still on App Engine Standard
+(https://cs-163-final-project-tra-f1136.wl.r.appspot.com, `website/app.yaml`); it is
+no longer deployed, so it is not updated.
 
 ## Cloud ingest job
 

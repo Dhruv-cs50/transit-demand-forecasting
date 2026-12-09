@@ -52,7 +52,7 @@ flowchart TD
             RAWB[raw/\nBART, weather, events]
             PROCB[processed/runs/run_id/\nprocessed/serving.json]
         end
-        subgraph GAE["App Engine Standard — website"]
+        subgraph HOSTING["Firebase Hosting — website"]
             WEB[website/\nReact + Babel static site]
         end
     end
@@ -104,7 +104,7 @@ flowchart TD
 | Forecasting | `machine_learning_files/zero_shot.py`, `models/chronos2/`, `models/baselines/` | Produce forecast parquet files |
 | Website export | `scripts/export_website_data.py` | Convert model artifacts into `website/data/*.json`. `forecasts.json` gets Chronos-1's bias-shifted P10/P90 band (the saved calibrator applied, never refit; 84.7% test coverage on one six-month window), the model's own bounds as `p10_raw`/`p90_raw`, and an `interval_method` label |
 | API service | `machine_learning_files/api.py` | FastAPI: fits SARIMA (`models/baselines/arima.py`) for the requested station on each `/forecast` and returns P10/P50/P90, with an `interval` field saying which band P10/P90 is. Reads its feature store from the bucket's `processed/serving.json` when `SERVING_STORE_DIR` is set, else from the baked copy |
-| Website | `website/` | React/Babel static frontend deployed on App Engine Standard |
+| Website | `website/` | React/Babel static frontend deployed on Firebase Hosting (`firebase.json`). An older copy on App Engine Standard (`website/app.yaml`) is no longer updated |
 | Docker (serving) | `Dockerfile.api` | API image: `api.py`, `arima.py`, `evaluation/calibration.py` (picks and labels the band), config, the committed `feature_store.parquet` (the fallback store), and `statsmodels`. No forecast cache, no calibrator file, no `chronos-forecasting` |
 | Cloud build | `cloudbuild.yaml`, `cloudbuild.ingest.yaml` (and `cloudbuild.assistant.yaml`, see Route assistant) | Build `Dockerfile.api` / `Dockerfile.ingest` for `linux/amd64` and push to Artifact Registry, tagged with the commit (`_TAG`); `transit-api` also keeps `:tag1`. Neither deploys |
 | Docker (ingest) | `Dockerfile.ingest` | Job image: `Dockerfile.api`'s pins plus `openpyxl`, `requests`, `google-cloud-storage`; runs `python -m machine_learning_files.cloud_ingest` |
@@ -148,7 +148,7 @@ NHL schedule    ──► fetch_events.py            ──► data/raw/events/
                            │                          │
                            └────────────┬─────────────┘
                                         ▼
-                                 App Engine Website
+                              Firebase Hosting website
                                         │
                                      Browser
 ```
@@ -258,7 +258,7 @@ serve the raw band under a calibrated label. See
 
 | Service | Scaling behaviour |
 | --- | --- |
-| App Engine Standard | Auto-scales instances; scales to zero when idle |
+| Firebase Hosting | Serves static files; no servers to manage |
 | Cloud Run | Scales 0→N replicas per request concurrency; stateless |
 | Per-request SARIMA | One small fit per `/forecast`: 0.03–0.6 s in a local container on a heavily loaded laptop; the `statsmodels` import (1–17 s there) runs at startup. On Cloud Run, a whole warm `/forecast` round trip took 0.14–0.33 s (see the tradeoff below). No forecast cache |
 | Cloud Run Job | A daily trigger starts one execution. The pointer is written with a generation precondition, so a second publisher that loses the race exits 3 instead of overwriting. A run whose inputs are unchanged is a no-op that exits 0 |

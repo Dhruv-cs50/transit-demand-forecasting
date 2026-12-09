@@ -8,7 +8,7 @@ diagram: [README § Architecture](../README.md#architecture).
 
 | Component | GCP service | Details |
 | --- | --- | --- |
-| Website | App Engine Standard (`python312`) and Firebase Hosting | Static files from `website/`; App Engine handlers in `website/app.yaml`, Firebase in `firebase.json` |
+| Website | Firebase Hosting (the live site) | Static files from `website/`, configured in `firebase.json`. An older copy is still on App Engine Standard (`python312`, `website/app.yaml`); it is no longer deployed, so it is not updated |
 | Forecast API | Cloud Run service `transit-api` (us-west2) | FastAPI container; gen2, `--cpu-boost`; service account `transit-api` (`roles/storage.objectViewer` on the bucket only); the bucket is mounted read-only at `/mnt/store` with `SERVING_STORE_DIR=/mnt/store` |
 | Data bucket | Cloud Storage `gs://cs-163-final-project-tra-f1136-transit-data` (us-west1) | Versioning on, public access prevented, uniform access, noncurrent versions deleted after 30 days |
 | Ingest job | Cloud Run Job `transit-ingest` (us-west2) | Fetch → rebuild → gate → publish. 1 CPU, 2 GiB, 15 min timeout, no retries; service account `transit-ingest` (`roles/storage.objectUser` on the bucket only) |
@@ -30,8 +30,10 @@ Verified on 2026-12-08 (20:50 PST; 2026-12-09 04:50 UTC), from a laptop with no 
 - `/health` reports `store_source: "cloud"`, `store_run_id: "20261207T111518Z-4f013d"`, store
   sha256 `ee7613cb…`, `store_last_month: "2025-12-01"`, model SARIMA(0,1,1)x(0,1,1,12) with the
   raw band ("no method passed validation").
-- Both website hosts (Firebase and App Engine) serve all 13 `website/data/*.json` files
-  byte-identical to the submission snapshot, branch `final/pa5`.
+- Both website hosts (Firebase and App Engine) served all 13 `website/data/*.json` files
+  byte-identical to branch `final/pa5` as it was at that time. Only Firebase Hosting has been
+  deployed since; App Engine keeps that older copy and is not updated, so the Firebase address
+  is the one to use.
 - Not re-checked that day: the deployed image digest and `scripts/smoke_cloud.sh`, which both
   need gcloud. The last full smoke run is the 2026-10-28 one below.
 
@@ -157,8 +159,8 @@ gcloud run deploy transit-api --image $REPO/transit-api@$DIGEST --region $R \
   --add-volume-mount volume=store,mount-path=/mnt/store --set-env-vars SERVING_STORE_DIR=/mnt/store \
   --allow-unauthenticated --port 8080
 
-# Website (from a clean checkout)
-gcloud app deploy website/app.yaml --quiet
+# Website (from a clean checkout): Firebase Hosting is the live site.
+# App Engine (gcloud app deploy website/app.yaml) holds an older copy and is no longer deployed.
 firebase deploy --only hosting
 ```
 
@@ -175,8 +177,8 @@ checks.
 
 ## Scalability
 
-- **App Engine Standard and Firebase Hosting** serve static files and scale
-  with no server management.
+- **Firebase Hosting** serves the static files and scales with no server
+  management.
 - **Cloud Run** scales 0→N stateless replicas by request concurrency.
 - **Per-request SARIMA** is one small fit (about 48 monthly points). In a local
   container one forecast took 0.03–0.6 s; the `statsmodels` import (1–17 s
