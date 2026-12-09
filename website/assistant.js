@@ -8,6 +8,11 @@
      onRoute  called with { option, path } when an option is shown or picked;
               path is [[lat, lng], ...] decoded from Google's encoded polyline
               (a straight origin -> destination line when there is none).
+              Called with null when the route goes away (a new question or the
+              "Clear route" button), so the map can remove it.
+
+   The panel has two ways to ask: "From" and "To" fields (Go sends "<From> to <To>")
+   and the free-text box below them.
 
    POST {apiBase}/chat streams NDJSON: follow_up | form | scope + done | options, text*,
    replace?, caveats, done. Options paint first; text deltas follow into an
@@ -82,27 +87,59 @@
     var ctrl = null, gen = 0;   /* gen: token of the newest question; older streams go quiet */
 
     root.classList.add('ta');
+
+    /* From / To quick form: Go sends "<From> to <To>" as an ordinary question. */
+    var fromIn = h('input', { type: 'text', id: uid + '-from', maxlength: '120', autocomplete: 'off', placeholder: 'e.g. Powell' });
+    var toIn = h('input', { type: 'text', id: uid + '-to', maxlength: '120', autocomplete: 'off', placeholder: 'e.g. 12th St Oakland' });
+    fromIn.required = true; toIn.required = true;
+    var trip = h('form', { cls: 'ta-trip', 'aria-label': 'Trip from and to' }, [
+      h('div', { cls: 'ta-field' }, [h('label', { for: uid + '-from', text: 'From' }), fromIn]),
+      h('div', { cls: 'ta-field' }, [h('label', { for: uid + '-to', text: 'To' }), toIn]),
+      h('button', { type: 'submit', cls: 'ta-send', text: 'Go' })
+    ]);
+
     var input = h('input', { type: 'text', id: uid + '-q', maxlength: String(MAX_CHARS), autocomplete: 'off',
       placeholder: 'e.g. From Mountain View to SAP Center at 6 pm', 'aria-describedby': uid + '-hint' });
     var send = h('button', { type: 'submit', cls: 'ta-send', text: 'Ask' });
     var form = h('form', { cls: 'ta-ask', role: 'search' }, [
-      h('label', { for: uid + '-q', cls: 'ta-label', text: 'Ask for a transit route' }),
+      h('label', { for: uid + '-q', cls: 'ta-label', text: 'Or ask in your own words' }),
       h('div', { cls: 'ta-row' }, [input, send]),
-      h('div', { cls: 'ta-hint', id: uid + '-hint', text: 'BART, VTA and Caltrain trips in the Bay Area. Up to ' + MAX_CHARS + ' characters.' })
+      h('div', { cls: 'ta-hint', id: uid + '-hint', text: 'Bay Area BART, VTA and Caltrain trips.' })
     ]);
     var status = h('div', { cls: 'ta-status', role: 'status', 'aria-live': 'polite' });
     var cards = h('ol', { cls: 'ta-cards', 'aria-label': 'Route options' });
     var text = h('div', { cls: 'ta-text', 'aria-live': 'polite', 'aria-atomic': 'false' });
     var extra = h('div', { cls: 'ta-extra' });
-    var out = h('div', { cls: 'ta-out', 'aria-busy': 'false' }, [status, cards, text, extra]);
+    /* Shown only while route options are on screen; sits right under the cards so
+       it stays visible above the (longer) explanation text. */
+    var clearBtn = h('button', { type: 'button', cls: 'ta-clear', text: 'Clear route' });
+    clearBtn.hidden = true;
+    var out = h('div', { cls: 'ta-out', 'aria-busy': 'false' }, [status, cards, clearBtn, text, extra]);
+    root.appendChild(trip);
     root.appendChild(form);
     root.appendChild(out);
 
     form.addEventListener('submit', function (e) { e.preventDefault(); ask(input.value); });
+    trip.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var q = fromIn.value.trim() + ' to ' + toIn.value.trim();
+      input.value = q;   /* show the question that was sent in the free-text box */
+      ask(q);
+    });
+    clearBtn.addEventListener('click', function () {
+      /* Stop any answer still streaming, then empty the panel and the map. */
+      if (ctrl) ctrl.abort();
+      gen++; ctrl = null;
+      out.setAttribute('aria-busy', 'false');
+      reset();
+    });
 
+    /* Empties the answer area and tells the map to drop its route. */
     function reset() {
       status.textContent = ''; status.className = 'ta-status';
       cards.textContent = ''; text.textContent = ''; extra.textContent = '';
+      clearBtn.hidden = true;
+      if (onRoute) { try { onRoute(null); } catch (e) { /* the map is optional */ } }
     }
 
     function note(msg, kind) { status.textContent = msg; status.className = 'ta-status' + (kind ? ' ta-' + kind : ''); }
@@ -146,8 +183,20 @@
         btns.push(btn);
         cards.appendChild(h('li', null, [btn]));
       });
-      if (ev.attribution) extra.appendChild(h('p', { cls: 'ta-attr', text: ev.attribution }));
+      if (ev.attribution) moreBox().appendChild(h('p', { cls: 'ta-attr', text: ev.attribution }));
+      clearBtn.hidden = false;
       select(btns, 0, list[0]);
+    }
+
+    /* Notes and data credits are secondary, so they sit in one collapsed
+       "Notes and sources" box instead of under the answer. Made on first use. */
+    function moreBox() {
+      var box = extra.querySelector('.ta-more');
+      if (!box) {
+        box = h('details', { cls: 'ta-more' }, [h('summary', { text: 'Notes and sources' })]);
+        extra.appendChild(box);
+      }
+      return box;
     }
 
     function renderCaveats(ev) {
@@ -156,31 +205,14 @@
       if (!items.length) return;
       var ul = h('ul', { cls: 'ta-caveats', 'aria-label': 'Notes' });
       items.forEach(function (t) { ul.appendChild(h('li', { text: t })); });
-      extra.insertBefore(ul, extra.firstChild);
+      var box = moreBox();
+      box.insertBefore(ul, box.querySelector('summary').nextSibling);
     }
 
+    /* The service could not read a trip: point the rider at the From / To fields. */
     function renderForm() {
-      note('I could not read a trip from that. Fill in where you are going:', 'warn');
-      var f = h('form', { cls: 'ta-form' });
-      function field(name, label, type, ph) {
-        var id = uid + '-' + name;
-        var inp = h('input', { id: id, name: name, type: type, maxlength: '120', placeholder: ph || '' });
-        f.appendChild(h('div', { cls: 'ta-field' }, [h('label', { for: id, text: label }), inp]));
-        return inp;
-      }
-      var from = field('from', 'From', 'text', 'Station or place');
-      var to = field('to', 'To', 'text', 'Station or place');
-      var at = field('at', 'Leave at (optional)', 'time');
-      from.required = true; to.required = true;
-      f.appendChild(h('button', { type: 'submit', cls: 'ta-send', text: 'Find routes' }));
-      f.addEventListener('submit', function (e) {
-        e.preventDefault();
-        var msg = 'From ' + from.value.trim() + ' to ' + to.value.trim() + (at.value ? ' at ' + at.value : '');
-        input.value = msg.slice(0, MAX_CHARS);
-        ask(input.value);
-      });
-      extra.appendChild(f);
-      from.focus();
+      note('I could not read a trip from that. Fill in From and To above, then press Go.', 'warn');
+      fromIn.focus();
     }
 
     function handle(ev) {

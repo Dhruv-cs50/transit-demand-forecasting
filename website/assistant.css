@@ -59,17 +59,31 @@ html.dark .ta-ag-bart { background: #172554; color: #bfdbfe; }
 html.dark .ta-ag-vta { background: #14321f; color: #bbf7d0; }
 html.dark .ta-ag-caltrain { background: #3b1a13; color: #fecaca; }
 .ta-meta { font-size: .82em; color: var(--ta-sub); }
-.ta-text { line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; }
+.ta-text { font-size: .92em; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
 .ta-text:empty { display: none; }
 .ta-extra { display: grid; gap: 8px; }
 .ta-extra:empty { display: none; }
-.ta-caveats { margin: 0; padding-left: 18px; font-size: .85em; color: var(--ta-sub); }
+.ta-caveats { margin: 0; padding-left: 18px; color: var(--ta-sub); }
 .ta-attr { margin: 0; font-size: .75em; color: var(--ink-soft, var(--faint)); }
 .ta-link { margin: 0; }
 .ta-link a { color: var(--primary); font-weight: 600; }
-.ta-form { display: grid; gap: 8px; padding: 10px; border: 1px dashed var(--line-strong, var(--line)); border-radius: var(--ta-r); }
-.ta-field { display: grid; gap: 4px; font-size: .85em; }
-.ta-form .ta-send { justify-self: start; }
+/* From / To row: two fields and Go on one line (Go wraps under them when narrow). */
+.ta-trip { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: end; min-width: 0; }
+.ta-field { display: grid; gap: 4px; min-width: 0; font-size: .85em; font-weight: 600; }
+@media (max-width: 360px) { .ta-trip { grid-template-columns: 1fr 1fr; } .ta-trip .ta-send { grid-column: 1 / -1; } }
+/* Collapsed "Notes and sources" box */
+.ta-more { font-size: .85em; color: var(--ta-sub); }
+.ta-more summary { cursor: pointer; font-weight: 600; }
+.ta-more[open] summary { margin-bottom: 6px; }
+.ta-more .ta-caveats { margin-bottom: 6px; }
+/* "Clear route": a quiet outline button under the answer */
+.ta-clear {
+  justify-self: start; font: inherit; font-size: .9em; font-weight: 600; min-height: 36px; padding: 0 14px;
+  border-radius: var(--ta-r); border: 1.5px solid var(--line-strong, var(--line)); background: transparent;
+  color: var(--ink); cursor: pointer;
+}
+.ta-clear:hover { border-color: var(--primary); color: var(--primary); }
+.ta-clear[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) { .ta-card { transition: none; } }
 
 /* Main-page section wrapper */

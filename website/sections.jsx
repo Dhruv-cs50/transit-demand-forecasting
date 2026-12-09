@@ -42,7 +42,7 @@ const Nav = ({ dark, onToggleDark }) => {
     ['results','Results'], ['demo','Demo'], ['recs','Recommendations'], ['caltrain','Caltrain'], ['eda','EDA'], ['about','About']
   ];
   const extLinks = [
-    { href:'transit-demo.html?v=26', label:'Map Demo ↗' },
+    { href:'transit-demo.html?v=27', label:'Map Demo ↗' },
     { href:'api-demo.html?v=26',     label:'API Playground ↗' },
   ];
   const [active, setActive] = useState('overview');
@@ -589,7 +589,7 @@ const Demo = () => {
           </div>
           <div style={{ display:'flex', gap:12, flexWrap:'wrap', alignItems:'center' }}>
             <a
-              href="transit-demo.html?v=26"
+              href="transit-demo.html?v=27"
               target="_blank"
               rel="noopener noreferrer"
               style={{
