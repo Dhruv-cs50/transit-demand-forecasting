@@ -52,8 +52,8 @@ the store's `station_name` column.
       Coverage_raw_%) against the feature store's actuals.
       Otherwise forecasts.json is refused: an error is logged, any existing
       forecasts.json is left as it is (and is then stale), the other files
-      are still written, and the script exits 1 so scripts/run_pipeline.sh
-      (set -e) stops before printing its deploy command. Read by
+      are still written, and the script exits 1 so a calling script with
+      set -e stops there. Read by
       website/sections.jsx and
       website/charts.jsx.
 
@@ -1374,9 +1374,9 @@ def main():
         export_model_comparison(staging)
 
         if forecasts_refused is not None:
-            # Exit non-zero so scripts/run_pipeline.sh (set -e) stops before it
-            # prints the deploy command. Nothing is published, so the old
-            # forecasts.json is not left beside fresh data.
+            # Exit non-zero so a calling script with set -e stops here.
+            # Nothing is published, so the old forecasts.json is not left
+            # beside fresh data.
             log.error(
                 f"A forecasts, backtest or Caltrain file was refused. Reason: {forecasts_refused}. "
                 f"Nothing was published; {out_dir} is unchanged. Exiting 1."

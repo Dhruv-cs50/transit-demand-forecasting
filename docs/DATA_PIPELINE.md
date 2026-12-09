@@ -125,8 +125,7 @@ Expected outputs:
   `n` (and `n_expected`). Otherwise the export refuses it: an error is logged,
   nothing is published (the export stages every file and moves them into
   `website/data/` only if all succeed, so the previous set stays in place),
-  and the export **exits 1**, so `scripts/run_pipeline.sh` stops before its
-  deploy message.
+  and the export **exits 1**, so a calling script with `set -e` stops there.
 - `website/data/model_comparison.json` — one entry per model from
   `evaluation/outputs/benchmark_leaderboard.csv`.
 
@@ -222,15 +221,11 @@ gcloud run jobs execute transit-ingest --region us-west2 --wait
 A failed gate never publishes. If the API cannot read or verify the cloud store it logs a warning and serves
 the store baked into its image, and `/health` then reports `store_source: "baked"`.
 
-## One-command Pipeline
+## Reproducing the published results
 
-After setup, the full scripted path is:
-
-```bash
-bash scripts/run_pipeline.sh
-```
-
-This script runs `.venv311/bin/python` if that file exists and `python3` from `PATH` otherwise, so activate the Prerequisites venv first (a leftover `.venv311/` takes precedence over it). It assumes the required raw data/API credentials are available.
+The commands that rebuild the leaderboard and `website/data/*.json` from the committed feature
+store are in the root README's [Quick start](../README.md#quick-start). (`scripts/run_pipeline.sh`,
+an older one-command script that could not reproduce the table, was removed in December 2026.)
 
 ## Feature Store Schema
 

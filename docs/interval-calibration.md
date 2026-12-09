@@ -713,8 +713,7 @@ Refusals. Nothing is served under a label it has not earned:
   the cases below, and then publishes nothing: every file is staged first and
   moved into `website/data/` only if all of them succeed (Sprint 8, S8-08), so
   the previous set stays in place, consistent with itself. The script exits 1,
-  so `scripts/run_pipeline.sh` (`set -e`) stops with an error instead of
-  printing its deploy command. The cases:
+  so a calling script with `set -e` stops with an error. The cases:
   - the calibrator is missing, unreadable or stale;
   - the leaderboard's `Interval_method` is absent or is not the served label,
     or the calibrator was fitted for another leaderboard model;

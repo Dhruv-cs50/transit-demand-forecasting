@@ -25,6 +25,23 @@ month.
 - Manifests with file names, sources and SHA-256 checksums.
 - The website's exported JSON in `website/data/`.
 
+### Legacy CSVs in `transit_eda/data/`
+
+These CSVs were committed early in the project, before the plan above existed. They stay in place
+so older code and history still resolve. None of them feeds the feature store, the models, the API
+or the website.
+
+| File | Size | What it is | Read by |
+|---|---:|---|---|
+| `bart_clean.csv` | 11 MB | BART origin-destination rows (`year, month, day_type, origin, destination, riders`), 2019 and 2022–2024; only the Weekday, Saturday and Sunday average sheets, so it cannot give the Total Trips target | `machine_learning_files/bart_od_from_csv.py`, a fallback loader; see [MANIFEST.md](MANIFEST.md) |
+| `bart_combined.csv` | 10 MB | The same columns for 2019 and 2022–2023, plus a `Total` day type | nothing in the current code |
+| `vta_yearly_clean.csv` | 116 KB | VTA boardings by route, line type and day of week, 2006–2017 | nothing in the current code |
+| `vta/Ridership_by_Route_Cumulative_Yearly.csv` | 124 KB | The raw VTA yearly table | `transit_eda/legacy/eda_complete.py` |
+| `vta/Bus_Light_Rail_Ridership_Averages_by_Route.csv` | 172 KB | Raw VTA weekday averages by route, monthly columns from July 2005 | `transit_eda/legacy/eda_complete.py` |
+
+The legacy script and why its target differs are described in
+[`transit_eda/legacy/README.md`](../transit_eda/legacy/README.md).
+
 ## What is never committed
 
 - **Raw BART workbooks:** they're large and can't be re-downloaded by a script. They go in

@@ -124,7 +124,6 @@ because no method passed validation:
 - `configs/model.yaml` controls the modeled frequency, context length, forecast horizon, chronological split dates, and quantile levels.
 - `configs/sources.yaml` controls source endpoints, API-key placeholders, venue IDs, agency IDs, and weather station coordinates.
 - The API does not use Chronos or any forecast cache. Each `/forecast` fits SARIMA(0,1,1)(0,1,1,12) for one station on months from `data.train_start` up to `as_of` (default: the latest month in the store), with the same code and settings `benchmarks.py` scores for the leaderboard. Tests: in the Setup environment run `python -m pytest tests/ --ignore=tests/test_api.py` (`tests/test_api.py` needs the serving stack, which the lock leaves out); run `tests/test_api.py` in the separate Python 3.11 environment described in the root README's [Forecast API](../README.md#forecast-api) section.
-- `scripts/run_pipeline.sh` runs `.venv311/bin/python` if that file exists and `python3` from `PATH` otherwise, so activate the Setup venv first; a leftover `.venv311/` takes precedence over it.
 
 ## Troubleshooting
 

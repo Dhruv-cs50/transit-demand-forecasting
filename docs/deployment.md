@@ -110,8 +110,6 @@ Forecasts are not stored: each `/forecast` fits SARIMA from the store.
   `requests` and `google-cloud-storage`; entrypoint
   `python -m machine_learning_files.cloud_ingest`. `--dry-run` and
   `--bucket file:///<dir>` run it against a local directory with no GCP.
-- **`Dockerfile`** (full pipeline): for reproducing results in a batch
-  environment.
 
 ## Deploy commands
 
