@@ -1234,6 +1234,23 @@ def test_label_counts_compare_the_forecast_and_actual_levels():
         label_counts(errors, {"A>B": (20.0, 60.0)})
 
 
+@pytest.mark.parametrize("bad", [
+    {"A>B": (20.0, 60.0)}, {"A>B": (20.0, 60.0), "B>C": (5.0, 1.0)},
+    {"A>B": (20.0, 60.0), "B>C": (float("nan"), 1.0)},
+    {"A>B": (20.0, 60.0), "B>C": (0.0, float("inf"))},
+    {"A>B": (20.0, 60.0), "B>C": (0.0, 1.0, 2.0)}])
+def test_label_counts_and_the_table_check_thresholds_the_same_way(bad):
+    """M4: one reader of the thresholds, so the scores and the table can't drift."""
+    errors = pd.DataFrame({"section": ["A>B", "B>C"], "forecast": [1.0, 2.0],
+                           "actual": [1.0, 2.0]})
+    with pytest.raises(ValueError) as table_error:
+        table_module.read_cuts(bad, ["A>B", "B>C"])
+    with pytest.raises(ValueError) as label_error:
+        label_counts(errors, bad)
+    assert str(label_error.value) == str(table_error.value)
+    assert "B>C" in str(label_error.value)
+
+
 def scored_operating_cells(month_entry, cfg):
     first = date.fromisoformat(month_entry["first_scored"])
     last = date.fromisoformat(month_entry["last_scored"])
@@ -1700,13 +1717,28 @@ def method_as(pipeline, tmp_path, kind):
     return path
 
 
+def unexpected(name):
+    def called(*args, **kwargs):
+        raise AssertionError(f"{name} was called")
+    return called
+
+
+def config_with(pipeline, path, **changes):
+    """The pipeline's config with `changes`, written to `path` (replay reads any path)."""
+    return write_config(path, {**yaml.safe_load(Path(pipeline.cfg).read_text()), **changes})
+
+
 @pytest.mark.parametrize("kind", ["stations", "baseline"])
 def test_replay_waits_only_for_a_month_with_no_file(pipeline, tmp_path, kind):
     """Task 15: December from October's cutoff, before December's file exists."""
     out = tmp_path / "replay"
     method = method_as(pipeline, tmp_path, kind)
     assert not (pipeline.data / "trips/2026-12.parquet").exists()
-    report = replay("2026-12", date(2026, 10, 31), **replay_args(pipeline, out, method=method))
+    # M1: a replay waiting for data computes no thresholds, so they can't stop it.
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(table_module, "thresholds", unexpected("thresholds"))
+        report = replay("2026-12", date(2026, 10, 31),
+                        **replay_args(pipeline, out, method=method))
     assert report["kind"] == "backtest"
     assert (report["status"], report["scores"]) == ("waiting for data", None)
     assert report["label_match"] is None
@@ -1760,6 +1792,54 @@ def test_replay_scores_a_month_from_its_own_file_like_the_test_stage(pipeline, t
     # The forecast itself covers the whole month.
     assert (report["forecast"]["first_day"], report["forecast"]["last_day"]) == (
         "2026-10-01", "2026-10-31")
+
+
+def test_a_waiting_replay_is_not_stopped_by_a_bad_disruption_entry(pipeline, tmp_path):
+    """M1: thresholds are only for scoring, so a replay with nothing to score skips them."""
+    cfg = config_with(pipeline, tmp_path / "bad.yaml", disruptions=[{"date": "August 4"}])
+    method = method_as(pipeline, tmp_path, "baseline")
+    report = replay("2026-12", date(2026, 10, 31),
+                    **replay_args(pipeline, tmp_path / "replay", method=method, cfg=cfg))
+    assert (report["status"], report["label_match"]) == ("waiting for data", None)
+
+
+@pytest.mark.parametrize("kind", ["stations", "baseline"])
+def test_a_threshold_failure_stops_a_replay_before_any_forecast(
+        pipeline, tmp_path, monkeypatch, kind):
+    """M1: as in the stages, thresholds come before the forecast, so a failure there
+    costs no fitting and leaves no files."""
+    def failing(history, network, cfg):
+        raise ValueError("thresholds failed")
+
+    monkeypatch.setattr(table_module, "thresholds", failing)
+    for module, name in ((station_methods, "forecast_stations"),
+                         (station_methods, "baseline_stations"),
+                         (section_methods, "baseline_sections")):
+        monkeypatch.setattr(module, name, unexpected(name))
+    out = tmp_path / "replay"
+    with pytest.raises(ValueError, match="thresholds failed"):
+        replay("2026-10", date(2026, 8, 31), **replay_args(
+            pipeline, out, method=method_as(pipeline, tmp_path, kind)))
+    assert not out.exists()
+
+
+def test_a_disruption_in_the_target_month_changes_no_replay_score(pipeline, tmp_path):
+    """M3: disruptions leave days out of the thresholds only. The thresholds come from
+    weeks before the cutoff, so a disrupted target day changes neither the scores nor
+    the label match."""
+    storm = date(2026, 10, 14)
+    cfg = config_with(pipeline, tmp_path / "storm.yaml", disruptions=[
+        {"date": storm, "reason": "made up", "source": "test"}])
+    method = method_as(pipeline, tmp_path, "baseline")
+    reports = [replay("2026-10", date(2026, 8, 31), **replay_args(
+        pipeline, tmp_path / name, method=method, cfg=config))
+        for name, config in (("normal", pipeline.cfg), ("storm", cfg))]
+    normal, disrupted = reports
+    assert normal["inputs"]["config_sha256"] != disrupted["inputs"]["config_sha256"]
+    assert normal["scores"]["first_day"] <= storm.isoformat() <= normal["scores"]["last_day"]
+    assert storm.isoformat() not in disrupted["scores"]["left_out"]
+    assert disrupted["scores"] == normal["scores"]
+    assert disrupted["label_match"] == normal["label_match"] is not None
 
 
 def test_replay_never_reads_the_month_after_its_target(pipeline, tmp_path):

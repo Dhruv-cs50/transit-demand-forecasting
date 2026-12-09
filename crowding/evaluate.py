@@ -215,18 +215,14 @@ def label_counts(errors: pd.DataFrame, cuts: dict) -> dict:
     """How many cells' forecast level matches the reconstructed actual's level.
 
     `errors` has `section, forecast, actual`, one row per scored cell (as from
-    `section_errors`). `cuts` are `table.thresholds` from the forecast's cutoff. Returns
-    `{"matched": int, "cells": int}`. Raises ValueError if a section has no thresholds.
+    `section_errors`). `cuts` are `table.thresholds` from the forecast's cutoff, checked
+    by `table.read_cuts` exactly as the table checks them. Returns
+    `{"matched": int, "cells": int}`. Raises ValueError if a section has no thresholds
+    or bad ones.
     """
     sections = pd.Index(errors["section"]).astype("str")
     used = sorted(set(sections))
-    missing = [s for s in used if s not in cuts]
-    if missing:
-        raise ValueError(f"no label thresholds for section {missing[0]}")
-    low = np.array([cuts[s][0] for s in used], dtype="float64")
-    high = np.array([cuts[s][1] for s in used], dtype="float64")
-    if not (np.isfinite(low) & np.isfinite(high) & (low <= high)).all():
-        raise ValueError("label thresholds must be finite, with p33 at or below p67")
+    low, high = crowding_table.read_cuts(cuts, used)
     position = pd.Index(used).get_indexer(sections)
     levels = [crowding_table.level_codes(_read_amounts(errors[name], name),
                                          low[position], high[position])
@@ -1169,18 +1165,19 @@ def run_stage(stage: str, *, data: Path, network: Path, out: Path, workers: int,
 # --- Replay ----------------------------------------------------------------------
 
 
-def _replay_scores(data: Path, target: str, rows: pd.DataFrame, sections: pd.DataFrame,
-                   trips: pd.DataFrame | None, network: Network, cfg: dict, cuts: dict
-                   ) -> tuple[dict | None, dict | None, dict]:
+def _replay_scores(data: Path, target: str, ready: bool, rows: pd.DataFrame,
+                   sections: pd.DataFrame, trips: pd.DataFrame | None, network: Network,
+                   cfg: dict, cuts: dict | None) -> tuple[dict | None, dict | None, dict]:
     """Scores and label matches against the reconstructed actuals, and the data files
     read for them. `cuts` are the label thresholds from the replay's cutoff.
 
     R59: the target is scored from its own file, read through its last day, and never
     from a later month's. With calendar dates that day stays open, so it is left out
     and the scores cover the days before it. The later full-month score is Task 8's,
-    never a new replay. Returns `(None, None, {})` only if the target's file is missing.
+    never a new replay. `ready` is the replay's one check that the target's file
+    exists (M1); only without it is the result `(None, None, {})`.
     """
-    if not (data / "trips" / f"{target}.parquet").exists():
+    if not ready:
         return None, None, {}
     files = _data_files(data, target)
     actuals = History.until(data, month_days(target)[-1])
@@ -1243,10 +1240,15 @@ def replay(target: str, cutoff: date, *, data: Path, network: Path, method: Path
         if os.path.lexists(path):
             raise FileExistsError(f"{path} already exists, and a replay never overwrites it")
 
+    # M1: decided once. A replay waiting for data computes no thresholds, so they can't
+    # stop it; a target file that arrives later in the run changes nothing.
+    ready = (data / "trips" / f"{target}.parquet").exists()
     files = _data_files(data, f"{cutoff:%Y-%m}")
     history = History.until(data, cutoff)
     _check_start(history, config)
     identity = run_identity(_PACKAGE if repo is None else Path(repo))
+    # Before the forecast, as in the stages, so a failure here costs no fitting.
+    cuts = crowding_table.thresholds(history, net, config) if ready else None
     days = month_days(target)
     settings = {key: chosen[key] for key in _SETTINGS}
     found = _Candidate(chosen["method"])
@@ -1266,10 +1268,9 @@ def replay(target: str, cutoff: date, *, data: Path, network: Path, method: Path
         rows = station_methods.baseline_stations(history, days, n, config)
         sections = section_methods.baseline_sections(history, days, n, net, config)
     found.add_largest(rows, _past_peaks(history))
-    cuts = crowding_table.thresholds(history, net, config)
     del history
-    scores, labels, scored_files = _replay_scores(data, target, rows, sections, trips, net,
-                                                  config, cuts)
+    scores, labels, scored_files = _replay_scores(data, target, ready, rows, sections, trips,
+                                                  net, config, cuts)
     if (_data_files(data, f"{cutoff:%Y-%m}") != files
             or (scored_files and _data_files(data, target) != scored_files)):
         raise RuntimeError("the data files changed during the replay, so nothing was written")

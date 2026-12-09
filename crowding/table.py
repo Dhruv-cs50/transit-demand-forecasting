@@ -90,16 +90,26 @@ def level_codes(riders: np.ndarray, p33: np.ndarray, p67: np.ndarray) -> np.ndar
 
 
 def _disruption_days(cfg: dict) -> set[date]:
-    """The dates in `disruptions`. YAML gives a date or, if quoted, its ISO text."""
+    """The dates in `disruptions`. YAML gives a date or, if quoted, its ISO text.
+
+    Each entry is `{date, reason, source}`, with a reason and a source that aren't
+    empty: a disruption changes the thresholds and so every label, so it must be
+    traceable.
+    """
     days = set()
     for entry in cfg.get("disruptions") or []:
-        value = entry.get("date") if isinstance(entry, dict) else None
+        if not isinstance(entry, dict):
+            raise ValueError("every disruption must be a date, a reason and a source")
+        value = entry.get("date")
         if isinstance(value, date) and not isinstance(value, datetime):
-            days.add(value)
-        elif isinstance(value, str) and _ISO_DATE.fullmatch(value):
-            days.add(date.fromisoformat(value))
+            day = value
         else:
-            raise ValueError("every disruption needs a date, as YYYY-MM-DD")
+            day = _read_iso_date(value, "every disruption's date")
+        for key in ("reason", "source"):
+            text = entry.get(key)
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError(f"every disruption needs a {key}, as text")
+        days.add(day)
     return days
 
 
@@ -189,9 +199,13 @@ def forecast_id(table: dict) -> str:
 
 
 def _read_created_at(value: object) -> datetime:
+    message = "created_at must be UTC, as YYYY-MM-DDTHH:MM:SSZ"
     if not isinstance(value, str) or not _CREATED_AT.fullmatch(value):
-        raise ValueError("created_at must be UTC, as YYYY-MM-DDTHH:MM:SSZ")
-    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+        raise ValueError(message)
+    try:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        raise ValueError(message) from None
 
 
 def _read_iso_date(value: object, name: str) -> date:
@@ -227,14 +241,23 @@ def _read_meta(meta: dict) -> tuple[date, dict[date, str]]:
     return through, kinds
 
 
-def _read_cuts(cuts: dict, sections: list[str]) -> tuple[np.ndarray, np.ndarray]:
-    """The thresholds of each of `sections`, in order."""
+def read_cuts(cuts: dict, sections: list[str]) -> tuple[np.ndarray, np.ndarray]:
+    """The 33rd and 67th percentiles of each of `sections`, in order, checked.
+
+    The one reader of `thresholds` output, for the table and for the label scores
+    alike. Raises ValueError if a section has none, or they aren't two finite numbers
+    with the 33rd percentile at or below the 67th.
+    """
     low, high = [], []
     for section in sections:
         if section not in cuts:
             raise ValueError(f"no thresholds for section {section}")
-        p33, p67 = (float(p) for p in cuts[section])
-        _check_cuts(p33, p67, f"the thresholds for {section}")
+        name = f"the thresholds for {section}"
+        try:
+            p33, p67 = (float(p) for p in cuts[section])
+        except (TypeError, ValueError):
+            raise ValueError(f"{name} must be two numbers") from None
+        _check_cuts(p33, p67, name)
         low.append(p33)
         high.append(p67)
     return np.array(low, dtype="float64"), np.array(high, dtype="float64")
@@ -280,8 +303,15 @@ def _days_block(forecast: pd.DataFrame, kinds: dict[date, str], names: list[str]
         {"service_date": DATE_DTYPE, "section": "str", "service_hour": "int64"})
     grid = grid.merge(forecast, on=_CELL, how="left")
     riders = grid["riders"].fillna(0.0).to_numpy(dtype="float64")
+    # I1: a day with no riders on its operating cells (no rows, all zero, or rows only
+    # outside the operating hours) would be published as quieter with 0 riders. Refuse
+    # it, so the assistant shows no estimate rather than a confident label.
+    totals = pd.Series(riders).groupby(grid["service_date"].to_numpy()).sum()
+    for day in sorted(kinds):
+        if not totals.get(pd.Timestamp(day), 0.0) > 0:
+            raise ValueError(f"the forecast has no riders on {day.isoformat()}")
     used = sorted(set(grid["section"]))
-    low, high = _read_cuts(cuts, used)
+    low, high = read_cuts(cuts, used)
     position = pd.Index(used).get_indexer(grid["section"])
     codes = level_codes(riders, low[position], high[position])
     # Rounded only now, after the level is set: half a rider rounds up.
@@ -326,7 +356,8 @@ def build_table(sections: pd.DataFrame, cuts: dict, network: Network, meta: dict
 
     - `sections`: the forecast's section riders, with `AssignResult.sections` columns,
       on target days only. Riders outside operating cells are dropped. An operating
-      cell with no row has 0 riders.
+      cell with no row has 0 riders, but every target day needs riders on its
+      operating cells.
     - `cuts`: `thresholds` from the forecast's own cutoff.
     - `meta`: exactly `forecast_type` (month_ahead or refreshed), `method` (stations or
       baseline), `data_through` (the cutoff, YYYY-MM-DD), `created_at` (UTC,

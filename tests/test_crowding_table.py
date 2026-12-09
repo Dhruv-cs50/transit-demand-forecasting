@@ -232,7 +232,16 @@ def test_thresholds_need_twelve_weeks_after_history_start(history):
         thresholds(history, NETWORK, {**CFG, "history_start": "2026-07-07"})
 
 
-@pytest.mark.parametrize("entry", [{"reason": "no date"}, {"date": "August 4"}, "2026-08-04"])
+GOOD_ENTRY = {"date": "2026-08-04", "reason": "made up", "source": "test"}
+
+
+@pytest.mark.parametrize("entry", [
+    {"reason": "no date", "source": "test"}, {**GOOD_ENTRY, "date": "August 4"},
+    {**GOOD_ENTRY, "date": "2026-02-30"}, "2026-08-04",
+    # M5: every entry says why and where from, so a changed label can be traced.
+    {"date": "2026-08-04", "source": "test"}, {**GOOD_ENTRY, "reason": ""},
+    {**GOOD_ENTRY, "reason": "  "}, {"date": "2026-08-04", "reason": "made up"},
+    {**GOOD_ENTRY, "source": ""}, {**GOOD_ENTRY, "source": 7}, {**GOOD_ENTRY, "reason": None}])
 def test_thresholds_refuse_a_bad_disruption_entry(history, entry):
     with pytest.raises(ValueError, match="disruption"):
         thresholds(history, NETWORK, {**CFG, "disruptions": [entry]})
@@ -425,6 +434,46 @@ def test_build_table_refuses_bad_meta(changes):
     with pytest.raises(ValueError):
         build_table(frame, cuts, NETWORK, meta(**{"day_types": {"2027-01-04": "weekday"},
                                                   **changes}))
+
+
+@pytest.mark.parametrize("change", ["drop", "zero", "outside"])
+def test_build_table_refuses_a_target_day_the_forecast_does_not_cover(cuts, change):
+    """I1: a day with no riders on its operating cells would be published as quieter
+    with 0 riders everywhere. It must be refused, so the assistant shows no estimate."""
+    days = TARGET[:3]
+    frame = forecast_sections(days=days)
+    gap = days[1]
+    on_gap = frame["service_date"] == pd.Timestamp(gap)
+    if change == "drop":
+        frame = frame[~on_gap]
+    elif change == "zero":
+        frame.loc[on_gap, "riders"] = 0.0
+    else:                               # riders only outside the operating hours
+        kind = day_type(gap, CFG)
+        inside = [(s, h) in NETWORK.operating(kind)
+                  for s, h in zip(frame["section"], frame["service_hour"])]
+        frame = frame[~(on_gap & np.array(inside))]
+        assert frame.loc[frame["service_date"] == pd.Timestamp(gap), "riders"].sum() > 0
+    day_types = {d.isoformat(): day_type(d, CFG) for d in days}
+    with pytest.raises(ValueError, match=gap.isoformat()) as raised:
+        build_table(frame.reset_index(drop=True), cuts, NETWORK, meta(day_types=day_types))
+    message = str(raised.value)
+    assert not re.search(r"[0-9]+\.[0-9]", message)       # the date only, no riders
+    for other in (days[0], days[2]):
+        assert other.isoformat() not in message
+
+
+def test_created_at_must_be_a_real_time():
+    """M6: an impossible time gets this module's own message, like an impossible date."""
+    frame = forecast_sections(days=[date(2027, 1, 4)])
+    cuts = {s: (1.0, 2.0) for k in DAY_TYPES for s, _ in NETWORK.operating(k)}
+    for bad in ("2026-13-45T00:00:00Z", "2026-12-08T25:00:00Z"):
+        with pytest.raises(ValueError, match="created_at must be") as raised:
+            build_table(frame, cuts, NETWORK, meta(
+                day_types={"2027-01-04": "weekday"}, created_at=bad))
+        assert raised.value.__suppress_context__
+        with pytest.raises(ValueError, match="created_at must be"):
+            forecast_id({"created_at": bad})
 
 
 def test_build_table_refuses_missing_or_bad_thresholds(forecast, cuts):
