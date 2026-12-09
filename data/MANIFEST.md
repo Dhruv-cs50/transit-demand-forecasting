@@ -121,6 +121,36 @@ shasum -a 256 "Ridership Report 2019.zip" "BART Ridership 2022.zip" \
               "Ridership 2025 (1).zip"
 ```
 
+### 2026 workbooks (scoring only)
+
+Six loose workbooks, downloaded by hand from
+<https://www.bart.gov/about/reports/ridership> on **2026-12-09**, after the
+Jan–Jun 2026 forecast was frozen. Keep them in `data/raw/bart/` (gitignored).
+They are used only to score that frozen forecast
+(`scripts/score_frozen_2026.py`, result in `docs/frozen_2026_score.json`). They
+are **not** in the committed `feature_store.parquet`, and not in the cloud
+bucket, so the API and every published number still use data through 2025-12.
+
+| File | Source | Downloaded | SHA-256 |
+|---|---|---|---|
+| `Ridership_202601.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `b19e0ba6749443d7a0446598f1c1cd38d4a11ba1517801bdc8852365b2a8d85b` |
+| `Ridership_202602.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `3c7c624b0428bdb8a356a97aedb913ba77d57e1384b6861e836b69996e78e227` |
+| `Ridership_202603.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `3250b95f05712866f14abe3daf18965ac8ee436525bec28fcd3388c78e3d2f67` |
+| `Ridership_202604.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `2918b043d0a67e22bb758e2fdc62657013d5e64121185795b04de7ae2d8cf5e3` |
+| `Ridership_202605.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `3c4da3eb634da836f766913a3a66631d1a6122e9d3903cd303fffba789abecba` |
+| `Ridership_202606.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `051ff82597c249ceddb860e9be9e2d7bfabffbcdac9641923005f85977913051` |
+
+Checked on 2026-12-09: same layout as 2024–2025 (sheets `Total Trips`,
+`Average Weekday`, `Average Saturday`, `Average Sunday`; codes on row 4), the
+same 50 station codes, no new or renamed station. Each station's `ridership`
+equals BART's own `Grand Total` row, and the 50 stations sum to the workbook's
+system total. The pipeline code reproduces the committed store's Jul–Dec 2025
+values exactly from the 2025 workbooks. In `Ridership_202605.xlsx` (72 KB
+against about 81 KB for the others) the three `Average` sheets leave some
+origin–destination cells blank; `Total Trips`, the target, is complete (2,500
+cells). The day-type identity ratio for 2026 is 1.000 in March and April and
+1.011–1.048 in the months with a weekday holiday, the same pattern as 2024–2025.
+
 ## Workbook format
 
 Two vintages, both handled:
