@@ -117,8 +117,26 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _git(*args: str) -> str:
-    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout.strip()
+def _git(*args: str) -> str | None:
+    """Git output, or None outside a git checkout (for example an unzipped submission)."""
+    try:
+        return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def code_version() -> tuple[str, str]:
+    """(commit, dirty flag). Outside git, the commit comes from SNAPSHOT.txt if present."""
+    commit = _git("rev-parse", "HEAD")
+    if commit is not None:
+        dirty = _git("status", "--porcelain", "--", "scripts", "configs", "data")
+        return commit, str(bool(dirty))
+    snap = Path("SNAPSHOT.txt")
+    if snap.exists():
+        for line in snap.read_text().splitlines():
+            if line.startswith("Commit:"):
+                return line.split(":", 1)[1].strip() + " (from SNAPSHOT.txt)", "unknown"
+    return "unknown (not a git checkout)", "unknown"
 
 
 def main() -> None:
@@ -147,6 +165,7 @@ def main() -> None:
                 f"origin={split['val_end']} test={preds['period'].min():%Y-%m}..{preds['period'].max():%Y-%m}")
     env = (f"python {platform.python_version()}; uv.lock sha256:{_sha256(LOCK)[:12]}"
            if LOCK.exists() else f"python {platform.python_version()}; requirements-lock.txt")
+    commit, dirty = code_version()
     new = not RECORDS.exists()
     with RECORDS.open("a", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=RECORD_FIELDS)
@@ -155,8 +174,7 @@ def main() -> None:
         for rule, r in results.items():
             w.writerow({
                 "experiment_id": EXPERIMENT_ID, "run_id": f"{EXPERIMENT_ID}-{rule}-{stamp}",
-                "timestamp_utc": stamp, "git_commit": _git("rev-parse", "HEAD"),
-                "git_dirty": bool(_git("status", "--porcelain", "--", "scripts", "configs", "data")),
+                "timestamp_utc": stamp, "git_commit": commit, "git_dirty": dirty,
                 "command": COMMAND, "data_sha256": _sha256(STORE), "split_id": split_id,
                 "config": json.dumps({"rule": rule, "horizon_months": 6}), "seed": "none (deterministic)",
                 "environment": env, "metric": "WAPE (pooled)", "value": round(r["wape_pct"], 4),

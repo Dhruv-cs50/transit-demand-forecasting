@@ -69,3 +69,11 @@ def test_committed_store_reproduces_the_published_seasonal_naive_score():
     assert sn["n"] == 300
     assert sn["wape_pct"] == pytest.approx(10.75, abs=0.005)
     assert sn["mae"] == pytest.approx(10333, abs=0.5)
+
+
+def test_code_version_works_outside_a_git_checkout(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(be, "_git", lambda *a: None)
+    assert be.code_version() == ("unknown (not a git checkout)", "unknown")
+    (tmp_path / "SNAPSHOT.txt").write_text("Branch: final/pa5\nCommit:     abc123\n")
+    assert be.code_version() == ("abc123 (from SNAPSHOT.txt)", "unknown")
