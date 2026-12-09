@@ -15,6 +15,29 @@ Google Cloud.
 
 ---
 
+## CS 163 final submission (Fall 2026, Team 15)
+
+| | |
+| --- | --- |
+| Repository | https://github.com/Dhruv-cs50/transit-demand-forecasting (the course-organization copy is pending an invitation) |
+| Public site | https://cs-163-final-project-tra-f1136.web.app |
+| Forecast API | https://transit-api-308878596074.us-west2.run.app/docs |
+| Snapshot | branch `final/pa5`; the exact commit is in `SNAPSHOT.txt` in the submitted ZIP |
+
+Reproduce the results the report relies on:
+
+```bash
+uv sync
+uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # 605 passed, 2 skipped
+uv run python scripts/eda_claims.py            # docs/exploration/: claim table, summary, figures
+uv run python scripts/baseline_experiment.py   # experiments/E001-baseline-rule/: 10.75% vs 7.41% WAPE
+```
+
+Saved results: the leaderboard and three-origin comparison are in
+`website/data/model_comparison.json` and `website/data/backtest_windows.json`. EDA output is in
+`docs/exploration/`, and experiment E001 in `experiments/`. Data rules are in
+`docs/data-pipeline-checklist.md`, `data/README.md` and `data/MANIFEST.md`.
+
 ## Collaborators and AI use
 
 - **Dhruv Punit Shah**: author and owner of the project, its decisions and its results.
@@ -167,8 +190,8 @@ Requires Git and [uv](https://docs.astral.sh/uv/). uv installs Python 3.14.0 (pi
 `.python-version`) and the exact library versions in `pyproject.toml` and `uv.lock`.
 
 ```bash
-git clone <repository URL>
-cd <repository folder>
+git clone https://github.com/Dhruv-cs50/transit-demand-forecasting.git
+cd transit-demand-forecasting
 uv sync
 ```
 
