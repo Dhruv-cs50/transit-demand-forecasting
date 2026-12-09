@@ -12,7 +12,8 @@ From the unzipped submission ZIP (a `git archive`, so no `.git`), the same comma
 
 To score it, download BART's six 2026 workbooks by hand from <https://www.bart.gov/about/reports/ridership> into `data/raw/bart/` (git ignores that folder; `data/MANIFEST.md` lists their sha256), then run
 `uv run python scripts/score_frozen_2026.py`. It checks the frozen file's hash, reads the workbooks with the pipeline's own code, checks them against BART's Grand Total rows, and writes `docs/frozen_2026_score.json`. It leaves the committed `feature_store.parquet` alone (it writes `data/processed/feature_store_2026.parquet`, which git ignores). Options: `--workbooks DIR`, `--out FILE`.
-Never regenerate the frozen file after any 2026 month is in the store: `freeze_forecast.py` refuses a store that ends after 2025-12.
+Without the workbooks (the submission ZIP has none), the script reads `data/actuals_2026.csv` instead, the same Jan–Nov 2026 station-month numbers written from the workbooks with each one's sha256, and writes the same `docs/frozen_2026_score.json`.
+Never regenerate the frozen file after any 2026 month is in the store: `freeze_forecast.py` refuses a store that ends after 2025-12. (The committed store still ends in Dec 2025. Since 2026-12-09 the live API's cloud store runs through Nov 2026, so its default forecast is no longer this file; `as_of` 2025-12-31 still returns it.)
 
 Result (`docs/frozen_2026_score.json`, 300 station-months, Jan to Jun 2026):
 - P50 WAPE 4.21%, against 12.56% for seasonal naive (same month of 2025); SARIMA is better at 48 of 50 stations.

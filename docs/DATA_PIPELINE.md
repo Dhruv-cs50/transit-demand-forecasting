@@ -188,8 +188,8 @@ Exit codes: `0` published or unchanged; `1` the build or the gate failed; `2` a 
 ### What this does and does not change
 
 - The API's SARIMA reads only `ridership`. Weather and Sharks data the job fetches cannot change a forecast. A new BART
-  workbook can: it adds months, so the store's last month (`/health` `store_last_month`, 2025-12-01 on 2026-10-28) moves
-  and the default forecast starts the month after it.
+  workbook can: it adds months, so the store's last month (`/health` `store_last_month`: 2025-12-01 until 2026-12-09,
+  2026-11-01 since) moves and the default forecast starts the month after it.
 - **BART is manual.** bart.gov answers automated requests with HTTP 403. Download the workbook in a browser, upload it,
   and run the job (or wait for the 03:15 run). The API picks the new store up within `STORE_TTL_SECONDS` (600) or on its next cold start:
 
@@ -199,7 +199,12 @@ gcloud run jobs execute transit-ingest --region us-west2 --wait
 ```
 
   The gate rejects a store with a month later than the last closed month.
-  No 2026 workbook has been uploaded yet, so this path has not run in the cloud (story S9-13).
+  This path ran on **2026-12-09** (story S9-13 / R6-LIVE): the eleven Jan–Nov 2026 workbooks (sha256s in
+  `data/MANIFEST.md`) were uploaded to `raw/bart/` and the job was run by hand (execution `transit-ingest-cltlr`).
+  All 10 gate checks passed (SARIMA backtest 3.21%) and it published run `20261209T214347Z-708184`: 3,550 rows,
+  50 stations, 2019-01 to 2026-11, store sha256 `30f64f85…`. Its 2019–2025 rows equal the previous served store
+  in every column. The serving store now runs through **Nov 2026**, so the API's default forecast is
+  **Dec 2026 – May 2027**; `as_of` 2025-06-30 and 2025-12-31 return the same values as before the upload.
 - The leaderboard, `benchmarks.py`, `export_website_data.py` and the website read the committed
   `data/processed/feature_store.parquet` (through `feature_store_enriched.parquet`, which `feature_engineering.py` builds from it). Only the API reads the cloud store.
 
@@ -213,7 +218,7 @@ gcloud run jobs execute transit-ingest --region us-west2 --wait
 | What the pointer says | `gcloud storage cat gs://…-transit-data/processed/serving.json` |
 | Why a run did not publish | `gcloud storage cat gs://…-transit-data/processed/runs/<run_id>/gate.json` |
 | Check everything | `API_URL=<API> scripts/smoke_cloud.sh` (read-only; 7 checks) |
-| Roll back | Run directories are write-once and the bucket keeps noncurrent object versions for 30 days, so an earlier `processed/serving.json` can be restored (design §6). Not rehearsed |
+| Roll back | Run directories are write-once and the bucket keeps noncurrent object versions for 30 days, so an earlier `processed/serving.json` can be restored (design §6). Pause the scheduler first (`gcloud scheduler jobs pause transit-ingest-daily --location us-west2`): the old pointer's `input_fingerprint` no longer matches `raw/**`, so the next 03:15 run would republish. Then copy the earlier generation over the pointer, e.g. `gcloud storage cp "gs://…-transit-data/processed/serving.json#1796642184388606" gs://…-transit-data/processed/serving.json` (the pre-2026 pointer, run `20261207T111518Z-4f013d`). Rehearsed on 2026-12-09 against a `file://` copy of the bucket, not on the live bucket |
 | Test without GCP | `python -m machine_learning_files.cloud_ingest --bucket file:///<dir> --dry-run` |
 
 A failed gate never publishes. If the API cannot read or verify the cloud store it logs a warning and serves

@@ -30,15 +30,18 @@ same functions `benchmarks.py` scores (`fit_station` / `predict_station` in
 - **`as_of`** (optional) is the forecast anchor. The history is the months from
   `data.train_start` (2022-01) that have ended on or before `as_of`: a
   month-end date keeps its own month, a mid-month date leaves it out. Without
-  `as_of`, the history is Jan 2022 – Dec 2025 (the store's 2019 months are never
-  used), so the forecast covers Jan–Jun 2026.
+  `as_of`, the history runs from Jan 2022 to the store's last month (the store's
+  2019 months are never used). Since 2026-12-09 the live store ends in Nov 2026,
+  so the default forecast covers Dec 2026 – May 2027; before that it ended in Dec
+  2025 and the default covered Jan–Jun 2026.
 
 ## What the numbers mean
 
 - `"as_of": "2025-06-30"` reproduces the published Jul–Dec 2025 test forecasts
-  exactly; that is where the 3.21% WAPE comes from. The default forecast, refit
-  through Dec 2025, was frozen and later scored on BART's Jan–Jun 2026 workbooks:
-  4.21% WAPE (`docs/frozen_2026_score.json`, `scripts/score_frozen_2026.py`).
+  exactly; that is where the 3.21% WAPE comes from. The default forecast as it was
+  before 2026-12-09, refit through Dec 2025, was frozen and later scored on BART's
+  Jan–Jun 2026 workbooks: 4.21% WAPE (`docs/frozen_2026_score.json`,
+  `scripts/score_frozen_2026.py`). `"as_of": "2025-12-31"` still returns it.
 - P10/P90 are SARIMA's own band (nominal 80%) narrowed around P50 by one width
   factor, k = 0.75, the same band the website publishes:
   `p10 = p50 - k (p50 - p10_raw)`, `p90 = p50 + k (p90_raw - p50)`. k was fitted

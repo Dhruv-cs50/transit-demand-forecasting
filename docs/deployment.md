@@ -25,6 +25,29 @@ BigQuery, Cloud Functions and Pub/Sub are not used.
 model and store: `store_source` (`cloud` or `baked`), `store_run_id`,
 `store_sha256` and `store_last_month`.
 
+Verified on 2026-12-09 (13:50 PST; 21:50 UTC), after the Jan–Nov 2026 BART workbooks were
+published (the store now runs through **Nov 2026**):
+
+- The eleven workbooks were uploaded to `raw/bart/` and `gcloud run jobs execute transit-ingest
+  --region us-west2 --wait` ran (execution `transit-ingest-cltlr`, image `transit-ingest:a156811`).
+  All 10 gate checks passed, including the SARIMA backtest at 3.21%, and the job published run
+  `20261209T214347Z-708184`: 3,550 rows, 50 stations, 2019-01 to 2026-11, store sha256 `30f64f85…`.
+  Every 2026 month equals the workbook's Grand Total; the 2019–2025 rows equal the previous store's.
+- `/health` reports `store_source: "cloud"`, `store_run_id: "20261209T214347Z-708184"`,
+  `store_last_month: "2026-11-01"` (before: run `20261207T111518Z-4f013d`, sha256 `ee7613cb…`,
+  last month 2025-12-01). The API swapped stores within its 600 s TTL; no image or service
+  setting changed.
+- `POST /forecast` with no `as_of` now returns **Dec 2026 – May 2027** for all 50 stations.
+  With `as_of` 2025-06-30 and 2025-12-31, all 50 stations return exactly the values they returned
+  before the upload (1,800 numbers, difference 0). Those agree with the published Jul–Dec 2025
+  forecasts (`docs/window_forecasts.csv`) and the frozen Jan–Jun 2026 file to within 3e-6
+  relative; the 2-decimal files were written on Python 3.14 / statsmodels 0.15, so some last
+  digits differ, as they did before the upload.
+- `scripts/smoke_cloud.sh` passed 7 of 7 checks, including 50 live forecasts at
+  `as_of=2025-06-30` scoring 3.21% WAPE (3.2110) over 300 station-months.
+- With the service warm (min instances 1), 150 sequential `POST /forecast` calls from a laptop
+  took 0.126–0.307 s each, median about 0.15 s.
+
 Verified on 2026-12-08 (20:50 PST; 2026-12-09 04:50 UTC), from a laptop with no gcloud session:
 
 - `/health` reports `store_source: "cloud"`, `store_run_id: "20261207T111518Z-4f013d"`, store
@@ -108,7 +131,7 @@ keeps the current store.
 
 | Data | Location | Notes |
 | --- | --- | --- |
-| Raw inputs | `raw/bart/`, `raw/weather/`, `raw/events/` | The 20 inputs the committed store was built from (4 BART zips, 12 monthly 2025 workbooks, 2 weather and 2 events archives), checked against sha256s pinned in `configs/ingest.yaml`, plus objects the job fetches (2026 weather and Sharks). BART workbooks are uploaded by hand. Optional `raw/caltrain/awr_monthly.csv` (uploaded by hand after each Caltrain report; checked, never blocks BART) |
+| Raw inputs | `raw/bart/`, `raw/weather/`, `raw/events/` | The 20 inputs the committed store was built from (4 BART zips, 12 monthly 2025 workbooks, 2 weather and 2 events archives), checked against sha256s pinned in `configs/ingest.yaml`, plus objects the job fetches (2026 weather and Sharks) and the eleven Jan–Nov 2026 BART workbooks uploaded on 2026-12-09 (not pinned; their sha256s are in `data/MANIFEST.md` and in the run's `manifest.json`). BART workbooks are uploaded by hand. Optional `raw/caltrain/awr_monthly.csv` (uploaded by hand after each Caltrain report; checked, never blocks BART) |
 | Published stores | `processed/runs/<run_id>/` | `feature_store.parquet`, `gate.json`, `manifest.json`, and `caltrain_store.parquet` when a valid Caltrain series was uploaded. Written once, never overwritten |
 | Serving pointer | `processed/serving.json` | The only overwritten object: `run_id`, `store_object`, `store_sha256`, `input_fingerprint`, `published_at`. Written last, only after the gate passes |
 

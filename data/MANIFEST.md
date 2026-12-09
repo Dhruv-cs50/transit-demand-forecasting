@@ -121,15 +121,26 @@ shasum -a 256 "Ridership Report 2019.zip" "BART Ridership 2022.zip" \
               "Ridership 2025 (1).zip"
 ```
 
-### 2026 workbooks (scoring only)
+### 2026 workbooks (scoring and the live API)
 
-Six loose workbooks, downloaded by hand from
+Eleven loose workbooks, Jan–Nov 2026, downloaded by hand from
 <https://www.bart.gov/about/reports/ridership> on **2026-12-09**, after the
 Jan–Jun 2026 forecast was frozen. Keep them in `data/raw/bart/` (gitignored).
-They are used only to score that frozen forecast
-(`scripts/score_frozen_2026.py`, result in `docs/frozen_2026_score.json`). They
-are **not** in the committed `feature_store.parquet`, and not in the cloud
-bucket, so the API and every published number still use data through 2025-12.
+They are used for two things:
+
+- Jan–Jun score that frozen forecast (`scripts/score_frozen_2026.py`, result in
+  `docs/frozen_2026_score.json`).
+- All eleven were uploaded to the cloud bucket's `raw/bart/` on 2026-12-09 and
+  the ingest job published them (run `20261209T214347Z-708184`), so the **live
+  API's** store runs through 2026-11 (`docs/deployment.md`).
+
+They are **not** in the committed `feature_store.parquet`, so the leaderboard,
+the website charts and every other published number still use data through
+2025-12. `data/actuals_2026.csv` holds their station-month `ridership` (Total
+Trips, the store's target; 550 rows, each with its workbook's sha256), written
+by `uv run python scripts/score_frozen_2026.py --write-actuals-csv`, so the
+2026 scoring runs without the workbooks. Its values equal the live store's
+2026 rows exactly.
 
 | File | Source | Downloaded | SHA-256 |
 |---|---|---|---|
@@ -139,6 +150,11 @@ bucket, so the API and every published number still use data through 2025-12.
 | `Ridership_202604.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `2918b043d0a67e22bb758e2fdc62657013d5e64121185795b04de7ae2d8cf5e3` |
 | `Ridership_202605.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `3c4da3eb634da836f766913a3a66631d1a6122e9d3903cd303fffba789abecba` |
 | `Ridership_202606.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `051ff82597c249ceddb860e9be9e2d7bfabffbcdac9641923005f85977913051` |
+| `Ridership_202607.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `378fbd4ae0e3245f4993ccdfdb6f72dae18ca1f1dd8ba24408bc2bfea82c3435` |
+| `Ridership_202608.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `d741b866d19eb26e33501a9bdaa644a291dee9505534fe7c9b0db6b44cbab2eb` |
+| `Ridership_202609.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `f696faf9f8f4d5a6967c118b2c3580796208c4e40756dabc80a3dd2e82b4d465` |
+| `Ridership_202610.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `57653a205872d20dda3aa4784100fb999958aa0cc92d7376c8029c714fcaf2e9` |
+| `Ridership_202611.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `5eebc7439724ca38667d01ee57ae9c756b468bb69f152fa7c8149be48ee0275b` |
 
 Checked on 2026-12-09: same layout as 2024–2025 (sheets `Total Trips`,
 `Average Weekday`, `Average Saturday`, `Average Sunday`; codes on row 4), the
@@ -150,6 +166,12 @@ against about 81 KB for the others) the three `Average` sheets leave some
 origin–destination cells blank; `Total Trips`, the target, is complete (2,500
 cells). The day-type identity ratio for 2026 is 1.000 in March and April and
 1.011–1.048 in the months with a weekday holiday, the same pattern as 2024–2025.
+
+Jul–Nov 2026, checked on 2026-12-09 the same way: the same sheets, header row
+and 50 station codes, no blank `Total Trips` cell, and each station's
+`ridership` equals the `Grand Total` row; each month's 50 stations sum to the
+workbook's system total (Jul 5,490,531; Aug 5,621,355; Sep 5,759,104;
+Oct 6,143,163; Nov 4,963,669).
 
 ## Workbook format
 

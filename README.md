@@ -116,10 +116,11 @@ monthly trips 2022–25, Embarcadero against Pittsburg Center;
   seasonal naive, SARIMA better at 48 of 50 stations, P10–P90 coverage 94.3% for SARIMA's own band
   (83.7% with the published width factor k = 0.75). Worst months
   are March and June, about 6.7% too low. Reproduce with
-  `uv run python scripts/score_frozen_2026.py` (result: `docs/frozen_2026_score.json`). The
-  six workbooks must be downloaded by hand from bart.gov's ridership page into
-  `data/raw/bart/` (git ignores it); their sha256 hashes are in `data/MANIFEST.md` and in
-  `workbooks_sha256` in the JSON.
+  `uv run python scripts/score_frozen_2026.py` (result: `docs/frozen_2026_score.json`). It reads
+  the six workbooks from `data/raw/bart/` if they are there (downloaded by hand from bart.gov's
+  ridership page; git ignores the folder), and otherwise `data/actuals_2026.csv`, the same
+  station-month numbers written from them; either way the JSON is the same. Their sha256 hashes
+  are in `data/MANIFEST.md`, in the CSV and in `workbooks_sha256` in the JSON.
   - After the fact (run Dec 9–10 after the 2026 workbooks entered the project, data through Dec 2025 only, no settings chosen on 2026; only SARIMA was frozen in advance), the other models on the same months: pooled 4.43% (SARIMA better at 29/50 stations, Wilcoxon p = 0.11), ETS 5.04% (31/50, p = 0.057), Prophet 6.41% (42/50, p = 1.4e-8); the SARIMA+pooled average, 4.10%, beats SARIMA at 36/50 (p = 0.12, not significant). See `docs/alternatives_2026_score.json` (`uv run python scripts/score_2026_alternatives.py`).
   - Weekday-count test (after the fact: designed once the March and June misses were seen; nothing deployed changed): SARIMA fitted on trips per working weekday (Mon–Fri minus federal holidays) and scaled back cuts March 6.90% → 5.16% and June 6.84% → 4.10%, the two months with one more weekday than in 2025, but January and May, with one fewer, get worse (2.40% → 6.16%, 2.90% → 7.88%), so Jan–Jun WAPE rises 4.21% → 4.83% (worse at 34 of 50 stations, Wilcoxon p = 0.006), and it is worse in all three backtest windows too. See `docs/weekday_adjustment.json` (`uv run python scripts/weekday_adjustment.py`).
 - **SARIMA is best on the test window.** It beats Prophet at 46, persistence at
@@ -232,11 +233,13 @@ flowchart LR
   scores 3.21% on the holdout".
 - **Least privilege.** Each component has its own service account with one role
   on one resource; the bucket is private and versioned.
-- **Verified live.** `scripts/smoke_cloud.sh` passed 7 of 7 checks against the
-  deployed system on 2026-10-28, including 50 live forecasts that reproduce 3.21% WAPE;
-  no later smoke run is recorded. The last recorded live check, on 2026-12-08, read the API's
-  `/health` and compared the site's data files with the repository
-  ([docs/deployment.md](docs/deployment.md#what-is-live-and-how-to-check)).
+- **Verified live.** On 2026-12-09 BART's Jan–Nov 2026 workbooks were uploaded and the
+  ingest job published run `20261209T214347Z-708184` (all 10 gate checks passed), so the
+  API's store now runs through **Nov 2026** and its default forecast is **Dec 2026 – May 2027**.
+  `scripts/smoke_cloud.sh` then passed 7 of 7 checks against the deployed system, including
+  50 live forecasts at `as_of=2025-06-30` that reproduce 3.21% WAPE
+  ([docs/deployment.md](docs/deployment.md#what-is-live-and-how-to-check)). The leaderboard and
+  the website's charts still use the committed store, which ends in Dec 2025.
 
 What it does **not** do: forecasts do not refresh nightly (new weather cannot
 change a SARIMA forecast, which uses ridership only), and BART ingestion is
