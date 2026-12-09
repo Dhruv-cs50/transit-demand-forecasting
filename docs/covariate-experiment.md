@@ -86,7 +86,8 @@ Which decision this supports: **the same one, no improvement.** The mean d is ne
 rows, so no arm is better on relative error either. Weather is worse on both tests on the test
 window, as in riders. The Sharks arm's +23-rider gain on the test window disappears once stations
 weigh the same (−0.001 points, p = 0.98 and 0.80). On validation the Wilcoxon test finds every arm
-worse, Sharks included (p = 0.024), which the riders-based test did not. The count of stations where
+worse, Sharks included (p = 0.024); for the weather and the Sharks arms alone the riders-based
+test did not (p = 0.13 and 0.20). The count of stations where
 the arm is better is the same as in the first table, because a station's WAPE difference is its
 riders difference divided by its mean ridership, which never changes the sign.
 
