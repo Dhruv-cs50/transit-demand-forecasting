@@ -11,14 +11,16 @@ Metrics computed:
   - MASE  : Mean Absolute Scaled Error — compares vs seasonal naive baseline
   - sMAPE : Symmetric MAPE — handles both over and under forecasting equally
 
-Breakdowns:
-  - Overall (all stations, all hours)
+Breakdowns (compute_all_metrics, used by this file's command line):
+  - Overall (all stations, all months)
   - Per station (which stations are hardest to forecast?)
-  - Per hour-of-day (is the AM peak harder than midday?)
-  - Per day-of-week (are Mondays anomalous?)
-  - Event-day vs normal-day (does the model handle Sharks games well?)
-  - Weather-day vs clear-day (does rain improve or hurt accuracy?)
-  - By transit mode (rail vs bus vs ferry)
+  - Event months vs other months (does the model handle Sharks games well?)
+  - Rainy vs clear months (does rain improve or hurt accuracy?)
+  - By transit mode (BART is all rail, so this is a single row)
+
+The per-hour and day-of-week breakdowns from the project's hourly beginnings
+were removed: on monthly rows every timestamp is midnight on the 1st, so they
+had nothing to split.
 
 Usage:
     from evaluation.metrics import compute_all_metrics, print_report
@@ -402,46 +404,6 @@ def per_station_metrics(
     return df.head(top_n) if top_n else df
 
 
-def per_hour_metrics(
-    merged: pd.DataFrame,
-    pred_col: str = "p50",
-    actual_col: str = "ridership",
-) -> pd.DataFrame:
-    """Metrics broken down by hour of day — reveals peak vs off-peak accuracy."""
-    if "hour_of_day" not in merged.columns:
-        merged["hour_of_day"] = pd.to_datetime(merged["timestamp"]).dt.hour
-
-    rows = []
-    for hour, grp in merged.groupby("hour_of_day"):
-        r = _compute(f"Hour {hour:02d}:00", grp, pred_col=pred_col, actual_col=actual_col)
-        if r:
-            d = r.to_dict()
-            d["hour"] = hour
-            rows.append(d)
-    return pd.DataFrame(rows).sort_values("hour")
-
-
-def per_dow_metrics(
-    merged: pd.DataFrame,
-    pred_col: str = "p50",
-    actual_col: str = "ridership",
-) -> pd.DataFrame:
-    """Metrics by day of week — reveals Mon/Fri anomalies."""
-    if "day_of_week" not in merged.columns:
-        merged["day_of_week"] = pd.to_datetime(merged["timestamp"]).dt.dayofweek
-
-    DOW_NAMES = {0:"Mon", 1:"Tue", 2:"Wed", 3:"Thu", 4:"Fri", 5:"Sat", 6:"Sun"}
-    rows = []
-    for dow, grp in merged.groupby("day_of_week"):
-        r = _compute(f"{DOW_NAMES[dow]}", grp, pred_col=pred_col, actual_col=actual_col)
-        if r:
-            d = r.to_dict()
-            d["dow"] = dow
-            d["day_name"] = DOW_NAMES[dow]
-            rows.append(d)
-    return pd.DataFrame(rows).sort_values("dow")
-
-
 def event_day_metrics(
     merged: pd.DataFrame,
     pred_col: str = "p50",
@@ -563,14 +525,6 @@ def compute_all_metrics(
     log.info("Computing per-station metrics …")
     results["per_station"] = per_station_metrics(merged, train_df, pred_col=pred_col, actual_col=actual_col)
 
-    # Per hour
-    log.info("Computing per-hour metrics …")
-    results["per_hour"] = per_hour_metrics(merged, pred_col=pred_col, actual_col=actual_col)
-
-    # Per day of week
-    log.info("Computing per-DOW metrics …")
-    results["per_dow"] = per_dow_metrics(merged, pred_col=pred_col, actual_col=actual_col)
-
     # Event days
     log.info("Computing event-day metrics …")
     results["event_days"] = event_day_metrics(merged, pred_col=pred_col, actual_col=actual_col)
@@ -617,18 +571,6 @@ def print_report(results: dict) -> None:
         for _, row in df.tail(5).iterrows():
             print(f"    {row['station_id']:10s}  WAPE={row['WAPE_%']:.1f}%")
 
-    if "per_hour" in results and not results["per_hour"].empty:
-        df = results["per_hour"]
-        print(f"\n⏰ Hourly WAPE (AM peak vs PM peak vs midday)")
-        am   = df[df["hour"].between(7, 9)]["WAPE_%"].mean()
-        mid  = df[df["hour"].between(10, 15)]["WAPE_%"].mean()
-        pm   = df[df["hour"].between(16, 19)]["WAPE_%"].mean()
-        late = df[(df["hour"] >= 22) | (df["hour"] <= 5)]["WAPE_%"].mean()
-        print(f"  AM peak   (7–9am)  : {am:.1f}%")
-        print(f"  Midday   (10–3pm)  : {mid:.1f}%")
-        print(f"  PM peak  (4–7pm)   : {pm:.1f}%")
-        print(f"  Late night (10pm+) : {late:.1f}%")
-
     print(f"\n{'═'*55}\n")
 
 
@@ -641,7 +583,7 @@ def save_report(results: dict, output_dir: Path = EVAL_DIR) -> None:
             output_dir / "metrics_overall.csv", index=False
         )
 
-    for key in ["per_station", "per_hour", "per_dow", "transit_mode"]:
+    for key in ["per_station", "transit_mode"]:
         if key in results and not results[key].empty:
             results[key].to_csv(output_dir / f"metrics_{key}.csv", index=False)
 
