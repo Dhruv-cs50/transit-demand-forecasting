@@ -23,8 +23,7 @@ Built from the 60 workbooks plus the weather and events archives listed under
 [Covariate archives](#covariate-archives), with the code at the commit that last
 changed this file. A rebuild from the same inputs gives the same bytes in the
 environment that built it: Python 3.14.0, pandas 3.0.6, numpy 2.5.4, pyarrow
-26.0.0. `machine_learning_files/requirements.txt` sets only lower bounds, and
-other library versions can write different bytes, so outside that environment
+26.0.0 (pinned in `uv.lock` and `requirements-lock.txt`). Other library versions can write different bytes, so outside that environment
 compare values (`pandas.testing.assert_frame_equal`), not the hash. Its
 `ridership` column is identical, row for row, to the stores behind the
 published leaderboard; SARIMA trained on it through `val_end` scores the

@@ -353,7 +353,7 @@ def add_event_features(
     # America/Los_Angeles; silently flipping it tz-aware here (whenever real
     # event data is present, i.e. almost always in production) broke any
     # later merge against a still-tz-naive frame on "timestamp" -- e.g.
-    # Processing/ablation.py's run_ablation(), which is not wrapped in a
+    # legacy/ablation.py's run_ablation() (then Processing/ablation.py), which is not wrapped in a
     # try/except -- with "You are trying to merge on datetime64[us] and
     # datetime64[us, America/Los_Angeles] columns". A tz-aware copy
     # (ts_for_calc, below) is used for this function's own delta math

@@ -4,8 +4,8 @@ models/chronos2/predict.py
 Production inference wrapper for the zero-shot Chronos model.
 
 This is the entry point called by:
-  - models/baselines/scheduler.py  (nightly batch forecast run)
-  - evaluation scripts             (metrics, ablation)
+  - legacy/scheduler.py            (retired nightly batch forecast run)
+  - evaluation scripts             (metrics; legacy/ablation.py)
 
 Note: machine_learning_files/api.py's live FastAPI endpoint does NOT call
 this module -- it serves SARIMA, fitted per request.
@@ -117,7 +117,7 @@ class Predictor:
 
         `Predictor` is a process-wide singleton (see `__new__`): once
         `get_feature_store()` caches a DataFrame on `self._store`, it is never
-        re-read for the rest of the process's life. `models/baselines/scheduler.py`'s
+        re-read for the rest of the process's life. `legacy/scheduler.py`'s
         `--loop` mode (`_simple_loop`/`run_loop`, both documented there as the
         actual long-running path that deployment mode takes) keeps a single
         Python process alive across many nightly runs, each of which rewrites
@@ -433,7 +433,7 @@ class Predictor:
     ) -> pd.DataFrame:
         """
         Run forecasts for every station in the feature store.
-        Used by models/baselines/scheduler.py for nightly batch runs.
+        Used by legacy/scheduler.py (retired) for nightly batch runs.
         """
         df = self.get_feature_store()
         stations = df["station_id"].unique()
@@ -585,7 +585,7 @@ def main():
         # when every station's forecast came back empty -- indexing
         # combined['station_id'] on that raised an unhandled KeyError right
         # at the finish line instead of the clean message every other
-        # caller (scheduler.py, benchmarks.py, the single-station branch
+        # caller (legacy/scheduler.py, benchmarks.py, the single-station branch
         # below) already gives this same empty-result case.
         if combined.empty:
             print("\nBatch complete: no forecasts generated")

@@ -20,11 +20,9 @@ Review `configs/sources.yaml` before running ingestion. Replace placeholder keys
 
 | Source | Script | Notes |
 | --- | --- | --- |
-| BART OD ridership | `machine_learning_files/bart_od_from_xlsx.py` | Current primary target source. bart.gov answers automated requests with HTTP 403, so the Ridership workbooks are downloaded by hand (see `data/MANIFEST.md`); this script converts them into `data/raw/transit/bart/`. `fetch_bart_od.py` exists but cannot download them. |
-| 511 SF Bay transit | `machine_learning_files/fetch_511_transit.py` | Requires a 511 API key. Used for future higher-frequency expansion. |
+| BART OD ridership | `machine_learning_files/bart_od_from_xlsx.py` | Current primary target source. bart.gov answers automated requests with HTTP 403, so the Ridership workbooks are downloaded by hand (see `data/MANIFEST.md`); this script converts them into `data/raw/transit/bart/`. `legacy/fetch_bart_od.py` was meant to but cannot download them. |
 | Open-Meteo weather | `machine_learning_files/fetch_weather_openmeteo.py` | No API key required. Uses station coordinates from `configs/sources.yaml`. |
-| NHL and Ticketmaster events | `machine_learning_files/fetch_events.py` | NHL API is public; Ticketmaster requires an API key. |
-| Caltrans PeMS roads | `models/baselines/fetch_pems_roads.py` | PeMS often requires authenticated manual download. |
+| NHL schedule (Sharks home games) | `machine_learning_files/fetch_events.py` | NHL API is public. Its Ticketmaster branch needs a key the project does not have, so no other events are fetched. |
 
 The cloud job fetches Open-Meteo weather and the Sharks schedule itself (see [Cloud ingest job](#cloud-ingest-job)); the commands below are the local path.
 
@@ -249,7 +247,7 @@ Common optional columns include:
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| `No BART OD files found` | Raw BART parquet files are missing. | bart.gov blocks automated downloads (HTTP 403): download the Ridership workbooks by hand and run `python machine_learning_files/bart_od_from_xlsx.py --zips <zips>` (see `data/MANIFEST.md`). `bart_od_from_csv.py` output is rejected by `merge_pipeline.py`. |
+| `No BART OD files found` | Raw BART parquet files are missing. | bart.gov blocks automated downloads (HTTP 403): download the Ridership workbooks by hand and run `python machine_learning_files/bart_od_from_xlsx.py --zips <zips>` (see `data/MANIFEST.md`). `legacy/bart_od_from_csv.py` output is rejected by `merge_pipeline.py`. |
 | `Feature store not found` | Merge pipeline has not run. | Run `python machine_learning_files/merge_pipeline.py`. |
 | `feature_store_enriched.parquet` missing | Feature engineering has not run. | Run `python Processing/feature_engineering.py`. |
 | Validation flags missing windows | Split cadence or source coverage changed. | Confirm `configs/model.yaml` frequency and inspect source coverage by station. |

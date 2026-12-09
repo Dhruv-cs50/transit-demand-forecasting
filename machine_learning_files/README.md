@@ -6,15 +6,12 @@ This folder contains the ingestion, feature-store, zero-shot forecasting, API, a
 
 | File | Purpose | Main inputs | Main outputs |
 | --- | --- | --- | --- |
-| `fetch_511_transit.py` | Pull 511 SF Bay transit feed data. | `configs/sources.yaml` | `data/raw/transit/` |
 | `bart_od_from_xlsx.py` | Build the monthly BART origin-destination parquets from the bart.gov Ridership workbooks, downloaded by hand (see `data/MANIFEST.md`). | `--zips <zips>` or `--dir <workbooks>` | `data/raw/transit/bart/bart_od_*.parquet` |
-| `fetch_bart_od.py` | Meant to download and parse BART OD ridership reports; it cannot, because bart.gov answers automated requests with HTTP 403. Use `bart_od_from_xlsx.py`. | bart.gov ridership reports | none |
 | `fetch_weather_openmeteo.py` | Fetch station weather from Open-Meteo. | `configs/sources.yaml` station coordinates | `data/raw/weather/weather_all_stations_*.parquet` |
 | `fetch_events.py` | Fetch Sharks and Ticketmaster event calendars. | NHL API, Ticketmaster API | `data/raw/events/events_*.parquet` |
 | `merge_pipeline.py` | Merge raw ridership, weather, events, and calendar features. | `data/raw/*`, `configs/*.yaml` | `data/processed/feature_store.parquet`, `data/processed/splits/*.parquet` |
 | `zero_shot.py` | Run Chronos zero-shot forecasts for one or all stations. | `data/processed/feature_store.parquet` | `models/chronos2/outputs/zero_shot_forecasts_*.parquet` |
 | `api.py` | Serve SARIMA forecasts through FastAPI, fitted per request with `models/baselines/arima.py`. | `data/processed/feature_store.parquet` | HTTP API |
-| `requirements.txt` | Python dependency list for the ML stack. | Python 3.11 environment | installed packages |
 
 ## Setup
 
@@ -128,7 +125,7 @@ because no method passed validation:
 ## Troubleshooting
 
 - `FileNotFoundError: feature_store.parquet`: run `python machine_learning_files/merge_pipeline.py`.
-- `No BART OD files found`: bart.gov answers automated requests with HTTP 403, so `fetch_bart_od.py` cannot fill `data/raw/transit/bart/`. Download the Ridership workbooks by hand and run `python machine_learning_files/bart_od_from_xlsx.py --zips <zips>` (or `--dir <workbooks>`); see `data/MANIFEST.md`. Do not use `bart_od_from_csv.py` for the pipeline: `merge_pipeline.py` rejects the months it builds.
+- `No BART OD files found`: bart.gov answers automated requests with HTTP 403, so `legacy/fetch_bart_od.py` cannot fill `data/raw/transit/bart/`. Download the Ridership workbooks by hand and run `python machine_learning_files/bart_od_from_xlsx.py --zips <zips>` (or `--dir <workbooks>`); see `data/MANIFEST.md`. Do not use `legacy/bart_od_from_csv.py` for the pipeline: `merge_pipeline.py` rejects the months it builds.
 - Chronos device errors: `chronos2.device` in `configs/model.yaml` defaults to `cpu`; set it to `mps` on Apple Silicon or `cuda` on a GPU machine as appropriate.
 - `404 Unknown station`: station IDs are the store's codes (`EM`, `MT`, `12`, …) — list them with `GET /stations`.
 - `400` with "months of history": the `as_of` leaves fewer than 24 months since `data.train_start`.

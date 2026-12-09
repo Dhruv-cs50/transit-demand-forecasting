@@ -16,7 +16,7 @@ data:
   # Windows sit entirely after the 2020 ridership collapse. The feature store
   # jumps 2019 -> 2022 (no 2020-21 data at all), so training that starts
   # earlier straddles a ~2.8x level break. 2024 became available once
-  # bart_od_from_csv.py could rebuild the store, which is what allows these
+  # bart_od_from_csv.py (now legacy/) could rebuild the store, which is what allows these
   # windows to move forward and still leave 24 training months.
   train_start: "2022-01-01"
   train_end: "2024-12-31"   # train: Jan 2022 - Dec 2024 (36 months)
