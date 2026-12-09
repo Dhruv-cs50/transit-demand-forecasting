@@ -737,8 +737,12 @@ Caveats:
   of the months just before it. That assumes the bias of the next six months
   stays near the recent one. It was scored only on the 2025-H2 window, where
   it covered 84.7%. A band from any other origin is unscored.
-- The API's default forecast (refit through Dec 2025) has no actuals yet.
-  SARIMA's 96.7% is the coverage of its Jul–Dec 2025 holdout forecasts.
+- The API's default forecast refit through Dec 2025 was frozen and has since
+  been scored on Jan–Jun 2026: its own band covered 94.3%, and narrowed by
+  k = 0.75, 83.7% ([sarima-calibration-2026.md](sarima-calibration-2026.md)).
+  The live API's store now runs through Nov 2026, so its default forecast
+  (Dec 2026–May 2027) has no actuals yet. SARIMA's 96.7% is the coverage of
+  its Jul–Dec 2025 holdout forecasts.
 
 ## Sprint 4 — one validation window (PR #138)
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Score the other models on Jan-Jun 2026, the same months as the frozen SARIMA forecast.
 
-AFTER THE FACT. These forecasts were made on Dec 9-10, 2026, after the 2026 workbooks entered
+AFTER THE FACT. These forecasts were made on Dec 9, 2026, after the 2026 workbooks entered
 the project. They use data through Dec 2025 only and have no settings chosen on 2026. Only
 SARIMA was frozen in advance (scripts/freeze_forecast.py, scored by scripts/score_frozen_2026.py).
 
@@ -90,7 +90,7 @@ COMMAND = "uv run python scripts/score_2026_alternatives.py"
 # The Dec 2025 origin: fit through 2025-12-31, forecast the six months after it.
 WINDOW = {"id": "2026-H1", "fit_through": "2025-12-31", "first_month": "2026-01", "last_month": "2026-06"}
 MONTHS = sf.MONTHS
-LABEL = ("after the fact: these forecasts were made on Dec 9-10 after the 2026 workbooks entered the "
+LABEL = ("after the fact: these forecasts were made on Dec 9 after the 2026 workbooks entered the "
          "project, but use data through Dec 2025 only and have no settings chosen on 2026; only SARIMA "
          "was frozen in advance.")
 # Methods compared with SARIMA, in the order they are reported.

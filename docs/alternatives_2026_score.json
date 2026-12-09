@@ -1,7 +1,7 @@
 {
   "actuals": "BART's six 2026 workbooks, read by scripts/score_frozen_2026.py load_2026_actuals and checked against BART's Grand Total row",
   "caveats": [
-    "after the fact: these forecasts were made on Dec 9-10 after the 2026 workbooks entered the project, but use data through Dec 2025 only and have no settings chosen on 2026; only SARIMA was frozen in advance.",
+    "after the fact: these forecasts were made on Dec 9 after the 2026 workbooks entered the project, but use data through Dec 2025 only and have no settings chosen on 2026; only SARIMA was frozen in advance.",
     "One six-month window. Its p-values say nothing about other windows.",
     "The 50 stations are not independent: they share system-wide shocks (holidays, return-to-office, fare changes), so their WAPE differences are cross-sectionally correlated and the exact p-values, which assume independent stations, overstate the evidence.",
     "Five tests (SARIMA against each of five methods) with no multiple-comparison correction; a Bonferroni reading would require p < 0.05 / 5 = 0.01.",
@@ -28,7 +28,7 @@
     "fallback_stations": []
   },
   "generated_by": "scripts/score_2026_alternatives.py",
-  "label": "after the fact: these forecasts were made on Dec 9-10 after the 2026 workbooks entered the project, but use data through Dec 2025 only and have no settings chosen on 2026; only SARIMA was frozen in advance.",
+  "label": "after the fact: these forecasts were made on Dec 9 after the 2026 workbooks entered the project, but use data through Dec 2025 only and have no settings chosen on 2026; only SARIMA was frozen in advance.",
   "methods": {
     "ETS": "scripts/ets_baseline.py forecast_window, trend=add, seasonal=add (chosen on 2024-H2)",
     "Ensemble": "(frozen SARIMA P50 + Pooled) / 2, scripts/ensemble_check.py average_forecasts",
