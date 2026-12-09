@@ -1,0 +1,226 @@
+{
+  "generated_by": "scripts/weekday_adjustment.py",
+  "command": "uv run python scripts/weekday_adjustment.py",
+  "label": "after the fact: designed and run on Dec 9, 2026, after the March and June 2026 misses were seen; nothing deployed or published was changed",
+  "question": "Do March and June 2026 miss because those months had one more working weekday than a year earlier, which a SARIMA on monthly totals cannot see?",
+  "method": [
+    "weekdays = Monday-Friday days minus US federal holidays (pandas USFederalHolidayCalendar, observed dates; the list the repo already uses in Processing/feature_engineering.py)",
+    "each station-month's trips divided by its month's weekdays",
+    "the same SARIMA (0,1,1)(0,1,1,12), training start 2022-01 and origins as the published windows (models/baselines/arima.run_arima_all_stations, unchanged)",
+    "forecast multiplied by the target month's weekdays, clipped at 0"
+  ],
+  "plain_is": "the published SARIMA forecast: docs/window_forecasts.csv for 2024-H2, 2025-H1 and 2025-H2; the frozen forecasts/frozen/bart_2026H1_sarima.json (sha256 checked) for 2026-H1",
+  "checks": [
+    "plain SARIMA refit through the same wrapper (divisor 1) gives the published WAPE in every window and the frozen file's 4.21% on 2026-H1, so the wrapper itself changes nothing",
+    "the 2026 actuals equal BART's Grand Total row (score_frozen_2026 check_against_bart_totals)",
+    "every window has 300 rows over 50 stations for both forecasts"
+  ],
+  "definitions": {
+    "wape_pct": "sum |forecast - actual| / sum actual * 100 over the station-months",
+    "stations_improved": "stations whose own WAPE over the window is lower with the adjustment",
+    "wilcoxon": "two-sided Wilcoxon signed-rank, exact null, one pair per station: adjusted minus plain station WAPE (scripts/significance.py paired_wilcoxon); negative = adjustment helped"
+  },
+  "weekdays_by_month": {
+    "2025-01": 21,
+    "2025-02": 19,
+    "2025-03": 21,
+    "2025-04": 22,
+    "2025-05": 21,
+    "2025-06": 20,
+    "2025-07": 22,
+    "2025-08": 21,
+    "2025-09": 21,
+    "2025-10": 22,
+    "2025-11": 18,
+    "2025-12": 22,
+    "2026-01": 20,
+    "2026-02": 19,
+    "2026-03": 22,
+    "2026-04": 22,
+    "2026-05": 20,
+    "2026-06": 21
+  },
+  "weekdays_2026_minus_2025": {
+    "2026-01": -1,
+    "2026-02": 0,
+    "2026-03": 1,
+    "2026-04": 0,
+    "2026-05": -1,
+    "2026-06": 1
+  },
+  "plain_refit_wape_pct": {
+    "2024-H2": 6.36,
+    "2025-H1": 4.27,
+    "2025-H2": 3.21,
+    "2026-H1": 4.21
+  },
+  "reading": "2026 months with more weekdays than a year before: 2026-03 6.90% -> 5.16%, 2026-06 6.84% -> 4.10%; with fewer: 2026-01 2.40% -> 6.16%, 2026-05 2.90% -> 7.88%. Over Jan-Jun 2026 WAPE goes 4.21% -> 4.83% (16/50 stations improved). The adjustment lowers WAPE in 0 of 4 windows, so scaling the whole month by its weekday count does not improve the model overall.",
+  "windows": {
+    "2024-H2": {
+      "role": "tuning window: SARIMA's order, Prophet's Fourier order, the ETS configuration and the pooled regression's ridge lambda were chosen on it",
+      "n": 300,
+      "plain_wape_pct": 6.36,
+      "adjusted_wape_pct": 6.44,
+      "stations_improved": 29,
+      "stations_worse": 21,
+      "wilcoxon": {
+        "n": 50,
+        "statistic": 515.0,
+        "p_value": 0.2412,
+        "method": "exact"
+      },
+      "by_month": {
+        "2024-07": {
+          "plain_wape_pct": 7.55,
+          "adjusted_wape_pct": 10.87
+        },
+        "2024-08": {
+          "plain_wape_pct": 2.38,
+          "adjusted_wape_pct": 4.64
+        },
+        "2024-09": {
+          "plain_wape_pct": 8.0,
+          "adjusted_wape_pct": 3.17
+        },
+        "2024-10": {
+          "plain_wape_pct": 8.96,
+          "adjusted_wape_pct": 6.2
+        },
+        "2024-11": {
+          "plain_wape_pct": 4.75,
+          "adjusted_wape_pct": 6.21
+        },
+        "2024-12": {
+          "plain_wape_pct": 6.1,
+          "adjusted_wape_pct": 8.14
+        }
+      }
+    },
+    "2025-H1": {
+      "role": "untuned",
+      "n": 300,
+      "plain_wape_pct": 4.27,
+      "adjusted_wape_pct": 4.35,
+      "stations_improved": 29,
+      "stations_worse": 21,
+      "wilcoxon": {
+        "n": 50,
+        "statistic": 622.0,
+        "p_value": 0.8859,
+        "method": "exact"
+      },
+      "by_month": {
+        "2025-01": {
+          "plain_wape_pct": 2.41,
+          "adjusted_wape_pct": 4.19
+        },
+        "2025-02": {
+          "plain_wape_pct": 5.3,
+          "adjusted_wape_pct": 3.15
+        },
+        "2025-03": {
+          "plain_wape_pct": 2.83,
+          "adjusted_wape_pct": 3.69
+        },
+        "2025-04": {
+          "plain_wape_pct": 4.75,
+          "adjusted_wape_pct": 4.44
+        },
+        "2025-05": {
+          "plain_wape_pct": 5.16,
+          "adjusted_wape_pct": 5.83
+        },
+        "2025-06": {
+          "plain_wape_pct": 5.04,
+          "adjusted_wape_pct": 4.62
+        }
+      }
+    },
+    "2025-H2": {
+      "role": "test window (published holdout)",
+      "n": 300,
+      "plain_wape_pct": 3.21,
+      "adjusted_wape_pct": 4.34,
+      "stations_improved": 8,
+      "stations_worse": 42,
+      "wilcoxon": {
+        "n": 50,
+        "statistic": 89.0,
+        "p_value": 3.382e-09,
+        "method": "exact"
+      },
+      "by_month": {
+        "2025-07": {
+          "plain_wape_pct": 2.64,
+          "adjusted_wape_pct": 2.97
+        },
+        "2025-08": {
+          "plain_wape_pct": 2.52,
+          "adjusted_wape_pct": 4.86
+        },
+        "2025-09": {
+          "plain_wape_pct": 3.34,
+          "adjusted_wape_pct": 4.18
+        },
+        "2025-10": {
+          "plain_wape_pct": 3.47,
+          "adjusted_wape_pct": 3.16
+        },
+        "2025-11": {
+          "plain_wape_pct": 4.44,
+          "adjusted_wape_pct": 5.74
+        },
+        "2025-12": {
+          "plain_wape_pct": 2.9,
+          "adjusted_wape_pct": 5.42
+        }
+      }
+    },
+    "2026-H1": {
+      "role": "frozen forecast's months (origin Dec 2025), scored in 2026",
+      "n": 300,
+      "plain_wape_pct": 4.21,
+      "adjusted_wape_pct": 4.83,
+      "stations_improved": 16,
+      "stations_worse": 34,
+      "wilcoxon": {
+        "n": 50,
+        "statistic": 357.0,
+        "p_value": 0.006131,
+        "method": "exact"
+      },
+      "by_month": {
+        "2026-01": {
+          "plain_wape_pct": 2.4,
+          "adjusted_wape_pct": 6.16
+        },
+        "2026-02": {
+          "plain_wape_pct": 3.33,
+          "adjusted_wape_pct": 3.51
+        },
+        "2026-03": {
+          "plain_wape_pct": 6.9,
+          "adjusted_wape_pct": 5.16
+        },
+        "2026-04": {
+          "plain_wape_pct": 2.33,
+          "adjusted_wape_pct": 2.2
+        },
+        "2026-05": {
+          "plain_wape_pct": 2.9,
+          "adjusted_wape_pct": 7.88
+        },
+        "2026-06": {
+          "plain_wape_pct": 6.84,
+          "adjusted_wape_pct": 4.1
+        }
+      }
+    }
+  },
+  "caveats": [
+    "After the fact: the question was asked because March and June 2026 missed. A test chosen after seeing the misses is weaker evidence than one fixed in advance.",
+    "Trips per weekday also divides weekend trips by the weekday count, so it assumes weekend ridership moves with the number of weekdays; a month with an extra Saturday instead is not modelled.",
+    "The 50 stations share the same calendar, so a weekday effect hits them all at once; the Wilcoxon p-values assume independent stations and overstate the evidence.",
+    "Four tests (three windows and 2026) with no multiple-comparison correction."
+  ]
+}
