@@ -29,8 +29,8 @@ Reproduce the results the report relies on:
 
 ```bash
 uv sync
-uv run pytest -q                               # 706 passed, 2 skipped (80 subtests)
-uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # 706 passed, 2 skipped (80 subtests)
+uv run pytest -q                               # 712 passed, 2 skipped (80 subtests)
+uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # 712 passed, 2 skipped (80 subtests)
 uv run python scripts/eda_claims.py            # docs/exploration/: claim table, summary, figures
 uv run python scripts/baseline_experiment.py   # experiments/E001-baseline-rule/: 10.75% vs 7.41% WAPE (--record also logs to experiments/records.csv)
 uv run python scripts/significance.py          # docs/significance.json: Wilcoxon tests, per-origin baselines; SARIMA vs Prophet, station level: p = 3.0e-13
@@ -292,7 +292,7 @@ development window (Jul–Dec 2025): SARIMA 2.42%.
 uv run python models/baselines/covariate_experiment.py   # evaluation/outputs/covariate_experiment.csv (about 30 s), byte-identical to docs/covariate_experiment.csv (sha256 9363e996…): weather 3.79%, Sharks 3.19% (p = 0.54); relative-error columns: weather −0.53 pp (paired t p = 3.6e-7)
 uv run python scripts/window_forecasts.py --feature-store data/processed/feature_store.parquet   # docs/window_forecasts.csv: 4,500 per-station-month forecasts at all 3 origins (under a minute); then rerun scripts/significance.py
 uv run python scripts/ets_baseline.py --feature-store data/processed/feature_store.parquet   # docs/ets_baseline.json: ETS test WAPE 4.06%, SARIMA better at 39 of 50 stations
-uv run python scripts/pooled_baseline.py --feature-store data/processed/feature_store.parquet   # docs/pooled_baseline.json: pooled regression test WAPE 4.00%, SARIMA better at 31 of 50
+uv run python scripts/pooled_baseline.py --feature-store data/processed/feature_store.parquet   # docs/pooled_baseline.json and docs/pooled_forecasts.csv (900 per-station-month forecasts): pooled regression test WAPE 4.00%, SARIMA better at 31 of 50; then rerun scripts/significance.py
 uv run python scripts/band_scaling.py   # docs/band_scaling.json (evaluation only): SARIMA k = 0.87 chosen on 2024-H2 + 2025-H1, test coverage 96.67% -> 95.33%
 uv run python scripts/growth_flag_check.py   # docs/growth_flag_check.json: flags CL, OA and PC from data to Jun 2025; all three are among SARIMA's 5 worst test stations
 (cd forecasts/frozen && shasum -a 256 -c bart_2026H1_sarima.json.sha256)       # verify the frozen Jan–Jun 2026 forecast: "OK" (run this before any rerun)
@@ -315,8 +315,8 @@ covariate table compared with `docs/covariate_experiment.csv`).
 Tests:
 
 ```bash
-uv run pytest -q                                                                      # 706 passed, 2 skipped (80 subtests)
-uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # pipeline, models, ingest, export: 706 passed, 2 skipped (80 subtests)
+uv run pytest -q                                                                      # 712 passed, 2 skipped (80 subtests)
+uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # pipeline, models, ingest, export: 712 passed, 2 skipped (80 subtests)
 ```
 
 CI (`.github/workflows/ci.yml`) runs the explicit `--ignore` command on Python 3.14, installing

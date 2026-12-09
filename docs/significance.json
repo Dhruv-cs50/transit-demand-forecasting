@@ -7,7 +7,9 @@
     "website/data/forecasts_sarima.json",
     "website/data/forecasts_prophet.json",
     "website/data/forecasts_seasonal_naive.json",
-    "docs/window_forecasts.csv"
+    "docs/window_forecasts.csv",
+    "docs/pooled_forecasts.csv",
+    "docs/pooled_baseline.json"
   ],
   "definitions": {
     "wape": "sum |forecast - actual| / sum actual * 100, pooled over the rows",
@@ -17,7 +19,8 @@
     "station_level": "unit = station, n = 50: the difference in each station's own six-month WAPE, SARIMA minus comparator; exact null distribution. This is the headline test.",
     "row_level": "unit = station-month, n = 300: the difference in absolute error, SARIMA minus comparator; normal approximation. The six months of a station are dependent, so this p-value overstates the evidence.",
     "sarima_beats": "number of stations where SARIMA's six-month WAPE is lower than the comparator's",
-    "tests_by_window": "the station-level test (as station_level above) at each of the three origins, from docs/window_forecasts.csv (written by scripts/window_forecasts.py, which refits the models; this script only reads it)"
+    "tests_by_window": "the station-level test (as station_level above) at each of the three origins, from docs/window_forecasts.csv (written by scripts/window_forecasts.py, which refits the models; this script only reads it) and, for the pooled regression, docs/pooled_forecasts.csv (written by scripts/pooled_baseline.py)",
+    "sign_test_p_value": "on the pooled comparison only, for reference: two-sided exact binomial test of sarima_better out of sarima_better + comparator_better stations against 1/2 (scipy.stats.binomtest); it uses only who wins each station"
   },
   "baselines_by_origin": [
     {
@@ -152,11 +155,11 @@
       }
     }
   ],
-  "tests_scope": "'tests' covers the test window (Jul-Dec 2025) only, from website/data/forecasts_*.json, at station and row level. 'tests_by_window' repeats the station-level test at all three origins (Jul-Dec 2024, Jan-Jun 2025, Jul-Dec 2025) against Prophet, ETS and seasonal naive, from docs/window_forecasts.csv; its Jul-Dec 2025 counts agree with 'tests'.",
+  "tests_scope": "'tests' covers the test window (Jul-Dec 2025) only, from website/data/forecasts_*.json, at station and row level. 'tests_by_window' repeats the station-level test at all three origins (Jul-Dec 2024, Jan-Jun 2025, Jul-Dec 2025) against Prophet, ETS, seasonal naive and the pooled regression, from docs/window_forecasts.csv and docs/pooled_forecasts.csv; its Jul-Dec 2025 counts agree with 'tests'.",
   "tests_by_window": [
     {
       "window": "2024-H2",
-      "role": "tuning window: SARIMA's order, Prophet's Fourier order and the ETS configuration were chosen on it",
+      "role": "tuning window: SARIMA's order, Prophet's Fourier order, the ETS configuration and the pooled regression's ridge lambda were chosen on it",
       "comparison": "SARIMA vs Prophet",
       "station_level": {
         "n": 50,
@@ -170,7 +173,7 @@
     },
     {
       "window": "2024-H2",
-      "role": "tuning window: SARIMA's order, Prophet's Fourier order and the ETS configuration were chosen on it",
+      "role": "tuning window: SARIMA's order, Prophet's Fourier order, the ETS configuration and the pooled regression's ridge lambda were chosen on it",
       "comparison": "SARIMA vs ETS",
       "station_level": {
         "n": 50,
@@ -184,7 +187,7 @@
     },
     {
       "window": "2024-H2",
-      "role": "tuning window: SARIMA's order, Prophet's Fourier order and the ETS configuration were chosen on it",
+      "role": "tuning window: SARIMA's order, Prophet's Fourier order, the ETS configuration and the pooled regression's ridge lambda were chosen on it",
       "comparison": "SARIMA vs SeasonalNaive",
       "station_level": {
         "n": 50,
@@ -195,6 +198,21 @@
         "p_value": 0.5336,
         "method": "exact"
       }
+    },
+    {
+      "window": "2024-H2",
+      "role": "tuning window: SARIMA's order, Prophet's Fourier order, the ETS configuration and the pooled regression's ridge lambda were chosen on it",
+      "comparison": "SARIMA vs pooled",
+      "station_level": {
+        "n": 50,
+        "sarima_better": 11,
+        "comparator_better": 39,
+        "ties": 0,
+        "statistic": 105.0,
+        "p_value": 1.37e-08,
+        "method": "exact"
+      },
+      "sign_test_p_value": 9.021e-05
     },
     {
       "window": "2025-H1",
@@ -239,6 +257,21 @@
       }
     },
     {
+      "window": "2025-H1",
+      "role": "untuned",
+      "comparison": "SARIMA vs pooled",
+      "station_level": {
+        "n": 50,
+        "sarima_better": 28,
+        "comparator_better": 22,
+        "ties": 0,
+        "statistic": 545.0,
+        "p_value": 0.3777,
+        "method": "exact"
+      },
+      "sign_test_p_value": 0.4799
+    },
+    {
       "window": "2025-H2",
       "role": "test window (published holdout)",
       "comparison": "SARIMA vs Prophet",
@@ -279,11 +312,26 @@
         "p_value": 2.487e-14,
         "method": "exact"
       }
+    },
+    {
+      "window": "2025-H2",
+      "role": "test window (published holdout)",
+      "comparison": "SARIMA vs pooled",
+      "station_level": {
+        "n": 50,
+        "sarima_better": 31,
+        "comparator_better": 19,
+        "ties": 0,
+        "statistic": 457.0,
+        "p_value": 0.08227,
+        "method": "exact"
+      },
+      "sign_test_p_value": 0.1189
     }
   ],
   "caveats": [
     "The 50 stations are not independent: they share system-wide shocks (holidays, return-to-office, fare changes), so their WAPE differences are cross-sectionally correlated and the exact p-values, which assume independent stations, overstate the evidence.",
     "Each p-value is conditional on one six-month window; a window is one draw of the conditions the models face, so a small p-value on one window does not show the ranking holds on other windows.",
-    "tests_by_window holds 9 tests (3 windows x 3 comparisons) with no multiple-comparison correction; a Bonferroni reading would require p < 0.05 / 9 = 0.0056."
+    "tests_by_window holds 12 tests (3 windows x 4 comparisons) with no multiple-comparison correction; a Bonferroni reading would require p < 0.05 / 12 = 0.0042."
   ]
 }

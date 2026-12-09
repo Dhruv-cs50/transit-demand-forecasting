@@ -100,3 +100,52 @@ def test_committed_data_reproduces_the_published_figures():
     # The committed docs/significance.json is what the script writes.
     committed = json.loads((ROOT / "docs" / "significance.json").read_text(encoding="utf-8"))
     assert committed == json.loads(json.dumps(result))
+
+
+def test_sign_test_known_answers():
+    # 10 of 10 stations on one side: two-sided p = 2 / 2**10.
+    assert sig.sign_test_p(10, 0) == pytest.approx(2 / 2**10, rel=1e-3)
+    # 25 of 50: no evidence either way.
+    assert sig.sign_test_p(25, 25) == pytest.approx(1.0)
+    # 31 of 50, the test-window count against the pooled regression: about 0.12.
+    assert sig.sign_test_p(31, 19) == pytest.approx(0.1189, abs=1e-4)
+
+
+def _pooled_inputs():
+    pooled = pd.read_csv(ROOT / "docs" / "pooled_forecasts.csv", dtype={"station": str})
+    frame = pd.read_csv(ROOT / "docs" / "window_forecasts.csv", dtype={"station": str})
+    published = json.loads((ROOT / "docs" / "pooled_baseline.json").read_text(encoding="utf-8"))
+    return pooled, frame, published
+
+
+def test_check_pooled_forecasts_accepts_the_committed_files():
+    sig.check_pooled_forecasts(*_pooled_inputs())  # raises SystemExit on any mismatch
+
+
+def test_check_pooled_forecasts_rejects_a_changed_forecast_or_name():
+    pooled, frame, published = _pooled_inputs()
+    worse = pooled.copy()
+    worse.loc[worse["window"] == "2025-H2", "forecast"] *= 1.10  # a 10% over-forecast moves the WAPE
+    with pytest.raises(SystemExit):
+        sig.check_pooled_forecasts(worse, frame, published)
+    renamed = pooled.assign(model="Pooled")
+    with pytest.raises(SystemExit):
+        sig.check_pooled_forecasts(renamed, frame, published)
+
+
+def test_committed_pooled_tests_and_bonferroni_caveat():
+    d = json.loads((ROOT / "docs" / "significance.json").read_text(encoding="utf-8"))
+    pooled = json.loads((ROOT / "docs" / "pooled_baseline.json").read_text(encoding="utf-8"))
+    want = {o["window"]: o["stations_sarima_beats_pooled"] for o in pooled["by_origin"]}
+    got = {t["window"]: t for t in d["tests_by_window"] if t["comparison"] == "SARIMA vs pooled"}
+    assert set(got) == {"2024-H2", "2025-H1", "2025-H2"}
+    for window, t in got.items():
+        s = t["station_level"]
+        assert s["sarima_better"] == want[window] and s["n"] == 50 and s["method"] == "exact"
+        assert t["sign_test_p_value"] == pytest.approx(
+            sig.sign_test_p(s["sarima_better"], s["comparator_better"]))
+    # The Bonferroni caveat counts the tests that are actually in tests_by_window.
+    n = len(d["tests_by_window"])
+    assert n == 12
+    caveat = next(c for c in d["caveats"] if "Bonferroni" in c)
+    assert f"holds {n} tests" in caveat and f"0.05 / {n} = {0.05 / n:.4f}" in caveat

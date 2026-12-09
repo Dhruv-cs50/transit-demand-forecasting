@@ -51,7 +51,10 @@ without it those counts are null. SARIMA's bias on the earlier windows stays nul
 
 Run from the repository root (a few seconds):
     uv run python scripts/pooled_baseline.py
-Writes docs/pooled_baseline.json. Nothing in it carries a timestamp, so reruns write the same bytes.
+Writes docs/pooled_baseline.json and docs/pooled_forecasts.csv (the per-station-month forecasts at
+all three origins, in the columns of docs/window_forecasts.csv, so scripts/significance.py can test
+SARIMA against this model the same way it tests the others). Nothing carries a timestamp, so reruns
+write the same bytes.
 """
 from __future__ import annotations
 
@@ -88,6 +91,10 @@ significance = ets.significance      # wape, station_wape
 log = logging.getLogger("pooled_baseline")
 
 OUT = Path("docs/pooled_baseline.json")
+FORECASTS_OUT = Path("docs/pooled_forecasts.csv")
+# The columns of docs/window_forecasts.csv (scripts/window_forecasts.py), so the two files read alike.
+CSV_COLUMNS = ["window", "station", "month", "model", "forecast", "actual", "lower", "upper"]
+CSV_MODEL = "pooled"   # the model column's value in docs/pooled_forecasts.csv
 DATA = Path("website/data")
 ETS_JSON = Path("docs/ets_baseline.json")
 SIGNIFICANCE_JSON = Path("docs/significance.json")
@@ -223,6 +230,26 @@ def window_bias(df: pd.DataFrame, cfg: dict, window: dict, preds: pd.DataFrame) 
     return bias_pct(m["ridership"], np.maximum(m["p50"], 0))
 
 
+def forecast_csv_rows(df: pd.DataFrame, cfg: dict, window: dict, preds: pd.DataFrame) -> pd.DataFrame:
+    """One window's forecasts as rows of docs/pooled_forecasts.csv: window, station, month,
+    model ("pooled"), forecast and actual rounded to 2 decimals as in docs/window_forecasts.csv,
+    and lower/upper left empty (this model has no band). Sorted by station, then month."""
+    _, test = window_frames(df, cfg, window)
+    m = test[["timestamp", "station_id", "ridership"]].merge(
+        preds[["timestamp", "station_id", "p50"]], on=["timestamp", "station_id"], how="left", validate="one_to_one")
+    rows = pd.DataFrame({
+        "window": window["id"],
+        "station": m["station_id"].astype(str),
+        "month": pd.to_datetime(m["timestamp"]).dt.strftime("%Y-%m"),
+        "model": CSV_MODEL,
+        "forecast": np.maximum(m["p50"].astype(float), 0).round(2),
+        "actual": m["ridership"].astype(float).round(2),
+        "lower": np.nan,   # written as an empty field
+        "upper": np.nan,
+    })
+    return rows.sort_values(["station", "month"], kind="stable").reset_index(drop=True)[CSV_COLUMNS]
+
+
 # ── Ridge selection: the tuning window only ────────────────────────────────────
 
 def select_lambda(df: pd.DataFrame, cfg: dict, grid: list[float] = RIDGE_GRID,
@@ -266,7 +293,8 @@ def _test_rows(df: pd.DataFrame, cfg: dict, window: dict, pooled: pd.DataFrame) 
 
 # ── The run ────────────────────────────────────────────────────────────────────
 
-def run(df: pd.DataFrame, cfg: dict, store_path: str) -> dict:
+def run(df: pd.DataFrame, cfg: dict, store_path: str) -> tuple[dict, pd.DataFrame]:
+    """(the docs/pooled_baseline.json content, the docs/pooled_forecasts.csv rows)."""
     check_windows(WINDOWS, cfg)
     backtest = json.loads((DATA / "backtest_windows.json").read_text(encoding="utf-8"))
     published = {(r["window"], r["model"]): r for r in backtest["rows"]}
@@ -278,9 +306,10 @@ def run(df: pd.DataFrame, cfg: dict, store_path: str) -> dict:
     lam, tuning = select_lambda(df, cfg)
     log.info("ridge lambda chosen on %s: %g", TUNING_WINDOW, lam)
 
-    origins, test_rows = [], None
+    origins, test_rows, csv_parts = [], None, []
     for w in WINDOWS:
         preds, fit = forecast_window(df, cfg, w, lam)
+        csv_parts.append(forecast_csv_rows(df, cfg, w, preds))
         s = ets.score_window(df, cfg, w, preds, LABEL)
         entry = {
             "window": w["id"], "origin": w["fit_through"][:7], "months": f"{w['first_month']} to {w['last_month']}",
@@ -341,6 +370,7 @@ def run(df: pd.DataFrame, cfg: dict, store_path: str) -> dict:
     for t in tuning:
         t["tuning_wape_unrounded"] = round(t["tuning_wape_unrounded"], 4)
 
+    forecasts = pd.concat(csv_parts, ignore_index=True)   # WINDOWS order, then station, then month
     return {
         "generated_by": "scripts/pooled_baseline.py",
         "command": COMMAND,
@@ -392,7 +422,7 @@ def run(df: pd.DataFrame, cfg: dict, store_path: str) -> dict:
              "p50": round(float(getattr(r, LABEL)), 2)}
             for r in test_rows.itertuples(index=False)
         ],
-    }
+    }, forecasts
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -401,6 +431,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--feature-store", type=Path, default=None,
                         help="default: the enriched store if present, else the committed one (as backtest_windows.py)")
     parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument("--forecasts-out", type=Path, default=FORECASTS_OUT)
     args = parser.parse_args(argv)
 
     start = time.perf_counter()
@@ -413,8 +444,10 @@ def main(argv: list[str] | None = None) -> int:
     df["timestamp"] = pd.to_datetime(df["timestamp"])
     cfg = benchmarks.load_config()
 
-    result = run(df, cfg, str(path))
+    result, forecasts = run(df, cfg, str(path))
     args.out.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    # Fixed line ending so the CSV's bytes do not depend on the operating system.
+    forecasts.to_csv(args.forecasts_out, index=False, lineterminator="\n")
 
     for c in result["selection"]["candidates"]:
         print(f"tuning lambda={c['ridge_lambda']:g}: {c['tuning_wape']:.2f}%")
@@ -425,7 +458,7 @@ def main(argv: list[str] | None = None) -> int:
               f"SARIMA {o['sarima_wape_pct']:.2f}%, ETS {o['ets_wape_pct']:.2f}%, Prophet {o['prophet_wape_pct']:.2f}%, "
               f"seasonal naive {o['seasonal_naive_wape_pct']:.2f}%, persistence {o['persistence_wape_pct']:.2f}%; "
               f"SARIMA beats Pooled at {beats if beats is not None else 'n/a'} stations")
-    print(f"wrote {args.out} in {time.perf_counter() - start:.0f}s")
+    print(f"wrote {args.out} and {args.forecasts_out} ({len(forecasts)} rows) in {time.perf_counter() - start:.0f}s")
     return 0
 
 

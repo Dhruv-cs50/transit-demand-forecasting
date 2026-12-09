@@ -231,3 +231,44 @@ def test_earlier_window_counts_are_filled_from_the_saved_forecasts():
         if o["window"] != "2025-H2":
             assert "window_forecasts.csv" in o["stations_sarima_beats_pooled_source"]
             assert o["sarima_bias_pct"] is None  # SARIMA's bias is still reported on the test window only
+
+
+# ── 6. Per-station-month forecasts for scripts/significance.py ────────────────
+
+def test_forecast_csv_rows_match_the_window_forecasts_layout():
+    df = _store()
+    window = pooled.WINDOWS[0]
+    preds, _ = pooled.forecast_window(df, CFG, window, 1.0)
+    rows = pooled.forecast_csv_rows(df, CFG, window, preds)
+    header = (ROOT / "docs" / "window_forecasts.csv").read_text(encoding="utf-8").splitlines()[0]
+    assert list(rows.columns) == pooled.CSV_COLUMNS == header.split(",")
+    assert len(rows) == 4 * 6 and (rows["window"] == window["id"]).all() and (rows["model"] == "pooled").all()
+    assert rows["lower"].isna().all() and rows["upper"].isna().all()
+    assert list(rows["station"]) == sorted(rows["station"])  # sorted by station, then month
+    # Forecasts are the model's p50 rounded to 2 decimals, matched on station and month.
+    p = preds.assign(station=preds["station_id"].astype(str),
+                     month=pd.to_datetime(preds["timestamp"]).dt.strftime("%Y-%m"))
+    m = rows.merge(p, on=["station", "month"], validate="one_to_one")
+    np.testing.assert_array_equal(m["forecast"], m["p50"].round(2))
+    # The band columns are written as empty fields.
+    assert rows.to_csv(index=False, lineterminator="\n").splitlines()[1].endswith(",,")
+
+
+def test_committed_forecast_csv_reproduces_the_json():
+    csv, js = ROOT / "docs" / "pooled_forecasts.csv", ROOT / "docs" / "pooled_baseline.json"
+    if not (csv.exists() and js.exists()):
+        pytest.skip("committed outputs not present")
+    rows = pd.read_csv(csv, dtype={"station": str})
+    d = json.loads(js.read_text(encoding="utf-8"))
+    assert len(rows) == 900 and set(rows["model"]) == {"pooled"}
+    for o in d["by_origin"]:
+        g = rows[rows["window"] == o["window"]]
+        assert len(g) == 300 and g["station"].nunique() == 50
+        assert round(metric_wape(g["actual"].to_numpy(), g["forecast"].to_numpy()), 2) == o["pooled_wape_pct"]
+    # On the test window the CSV and the JSON's test_window_forecasts hold the same numbers.
+    test = rows[rows["window"] == "2025-H2"].rename(columns={"station": "station_id"})
+    saved = pd.DataFrame(d["test_window_forecasts"]).assign(station_id=lambda f: f["station_id"].astype(str))
+    m = test.merge(saved, on=["station_id", "month"], validate="one_to_one")
+    assert len(m) == 300
+    np.testing.assert_array_equal(m["forecast"], m["p50"])
+    np.testing.assert_array_equal(m["actual_x"], m["actual_y"])

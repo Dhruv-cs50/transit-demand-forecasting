@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Paired significance tests and per-origin baselines, from the committed website data only.
 
-Nothing is refit: every number comes from website/data/*.json and docs/window_forecasts.csv (the
-per-station-month forecasts saved by scripts/window_forecasts.py), so this runs in seconds and
-anyone can reproduce docs/significance.json from a fresh clone.
+Nothing is refit: every number comes from website/data/*.json, docs/window_forecasts.csv (the
+per-station-month forecasts saved by scripts/window_forecasts.py) and docs/pooled_forecasts.csv
+(the same for the pooled regression, saved by scripts/pooled_baseline.py), so this runs in seconds
+and anyone can reproduce docs/significance.json from a fresh clone.
 
 1. Simple baselines at all three forecast origins (the windows in backtest_windows.json):
      persistence    : every month of the window = the station's last observed month (the origin)
@@ -26,9 +27,11 @@ anyone can reproduce docs/significance.json from a fresh clone.
        overstates the evidence; it is reported only beside the station-level one.
    These test-window numbers come from website/data/forecasts_*.json and are unchanged.
 
-4. The same station-level test on every window ("tests_by_window"): SARIMA against Prophet, ETS and
-   seasonal naive, at all three origins, from docs/window_forecasts.csv. Before testing, each
-   window's WAPEs and station counts in that file are checked against backtest_windows.json.
+4. The same station-level test on every window ("tests_by_window"): SARIMA against Prophet, ETS,
+   seasonal naive and the pooled regression, at all three origins, from docs/window_forecasts.csv
+   and docs/pooled_forecasts.csv. Before testing, each window's WAPEs and station counts in those
+   files are checked against backtest_windows.json and docs/pooled_baseline.json. The pooled
+   comparison also carries a sign test (only which model wins each station, not by how much).
 
 Run from the repository root:
     uv run python scripts/significance.py
@@ -42,7 +45,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.stats import wilcoxon
+from scipy.stats import binomtest, wilcoxon
 
 DATA = Path("website/data")
 OUT = Path("docs/significance.json")
@@ -64,9 +67,15 @@ COMPARATORS = ("Prophet", "Persistence", "SeasonalNaive")
 
 # Per-station-month forecasts at all three origins (scripts/window_forecasts.py).
 WINDOW_FORECASTS = Path("docs/window_forecasts.csv")
+# The pooled regression's per-station-month forecasts (scripts/pooled_baseline.py), same columns,
+# and the JSON whose WAPEs and station counts they must reproduce.
+POOLED_FORECASTS = Path("docs/pooled_forecasts.csv")
+POOLED_JSON = Path("docs/pooled_baseline.json")
+POOLED = "pooled"   # its name in the model column
 WINDOW_COMPARATORS = ("Prophet", "ETS", "SeasonalNaive")
 WINDOW_ROLES = {
-    "2024-H2": "tuning window: SARIMA's order, Prophet's Fourier order and the ETS configuration were chosen on it",
+    "2024-H2": ("tuning window: SARIMA's order, Prophet's Fourier order, the ETS configuration and the "
+                "pooled regression's ridge lambda were chosen on it"),
     "2025-H1": "untuned",
     "2025-H2": "test window (published holdout)",
 }
@@ -76,8 +85,8 @@ CAVEATS = [
      "which assume independent stations, overstate the evidence."),
     ("Each p-value is conditional on one six-month window; a window is one draw of the conditions the "
      "models face, so a small p-value on one window does not show the ranking holds on other windows."),
-    ("tests_by_window holds 9 tests (3 windows x 3 comparisons) with no multiple-comparison correction; "
-     "a Bonferroni reading would require p < 0.05 / 9 = 0.0056."),
+    ("tests_by_window holds 12 tests (3 windows x 4 comparisons) with no multiple-comparison correction; "
+     "a Bonferroni reading would require p < 0.05 / 12 = 0.0042."),
 ]
 
 
@@ -142,8 +151,16 @@ def paired_wilcoxon(diff, method: str) -> dict:
     }
 
 
-def window_station_tests(frame: pd.DataFrame, windows: list[str]) -> list[dict]:
-    """Station-level Wilcoxon of SARIMA against each of WINDOW_COMPARATORS on every window.
+def sign_test_p(sarima_better: int, comparator_better: int) -> float:
+    """Two-sided sign test: if neither model were better, each station would be a fair coin flip.
+    Ties are dropped. Uses only who wins each station, not by how much (the Wilcoxon test does)."""
+    res = binomtest(sarima_better, sarima_better + comparator_better, p=0.5, alternative="two-sided")
+    return float(f"{res.pvalue:.4g}")
+
+
+def window_station_tests(frame: pd.DataFrame, windows: list[str],
+                         comparators: tuple[str, ...] = WINDOW_COMPARATORS) -> list[dict]:
+    """Station-level Wilcoxon of SARIMA against each of ``comparators`` on every window.
 
     ``frame`` has the columns of docs/window_forecasts.csv: window, station, month, model,
     forecast, actual. For each window, each model's six-month WAPE per station is computed and the
@@ -153,18 +170,47 @@ def window_station_tests(frame: pd.DataFrame, windows: list[str]) -> list[dict]:
     tests = []
     for window in windows:
         g = frame[frame["window"] == window].rename(columns={"station": "station_id"})
-        per = {m: station_wape(g[g["model"] == m], "forecast") for m in ("SARIMA", *WINDOW_COMPARATORS)}
-        for comp in WINDOW_COMPARATORS:
+        per = {m: station_wape(g[g["model"] == m], "forecast") for m in ("SARIMA", *comparators)}
+        for comp in comparators:
             diff = per["SARIMA"] - per[comp].reindex(per["SARIMA"].index)
             if diff.isna().any() or len(per[comp]) != len(per["SARIMA"]):
                 raise ValueError(f"{window}: {comp} and SARIMA do not cover the same stations")
-            tests.append({
+            test = {
                 "window": window,
                 "role": WINDOW_ROLES.get(window, ""),
                 "comparison": f"SARIMA vs {comp}",
                 "station_level": paired_wilcoxon(diff.to_numpy(), method="exact"),
-            })
+            }
+            if comp == POOLED:  # the sign test, for reference, on the pooled comparison only
+                s = test["station_level"]
+                test["sign_test_p_value"] = sign_test_p(s["sarima_better"], s["comparator_better"])
+            tests.append(test)
     return tests
+
+
+def check_pooled_forecasts(pooled: pd.DataFrame, window_frame: pd.DataFrame, pooled_json: dict) -> None:
+    """docs/pooled_forecasts.csv reproduces docs/pooled_baseline.json: in every window, 300 rows
+    over 50 stations, the same actuals as docs/window_forecasts.csv, the published pooled WAPE, and
+    the published number of stations where SARIMA beats it. Raises SystemExit on a mismatch."""
+    key = ["window", "station", "month"]
+    if set(pooled["model"]) != {POOLED}:
+        raise SystemExit(f"{POOLED_FORECASTS}: model column must be '{POOLED}' only")
+    sarima = window_frame[window_frame["model"] == "SARIMA"]
+    both = pooled.merge(sarima[key + ["actual", "forecast"]], on=key, how="inner",
+                        validate="one_to_one", suffixes=("", "_sarima"))
+    if len(both) != len(pooled) or not (both["actual"] == both["actual_sarima"]).all():
+        raise SystemExit(f"{POOLED_FORECASTS}: rows or actuals differ from {WINDOW_FORECASTS}")
+    for o in pooled_json["by_origin"]:
+        g = both[both["window"] == o["window"]].rename(columns={"station": "station_id"})
+        if len(g) != 300 or g["station_id"].nunique() != 50:
+            raise SystemExit(f"{POOLED_FORECASTS} {o['window']}: expected 300 rows over 50 stations, got {len(g)}")
+        got = round(wape(g["actual"], g["forecast"]), 2)
+        if got != o["pooled_wape_pct"]:
+            raise SystemExit(f"{POOLED_FORECASTS} {o['window']}: WAPE {got} does not match {POOLED_JSON}")
+        beats = int((station_wape(g, "forecast_sarima") < station_wape(g, "forecast")).sum())
+        if beats != o["stations_sarima_beats_pooled"]:
+            raise SystemExit(f"{POOLED_FORECASTS} {o['window']}: SARIMA beats pooled at {beats} stations, "
+                             f"not as {POOLED_JSON} says")
 
 
 def check_window_forecasts(frame: pd.DataFrame, published: dict) -> None:
@@ -266,8 +312,11 @@ def build() -> dict:
     # 4. The station-level test on every window, from the saved per-station-month forecasts.
     window_frame = pd.read_csv(WINDOW_FORECASTS, dtype={"station": str})
     check_window_forecasts(window_frame, published)
+    pooled_frame = pd.read_csv(POOLED_FORECASTS, dtype={"station": str})
+    check_pooled_forecasts(pooled_frame, window_frame, json.loads(POOLED_JSON.read_text(encoding="utf-8")))
+    window_frame = pd.concat([window_frame, pooled_frame], ignore_index=True)
     window_ids = [w["id"] for w in backtest["windows"]]
-    tests_by_window = window_station_tests(window_frame, window_ids)
+    tests_by_window = window_station_tests(window_frame, window_ids, (*WINDOW_COMPARATORS, POOLED))
     # On the test window the file must give the same station counts as the tests above.
     for t in tests_by_window:
         same = next((x for x in tests if x["window"] == t["window"] and x["comparison"] == t["comparison"]), None)
@@ -279,7 +328,7 @@ def build() -> dict:
         "command": COMMAND,
         "inputs": [f"website/data/{n}" for n in
                    ("ridership_actuals.json", "backtest_windows.json", *FORECAST_FILES.values())]
-                  + [str(WINDOW_FORECASTS)],
+                  + [str(WINDOW_FORECASTS), str(POOLED_FORECASTS), str(POOLED_JSON)],
         "definitions": {
             "wape": "sum |forecast - actual| / sum actual * 100, pooled over the rows",
             "persistence": "every month of the window = the station's actual in the origin month (the last observed month)",
@@ -293,15 +342,20 @@ def build() -> dict:
             "sarima_beats": "number of stations where SARIMA's six-month WAPE is lower than the comparator's",
             "tests_by_window": ("the station-level test (as station_level above) at each of the three origins, "
                                 "from docs/window_forecasts.csv (written by scripts/window_forecasts.py, which "
-                                "refits the models; this script only reads it)"),
+                                "refits the models; this script only reads it) and, for the pooled regression, "
+                                "docs/pooled_forecasts.csv (written by scripts/pooled_baseline.py)"),
+            "sign_test_p_value": ("on the pooled comparison only, for reference: two-sided exact binomial test "
+                                  "of sarima_better out of sarima_better + comparator_better stations against "
+                                  "1/2 (scipy.stats.binomtest); it uses only who wins each station"),
         },
         "baselines_by_origin": origins,
         "wins_by_window": wins,
         "tests": tests,
         "tests_scope": ("'tests' covers the test window (Jul-Dec 2025) only, from website/data/forecasts_*.json, "
                         "at station and row level. 'tests_by_window' repeats the station-level test at all three "
-                        "origins (Jul-Dec 2024, Jan-Jun 2025, Jul-Dec 2025) against Prophet, ETS and seasonal naive, "
-                        "from docs/window_forecasts.csv; its Jul-Dec 2025 counts agree with 'tests'."),
+                        "origins (Jul-Dec 2024, Jan-Jun 2025, Jul-Dec 2025) against Prophet, ETS, seasonal naive and the "
+                        "pooled regression, from docs/window_forecasts.csv and docs/pooled_forecasts.csv; its "
+                        "Jul-Dec 2025 counts agree with 'tests'."),
         "tests_by_window": tests_by_window,
         "caveats": CAVEATS,
     }
@@ -319,7 +373,8 @@ def main() -> int:
               f"row level {r['sarima_better']}/{r['n']}, p = {r['p_value']:.3g}")
     for t in result["tests_by_window"]:
         s = t["station_level"]
-        print(f"{t['window']} {t['comparison']}: station level {s['sarima_better']}/{s['n']}, p = {s['p_value']:.3g}")
+        sign = f", sign test p = {t['sign_test_p_value']:.3g}" if "sign_test_p_value" in t else ""
+        print(f"{t['window']} {t['comparison']}: station level {s['sarima_better']}/{s['n']}, p = {s['p_value']:.3g}{sign}")
     print(f"wrote {OUT}")
     return 0
 
