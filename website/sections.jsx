@@ -1707,7 +1707,7 @@ const BARTForecasts = () => {
               {loading
                 ? `Loading the static export (${FC.file}) of ${FC.full || FC.short} forecasts…`
                 : `${forecastSentence}${!fcFailed && fcRange ? ` ${bandNote}` : ''} ${actualsSentence}${reloadHint}`}
-              {' '}The button below requests a forecast from the Cloud Run API.
+              {' '}The button below requests a forecast from the Cloud Run API{band.widthFactor ? ", which serves SARIMA's own band without the width factor" : ''}.
             </p>
           </div></Reveal>
         </div>
