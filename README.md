@@ -15,6 +15,19 @@ Google Cloud.
 
 ---
 
+## Collaborators and AI use
+
+- **Dhruv Punit Shah**: author and owner of the project, its decisions and its results.
+- **Claude (Anthropic), through Claude Code**: AI collaborator. It helped plan, write and review
+  code, tests and documentation.
+- Every result is checked by automated tests and CI, by the publish gate and byte-identical rebuilds
+  of the published numbers, and by independent reviews and live checks of the deployed services.
+
+In December 2026 the commit history was rewritten to remove automated `Co-Authored-By` lines.
+Only commit messages changed; every file is identical. Commit IDs written in older documents refer
+to the earlier history. [docs/commit-id-map.tsv](docs/commit-id-map.tsv) maps each old ID to its
+new one.
+
 ## Results
 
 Scored on **Jul–Dec 2025**, a holdout no model or setting was chosen on: 300
