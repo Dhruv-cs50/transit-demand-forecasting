@@ -198,4 +198,41 @@ def test_committed_json_is_consistent():
     assert round(metric_wape(rows["actual"].to_numpy(), rows["p50"].to_numpy()), 2) == pytest.approx(
         test["ets_wape_pct"], abs=0.01)
     assert test["stations_sarima_beats_ets"] is not None
-    assert all(o["stations_sarima_beats_ets"] is None for o in d["by_origin"] if o["window"] != "2025-H2")
+    for o in d["by_origin"]:
+        if o["stations_sarima_beats_ets"] is not None:
+            assert o["stations_sarima_beats_ets"] + o["stations_ets_beats_sarima"] <= 50
+
+
+def test_earlier_window_counts_match_the_station_level_tests():
+    """2024-H2 and 2025-H1 counts (from docs/window_forecasts.csv) equal docs/significance.json."""
+    ets_path = ROOT / "docs" / "ets_baseline.json"
+    sig_path = ROOT / "docs" / "significance.json"
+    if not (ets_path.exists() and sig_path.exists() and (ROOT / "docs" / "window_forecasts.csv").exists()):
+        pytest.skip("committed outputs not present")
+    d = json.loads(ets_path.read_text(encoding="utf-8"))
+    sig = json.loads(sig_path.read_text(encoding="utf-8"))
+    want = {t["window"]: t["station_level"] for t in sig["tests_by_window"] if t["comparison"] == "SARIMA vs ETS"}
+    for o in d["by_origin"]:
+        if o["window"] == "2025-H2":
+            continue
+        assert o["stations_sarima_beats_ets"] == want[o["window"]]["sarima_better"]
+        assert o["stations_ets_beats_sarima"] == want[o["window"]]["comparator_better"]
+        assert "window_forecasts.csv" in o["stations_sarima_beats_ets_source"]
+
+
+def test_saved_window_forecasts_is_none_without_the_csv(tmp_path):
+    assert ets.saved_window_forecasts("2024-H2", "SARIMA", path=tmp_path / "missing.csv") is None
+
+
+def test_saved_window_forecasts_reads_one_window_and_model(tmp_path):
+    rows = [{"window": w, "station": str(s), "month": f"2024-{m:02d}", "model": model,
+             "forecast": float(s * 100 + m), "actual": 1.0, "lower": "", "upper": ""}
+            for w in ("2024-H2", "2025-H1") for model in ("SARIMA", "ETS")
+            for s in range(50) for m in range(7, 13)]
+    path = tmp_path / "wf.csv"
+    pd.DataFrame(rows).to_csv(path, index=False)
+    got = ets.saved_window_forecasts("2024-H2", "SARIMA", path=path)
+    assert list(got.columns) == ["station_id", "month", "SARIMA"]
+    assert len(got) == 300 and got["station_id"].nunique() == 50
+    row = got[(got["station_id"] == "7") & (got["month"] == "2024-09")]
+    assert row["SARIMA"].item() == 709.0

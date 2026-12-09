@@ -1,0 +1,317 @@
+{
+  "generated_by": "scripts/band_scaling.py",
+  "command": "uv run python scripts/band_scaling.py",
+  "inputs": [
+    "docs/window_forecasts.csv",
+    "website/data/backtest_windows.json"
+  ],
+  "evaluation_only": "nothing here changes the API or the website: the API still serves SARIMA's raw p10-p90 band",
+  "method": {
+    "scaling": "lower' = f - k (f - lower), upper' = f + k (upper - f), f = the point forecast",
+    "k_grid": "0.30 to 2.00 in steps of 0.01",
+    "chosen_k": "the smallest k whose coverage on the fitting rows is at least 80%; it is the k applied to the test window",
+    "closest_k": "the k whose coverage on the fitting rows is closest to 80% (ties: the smaller k); may be below the target",
+    "test_window": "2025-H2 (Jul-Dec 2025) is never used to choose k",
+    "variants": {
+      "pooled_2024H2_2025H1": "k fitted on 2024-H2 + 2025-H1",
+      "2025H1_only": "k fitted on 2025-H1"
+    }
+  },
+  "definitions": {
+    "coverage_pct": "share of station-months with lower' <= actual <= upper', in percent (evaluation.metrics.coverage)",
+    "within_75_85": "coverage_pct between 75 and 85 inclusive (the report's rule)",
+    "mean_width": "average of (upper' - lower') over the window's station-months, in riders per month",
+    "mean_width_pct_of_forecast": "average of (upper' - lower') / forecast * 100 over the station-months",
+    "before": "the model's raw band (k = 1)",
+    "after": "the band scaled by the variant's chosen k",
+    "closest_k_test": "the test window scaled by closest_k instead (for comparison only)"
+  },
+  "models": {
+    "SARIMA": {
+      "pooled_2024H2_2025H1": {
+        "fit_windows": [
+          "2024-H2",
+          "2025-H1"
+        ],
+        "fit_rows": 600,
+        "chosen_k": 0.87,
+        "chosen_k_fit_coverage_pct": 80.67,
+        "chosen_k_note": null,
+        "closest_k": 0.86,
+        "closest_k_fit_coverage_pct": 79.67,
+        "closest_k_test": {
+          "coverage_pct": 95.33,
+          "within_75_85": false,
+          "mean_width": 17793.75,
+          "mean_width_pct_of_forecast": 19.36
+        },
+        "by_window": [
+          {
+            "window": "2024-H2",
+            "role": "fitted here (k chosen on it)",
+            "n": 300,
+            "before": {
+              "coverage_pct": 80.33,
+              "within_75_85": true,
+              "mean_width": 20746.44,
+              "mean_width_pct_of_forecast": 25.4
+            },
+            "after": {
+              "coverage_pct": 73.67,
+              "within_75_85": false,
+              "mean_width": 18049.4,
+              "mean_width_pct_of_forecast": 22.09
+            }
+          },
+          {
+            "window": "2025-H1",
+            "role": "fitted here (k chosen on it)",
+            "n": 300,
+            "before": {
+              "coverage_pct": 91.0,
+              "within_75_85": false,
+              "mean_width": 20869.69,
+              "mean_width_pct_of_forecast": 23.05
+            },
+            "after": {
+              "coverage_pct": 87.67,
+              "within_75_85": false,
+              "mean_width": 18156.63,
+              "mean_width_pct_of_forecast": 20.06
+            }
+          },
+          {
+            "window": "2025-H2",
+            "role": "held out (test)",
+            "n": 300,
+            "before": {
+              "coverage_pct": 96.67,
+              "within_75_85": false,
+              "mean_width": 20690.41,
+              "mean_width_pct_of_forecast": 22.51
+            },
+            "after": {
+              "coverage_pct": 95.33,
+              "within_75_85": false,
+              "mean_width": 18000.66,
+              "mean_width_pct_of_forecast": 19.59
+            }
+          }
+        ]
+      },
+      "2025H1_only": {
+        "fit_windows": [
+          "2025-H1"
+        ],
+        "fit_rows": 300,
+        "chosen_k": 0.71,
+        "chosen_k_fit_coverage_pct": 80.0,
+        "chosen_k_note": null,
+        "closest_k": 0.71,
+        "closest_k_fit_coverage_pct": 80.0,
+        "closest_k_test": {
+          "coverage_pct": 92.67,
+          "within_75_85": false,
+          "mean_width": 14690.19,
+          "mean_width_pct_of_forecast": 15.98
+        },
+        "by_window": [
+          {
+            "window": "2024-H2",
+            "role": "not used",
+            "n": 300,
+            "before": {
+              "coverage_pct": 80.33,
+              "within_75_85": true,
+              "mean_width": 20746.44,
+              "mean_width_pct_of_forecast": 25.4
+            },
+            "after": {
+              "coverage_pct": 62.33,
+              "within_75_85": false,
+              "mean_width": 14729.97,
+              "mean_width_pct_of_forecast": 18.03
+            }
+          },
+          {
+            "window": "2025-H1",
+            "role": "fitted here (k chosen on it)",
+            "n": 300,
+            "before": {
+              "coverage_pct": 91.0,
+              "within_75_85": false,
+              "mean_width": 20869.69,
+              "mean_width_pct_of_forecast": 23.05
+            },
+            "after": {
+              "coverage_pct": 80.0,
+              "within_75_85": true,
+              "mean_width": 14817.48,
+              "mean_width_pct_of_forecast": 16.37
+            }
+          },
+          {
+            "window": "2025-H2",
+            "role": "held out (test)",
+            "n": 300,
+            "before": {
+              "coverage_pct": 96.67,
+              "within_75_85": false,
+              "mean_width": 20690.41,
+              "mean_width_pct_of_forecast": 22.51
+            },
+            "after": {
+              "coverage_pct": 92.67,
+              "within_75_85": false,
+              "mean_width": 14690.19,
+              "mean_width_pct_of_forecast": 15.98
+            }
+          }
+        ]
+      }
+    },
+    "Prophet": {
+      "pooled_2024H2_2025H1": {
+        "fit_windows": [
+          "2024-H2",
+          "2025-H1"
+        ],
+        "fit_rows": 600,
+        "chosen_k": 1.77,
+        "chosen_k_fit_coverage_pct": 80.0,
+        "chosen_k_note": null,
+        "closest_k": 1.77,
+        "closest_k_fit_coverage_pct": 80.0,
+        "closest_k_test": {
+          "coverage_pct": 76.0,
+          "within_75_85": true,
+          "mean_width": 14393.86,
+          "mean_width_pct_of_forecast": 15.4
+        },
+        "by_window": [
+          {
+            "window": "2024-H2",
+            "role": "fitted here (k chosen on it)",
+            "n": 300,
+            "before": {
+              "coverage_pct": 50.33,
+              "within_75_85": false,
+              "mean_width": 7302.98,
+              "mean_width_pct_of_forecast": 8.28
+            },
+            "after": {
+              "coverage_pct": 79.0,
+              "within_75_85": true,
+              "mean_width": 12926.27,
+              "mean_width_pct_of_forecast": 14.66
+            }
+          },
+          {
+            "window": "2025-H1",
+            "role": "fitted here (k chosen on it)",
+            "n": 300,
+            "before": {
+              "coverage_pct": 54.33,
+              "within_75_85": false,
+              "mean_width": 7873.45,
+              "mean_width_pct_of_forecast": 9.34
+            },
+            "after": {
+              "coverage_pct": 81.0,
+              "within_75_85": true,
+              "mean_width": 13936.01,
+              "mean_width_pct_of_forecast": 16.52
+            }
+          },
+          {
+            "window": "2025-H2",
+            "role": "held out (test)",
+            "n": 300,
+            "before": {
+              "coverage_pct": 46.0,
+              "within_75_85": false,
+              "mean_width": 8132.12,
+              "mean_width_pct_of_forecast": 8.7
+            },
+            "after": {
+              "coverage_pct": 76.0,
+              "within_75_85": true,
+              "mean_width": 14393.86,
+              "mean_width_pct_of_forecast": 15.4
+            }
+          }
+        ]
+      },
+      "2025H1_only": {
+        "fit_windows": [
+          "2025-H1"
+        ],
+        "fit_rows": 300,
+        "chosen_k": 1.69,
+        "chosen_k_fit_coverage_pct": 80.0,
+        "chosen_k_note": null,
+        "closest_k": 1.69,
+        "closest_k_fit_coverage_pct": 80.0,
+        "closest_k_test": {
+          "coverage_pct": 73.67,
+          "within_75_85": false,
+          "mean_width": 13743.29,
+          "mean_width_pct_of_forecast": 14.71
+        },
+        "by_window": [
+          {
+            "window": "2024-H2",
+            "role": "not used",
+            "n": 300,
+            "before": {
+              "coverage_pct": 50.33,
+              "within_75_85": false,
+              "mean_width": 7302.98,
+              "mean_width_pct_of_forecast": 8.28
+            },
+            "after": {
+              "coverage_pct": 76.33,
+              "within_75_85": true,
+              "mean_width": 12342.03,
+              "mean_width_pct_of_forecast": 14.0
+            }
+          },
+          {
+            "window": "2025-H1",
+            "role": "fitted here (k chosen on it)",
+            "n": 300,
+            "before": {
+              "coverage_pct": 54.33,
+              "within_75_85": false,
+              "mean_width": 7873.45,
+              "mean_width_pct_of_forecast": 9.34
+            },
+            "after": {
+              "coverage_pct": 80.0,
+              "within_75_85": true,
+              "mean_width": 13306.13,
+              "mean_width_pct_of_forecast": 15.78
+            }
+          },
+          {
+            "window": "2025-H2",
+            "role": "held out (test)",
+            "n": 300,
+            "before": {
+              "coverage_pct": 46.0,
+              "within_75_85": false,
+              "mean_width": 8132.12,
+              "mean_width_pct_of_forecast": 8.7
+            },
+            "after": {
+              "coverage_pct": 73.67,
+              "within_75_85": false,
+              "mean_width": 13743.29,
+              "mean_width_pct_of_forecast": 14.71
+            }
+          }
+        ]
+      }
+    }
+  }
+}

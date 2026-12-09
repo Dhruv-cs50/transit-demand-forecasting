@@ -215,4 +215,19 @@ def test_committed_json_is_consistent():
     assert round(metric_wape(rows["actual"].to_numpy(), rows["p50"].to_numpy()), 2) == pytest.approx(
         test["pooled_wape_pct"], abs=0.01)
     assert test["stations_sarima_beats_pooled"] + test["stations_pooled_beats_sarima"] <= 50
-    assert all(o["stations_sarima_beats_pooled"] is None for o in d["by_origin"] if o["window"] != "2025-H2")
+    for o in d["by_origin"]:
+        if o["stations_sarima_beats_pooled"] is not None:
+            assert o["stations_sarima_beats_pooled"] + o["stations_pooled_beats_sarima"] <= 50
+            assert 0 <= o["stations_pooled_beats_ets"] <= 50
+
+
+def test_earlier_window_counts_are_filled_from_the_saved_forecasts():
+    path = ROOT / "docs" / "pooled_baseline.json"
+    if not (path.exists() and (ROOT / "docs" / "window_forecasts.csv").exists()):
+        pytest.skip("committed outputs not present")
+    d = json.loads(path.read_text(encoding="utf-8"))
+    for o in d["by_origin"]:
+        assert o["stations_sarima_beats_pooled"] is not None
+        if o["window"] != "2025-H2":
+            assert "window_forecasts.csv" in o["stations_sarima_beats_pooled_source"]
+            assert o["sarima_bias_pct"] is None  # SARIMA's bias is still reported on the test window only

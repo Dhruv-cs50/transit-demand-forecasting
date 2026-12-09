@@ -30,8 +30,10 @@ seasonal_naive_forecast) and is counted and named in the output. Convergence war
 counted separately; they do not trigger the fallback.
 
 SARIMA station wins (stations where SARIMA's own six-month WAPE is lower than ETS's) need SARIMA's
-per-row forecasts. Those are saved for the test window only (website/data/forecasts_sarima.json);
-evaluation/outputs/backtest_windows/ is not committed. The two earlier windows report null.
+per-row forecasts. On the test window they come from website/data/forecasts_sarima.json. On the
+two earlier windows they come from docs/window_forecasts.csv (scripts/window_forecasts.py) when
+that file exists, and the counts are checked against docs/significance.json; without the file
+those two windows report null.
 
 Anchors checked before anything is written (the run stops on a mismatch):
   * seasonal naive, recomputed through the same window_frames and score_model, equals the
@@ -75,6 +77,8 @@ log = logging.getLogger("ets_baseline")
 OUT = Path("docs/ets_baseline.json")
 DATA = Path("website/data")
 SIGNIFICANCE_JSON = Path("docs/significance.json")
+# SARIMA's per-row forecasts at all three origins (scripts/window_forecasts.py); optional.
+WINDOW_FORECASTS = Path("docs/window_forecasts.csv")
 COMMAND = "uv run python scripts/ets_baseline.py"
 LABEL = "ETS"
 TUNING_WINDOW = "2024-H2"
@@ -215,6 +219,38 @@ def _test_rows(df: pd.DataFrame, cfg: dict, window: dict, ets: pd.DataFrame) -> 
     return rows.sort_values(["station_id", "month"]).reset_index(drop=True)
 
 
+def saved_window_forecasts(window_id: str, model: str, path: Path = WINDOW_FORECASTS) -> pd.DataFrame | None:
+    """One model's saved forecasts for one window from docs/window_forecasts.csv, as columns
+    station_id, month and <model>. None if the file does not exist (the counts then stay null)."""
+    if not path.exists():
+        return None
+    saved = pd.read_csv(path, dtype={"station": str})
+    saved = saved[(saved["window"] == window_id) & (saved["model"] == model)]
+    if len(saved) != 300 or saved["station"].nunique() != 50:
+        raise RuntimeError(f"{path}: expected 300 {model} rows over 50 stations for {window_id}, got {len(saved)}")
+    return pd.DataFrame({"station_id": saved["station"].to_numpy(), "month": saved["month"].to_numpy(),
+                         model: saved["forecast"].to_numpy(dtype=float)})
+
+
+def window_rows(df: pd.DataFrame, cfg: dict, window: dict, preds: pd.DataFrame, label: str,
+                saved: list[pd.DataFrame]) -> pd.DataFrame:
+    """Rows of any window: station_id, month, actual, this run's forecast (column `label`) and each
+    saved forecast in `saved` (from saved_window_forecasts), keyed by str station_id and 'YYYY-MM'."""
+    _, test = window_frames(df, cfg, window)
+    rows = pd.DataFrame({"station_id": test["station_id"].astype(str).to_numpy(),
+                         "month": pd.to_datetime(test["timestamp"]).dt.strftime("%Y-%m").to_numpy(),
+                         "actual": test["ridership"].to_numpy(dtype=float)})
+    own = pd.DataFrame({"station_id": preds["station_id"].astype(str).to_numpy(),
+                        "month": pd.to_datetime(preds["timestamp"]).dt.strftime("%Y-%m").to_numpy(),
+                        label: preds["p50"].to_numpy(dtype=float)})
+    rows = rows.merge(own, on=["station_id", "month"], how="inner", validate="one_to_one")
+    for frame in saved:
+        rows = rows.merge(frame, on=["station_id", "month"], how="inner", validate="one_to_one")
+    if len(rows) != 300 or rows["station_id"].nunique() != 50:
+        raise RuntimeError(f"expected 300 rows over 50 stations, got {len(rows)} over {rows['station_id'].nunique()}")
+    return rows.sort_values(["station_id", "month"]).reset_index(drop=True)
+
+
 def check_anchors(df: pd.DataFrame, cfg: dict, published: dict) -> None:
     """Seasonal naive recomputed here equals the published WAPE at every origin. Raises otherwise."""
     freq = cfg["data"].get("resample_freq", "MS")
@@ -234,8 +270,11 @@ def run(df: pd.DataFrame, cfg: dict, store_path: str) -> dict:
     check_windows(WINDOWS, cfg)
     backtest = json.loads((DATA / "backtest_windows.json").read_text(encoding="utf-8"))
     published = {(r["window"], r["model"]): r for r in backtest["rows"]}
-    persistence = {o["window"]: o["persistence_wape_pct"] for o in
-                   json.loads(SIGNIFICANCE_JSON.read_text(encoding="utf-8"))["baselines_by_origin"]}
+    sig = json.loads(SIGNIFICANCE_JSON.read_text(encoding="utf-8"))
+    persistence = {o["window"]: o["persistence_wape_pct"] for o in sig["baselines_by_origin"]}
+    # SARIMA-vs-ETS station counts from the station-level tests, to check the counts computed here.
+    sig_counts = {t["window"]: t["station_level"]["sarima_better"] for t in sig.get("tests_by_window", [])
+                  if t["comparison"] == "SARIMA vs ETS"}
     check_anchors(df, cfg, published)
 
     chosen, tuning = select_config(df, cfg)
@@ -276,6 +315,20 @@ def run(df: pd.DataFrame, cfg: dict, store_path: str) -> dict:
             entry["stations_sarima_beats_ets_source"] = (
                 "computed from website/data/forecasts_sarima.json (SARIMA's saved per-row test forecasts)")
             test_rows = rows
+            origins.append(entry)
+            continue
+        # Earlier windows: SARIMA's per-row forecasts saved by scripts/window_forecasts.py, if present.
+        sarima_saved = saved_window_forecasts(w["id"], "SARIMA")
+        if sarima_saved is not None:
+            rows = window_rows(df, cfg, w, preds, LABEL, [sarima_saved])
+            per = {m: significance.station_wape(rows, m) for m in ("SARIMA", LABEL)}
+            entry["stations_sarima_beats_ets"] = int((per["SARIMA"] < per[LABEL]).sum())
+            entry["stations_ets_beats_sarima"] = int((per[LABEL] < per["SARIMA"]).sum())
+            if w["id"] in sig_counts and entry["stations_sarima_beats_ets"] != sig_counts[w["id"]]:
+                raise RuntimeError(f"{w['id']}: SARIMA beats ETS at {entry['stations_sarima_beats_ets']} stations "
+                                   f"here vs {sig_counts[w['id']]} in docs/significance.json")
+            entry["stations_sarima_beats_ets_source"] = (
+                "computed from docs/window_forecasts.csv (SARIMA's saved per-row forecasts at this origin)")
         else:
             entry["stations_sarima_beats_ets"] = None
             entry["stations_ets_beats_sarima"] = None

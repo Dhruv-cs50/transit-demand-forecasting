@@ -44,8 +44,10 @@ Scoring is the ETS baseline's (scripts/ets_baseline.py), reused by import: same 
 50 stations, same 6-month horizon, backtest_windows.score_model for WAPE, and the same anchors
 (seasonal naive recomputed equals backtest_windows.json at every origin; SARIMA's test WAPE and
 station wins from website/data/forecasts_sarima.json equal the published figures).
-Stations where SARIMA beats pooled need SARIMA's per-row forecasts, which are saved for the test
-window only, so the two earlier windows report null.
+Stations where SARIMA beats pooled need SARIMA's per-row forecasts. On the test window they come
+from website/data/forecasts_sarima.json. On the two earlier windows SARIMA's and ETS's per-row
+forecasts come from docs/window_forecasts.csv (scripts/window_forecasts.py) when that file exists;
+without it those counts are null. SARIMA's bias on the earlier windows stays null.
 
 Run from the repository root (a few seconds):
     uv run python scripts/pooled_baseline.py
@@ -314,8 +316,20 @@ def run(df: pd.DataFrame, cfg: dict, store_path: str) -> dict:
             entry["stations_sarima_beats_pooled_source"] = (
                 "computed from website/data/forecasts_sarima.json (SARIMA's saved per-row test forecasts)")
             test_rows = rows
+            origins.append(entry)
+            continue
+        # Earlier windows: SARIMA's and ETS's per-row forecasts saved by scripts/window_forecasts.py, if present.
+        entry["sarima_bias_pct"] = None
+        sarima_saved = ets.saved_window_forecasts(w["id"], "SARIMA")
+        if sarima_saved is not None:
+            rows = ets.window_rows(df, cfg, w, preds, LABEL, [sarima_saved, ets.saved_window_forecasts(w["id"], "ETS")])
+            per = {m: significance.station_wape(rows, m) for m in ("SARIMA", "ETS", LABEL)}
+            entry["stations_sarima_beats_pooled"] = int((per["SARIMA"] < per[LABEL]).sum())
+            entry["stations_pooled_beats_sarima"] = int((per[LABEL] < per["SARIMA"]).sum())
+            entry["stations_pooled_beats_ets"] = int((per[LABEL] < per["ETS"]).sum())
+            entry["stations_sarima_beats_pooled_source"] = (
+                "computed from docs/window_forecasts.csv (SARIMA's and ETS's saved per-row forecasts at this origin)")
         else:
-            entry["sarima_bias_pct"] = None
             entry["stations_sarima_beats_pooled"] = None
             entry["stations_pooled_beats_sarima"] = None
             entry["stations_pooled_beats_ets"] = None

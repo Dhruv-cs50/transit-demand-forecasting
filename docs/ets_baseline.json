@@ -100,9 +100,9 @@
       "fit_failures": 0,
       "failures": [],
       "convergence_warning_stations": [],
-      "stations_sarima_beats_ets": null,
-      "stations_ets_beats_sarima": null,
-      "stations_sarima_beats_ets_source": "not available: SARIMA's per-row forecasts are saved for the test window only (evaluation/outputs/backtest_windows/ is not committed), and SARIMA is not refit here"
+      "stations_sarima_beats_ets": 16,
+      "stations_ets_beats_sarima": 34,
+      "stations_sarima_beats_ets_source": "computed from docs/window_forecasts.csv (SARIMA's saved per-row forecasts at this origin)"
     },
     {
       "window": "2025-H1",
@@ -118,9 +118,9 @@
       "fit_failures": 0,
       "failures": [],
       "convergence_warning_stations": [],
-      "stations_sarima_beats_ets": null,
-      "stations_ets_beats_sarima": null,
-      "stations_sarima_beats_ets_source": "not available: SARIMA's per-row forecasts are saved for the test window only (evaluation/outputs/backtest_windows/ is not committed), and SARIMA is not refit here"
+      "stations_sarima_beats_ets": 38,
+      "stations_ets_beats_sarima": 12,
+      "stations_sarima_beats_ets_source": "computed from docs/window_forecasts.csv (SARIMA's saved per-row forecasts at this origin)"
     },
     {
       "window": "2025-H2",
