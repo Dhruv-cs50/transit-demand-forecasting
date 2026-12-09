@@ -29,14 +29,16 @@ Reproduce the results the report relies on:
 
 ```bash
 uv sync
-uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # 619 passed, 2 skipped (80 subtests)
+uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # 645 passed, 2 skipped (80 subtests)
 uv run python scripts/eda_claims.py            # docs/exploration/: claim table, summary, figures
-uv run python scripts/baseline_experiment.py   # experiments/E001-baseline-rule/: 10.75% vs 7.41% WAPE
+uv run python scripts/baseline_experiment.py   # experiments/E001-baseline-rule/: 10.75% vs 7.41% WAPE (--record also logs to experiments/records.csv)
 uv run python scripts/significance.py          # docs/significance.json: Wilcoxon tests, per-origin baselines
 ```
 
-Saved results: the leaderboard and three-origin comparison are in
-`website/data/model_comparison.json` and `website/data/backtest_windows.json`; the significance
+Saved results: the leaderboard's WAPE and MAE are the `2025-H2` rows of
+`website/data/backtest_windows.json` (two decimals), which also holds the other two origins. Its
+coverage column (the published, calibrated bands) is `Coverage_pct` in
+`website/data/model_comparison.json`, whose WAPE is rounded to one decimal for the site. The significance
 tests and the persistence baseline at all three origins are in `docs/significance.json`. EDA output
 is in `docs/exploration/`, and experiment E001 in `experiments/`. Data rules are in
 `docs/data-pipeline-checklist.md`, `data/README.md` and `data/MANIFEST.md`.
@@ -173,7 +175,8 @@ flowchart LR
 - **Least privilege.** Each component has its own service account with one role
   on one resource; the bucket is private and versioned.
 - **Verified live.** `scripts/smoke_cloud.sh` passed 7 of 7 checks against the
-  deployed system, including 50 live forecasts that reproduce 3.21% WAPE.
+  deployed system on 2026-10-28, including 50 live forecasts that reproduce 3.21% WAPE;
+  it has not been re-run since.
 
 What it does **not** do: forecasts do not refresh nightly (new weather cannot
 change a SARIMA forecast, which uses ridership only), and BART ingestion is
@@ -209,7 +212,7 @@ Requires Git and [uv](https://docs.astral.sh/uv/). uv installs Python 3.14.0 (pi
 `.python-version`) and the exact library versions in `pyproject.toml` and `uv.lock`.
 
 ```bash
-git clone https://github.com/Dhruv-cs50/transit-demand-forecasting.git
+git clone --branch final/pa5 https://github.com/Dhruv-cs50/transit-demand-forecasting
 cd transit-demand-forecasting
 uv sync
 ```
@@ -231,6 +234,8 @@ Without uv, the same versions install with pip from `requirements-lock.txt`:
 python3.14 -m venv ~/.venvs/tdf-py314
 source ~/.venvs/tdf-py314/bin/activate
 pip install -r requirements-lock.txt
+# On Linux add the CPU torch index, as CI does (PyPI's torch wheel pulls CUDA packages the lock does not list):
+# pip install -r requirements-lock.txt --extra-index-url https://download.pytorch.org/whl/cpu
 ```
 
 The data plan (what is committed, where raw data and credentials are kept) is in
@@ -240,8 +245,8 @@ Reproduce the leaderboard from the committed feature store:
 
 ```bash
 uv run python Processing/feature_engineering.py      # enriched store + splits
-uv run python models/baselines/benchmarks.py         # 4 models -> evaluation/outputs/ (about 8 min)
-uv run python models/baselines/backtest_windows.py   # 4 models x 3 origins -> evaluation/outputs/
+uv run python models/baselines/benchmarks.py         # 4 models -> evaluation/outputs/ (about 4-7 min)
+uv run python models/baselines/backtest_windows.py   # 4 models x 3 origins -> evaluation/outputs/ (about 1 min)
 uv run python scripts/export_website_data.py --feature-store data/processed/feature_store_enriched.parquet
 uv run python scripts/significance.py                # docs/significance.json from website/data
 ```
@@ -259,6 +264,35 @@ identical to two decimals and `scripts/significance.py` produced the same `docs/
 replaced. Rebuilding the feature store itself needs the raw BART workbooks
 (`machine_learning_files/bart_od_from_xlsx.py`, then `merge_pipeline.py`; see
 [data/MANIFEST.md](data/MANIFEST.md)).
+
+Caltrain (systemwide monthly ridership; run after the commands above, because the `--caltrain`
+export regenerates every `website/data/*.json` and needs the BART leaderboard too):
+
+```bash
+uv run python -m models.caltrain.benchmark           # -> evaluation/outputs/caltrain/ (about 1.5 min)
+uv run python scripts/export_website_data.py --feature-store data/processed/feature_store_enriched.parquet --caltrain
+```
+
+The benchmark is deterministic (two runs on 2026-12-08 wrote identical files). Test window
+(Jan–Jun 2026) WAPE: SARIMA 5.54%, Prophet 6.49%, seasonal naive 20.16%, Chronos-1 38.33%;
+development window (Jul–Dec 2025): SARIMA 2.42%.
+
+### Additional evidence
+
+```bash
+uv run python models/baselines/covariate_experiment.py   # weather / Sharks arms (about 30 s); saved table: docs/covariate_experiment.csv
+uv run python scripts/ets_baseline.py --feature-store data/processed/feature_store.parquet   # writes docs/ets_baseline.json
+uv run python scripts/freeze_forecast.py --created-at 2026-12-09T05:52:20Z   # rebuilds forecasts/frozen/ (do not commit a rerun)
+(cd forecasts/frozen && shasum -a 256 -c bart_2026H1_sarima.json.sha256)       # verify the frozen Jan–Jun 2026 forecast
+uv run python scripts/freeze_forecast.py --score data/processed/feature_store.parquet   # score it, once 2026 months are in the store
+```
+
+The covariate experiment reads the enriched store, so run `Processing/feature_engineering.py`
+first; [docs/covariate-experiment.md](docs/covariate-experiment.md) gives the expected figures
+(3.79% with weather, 3.19% with Sharks games, p = 0.54) and the table's sha256. ETS reruns write the
+same bytes. A freeze rerun at a later commit gives identical forecast values; only
+`metadata.code_commit` changes, so the committed file's hash no longer matches the rerun (details
+and scoring: [forecasts/frozen/README.md](forecasts/frozen/README.md)).
 
 Tests:
 
@@ -306,7 +340,8 @@ models/chronos2/         Chronos-1 zero-shot prediction
 evaluation/              metrics, interval calibration, data validation
 scripts/                 website export, EDA claims, E001, significance tests, live cloud smoke test
 website/                 static site, map demo, API playground
-transit_eda/             EDA notebook and legacy CSVs (see data/README.md; legacy/ holds a superseded script)
+transit_eda/             EDA notebook (transit_eda/legacy/ holds a superseded script; the old CSVs were removed, see data/README.md)
+legacy/                  retired modules nothing imports or runs (see legacy/README.md)
 tests/                   pytest suite (tests/assistant runs on Python 3.11)
 docs/                    results, deployment, API, design and audit documents
 updates/                 dated progress notes, June–October 2026
