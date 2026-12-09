@@ -270,4 +270,4 @@ lacks exactly one Total block.
 | Open-Meteo weather | none | `fetch_weather_openmeteo.py`; 7 station locations, hourly; archived 2019–2025 (above) |
 | NHL schedule (Sharks) | none | `fetch_events.py`; home games at SAP Center, archived Sep 2019 → Dec 2025 (above) |
 | Ticketmaster events | free Ticketmaster key | not set, so `fetch_events.py` skips it; no concerts or other venues in the store |
-| 511 SF Bay transit | free 511 key | **not currently used** — `merge_pipeline.py:95` is a placeholder |
+| 511 SF Bay transit | free 511 key | **not used**: `load_transit()` in `merge_pipeline.py` reads BART only, and its docstring marks where 511 data would plug in |
