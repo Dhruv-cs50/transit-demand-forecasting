@@ -43,7 +43,8 @@ as scripts/significance.py does it (its functions are reused).
 
 Run from the repository root, with the six workbooks in data/raw/bart/ (about 30 seconds):
     uv run python scripts/score_2026_alternatives.py
-Writes docs/alternatives_2026_score.json.
+Writes docs/alternatives_2026_score.json. Without the workbooks it reads data/actuals_2026.csv,
+as score_frozen_2026.py does, and writes the same file.
 """
 
 from __future__ import annotations
@@ -265,6 +266,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--workbooks", type=Path, default=sf.WORKBOOKS)
+    parser.add_argument("--actuals-csv", type=Path, default=sf.ACTUALS_CSV,
+                        help="read when the workbooks are absent (default data/actuals_2026.csv)")
     parser.add_argument("--out", type=Path, default=OUT)
     args = parser.parse_args(argv)
 
@@ -274,10 +277,10 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("The committed store is not the one docs/frozen_2026_score.json was scored with")
     payload = json.loads(sf.ff.OUT_JSON.read_text())
 
-    # Actuals, exactly as score_frozen_2026.py reads and checks them.
-    actuals = sf.load_2026_actuals(args.workbooks)
+    # Actuals, exactly as score_frozen_2026.py reads and checks them (the workbooks, or
+    # data/actuals_2026.csv when they are absent).
+    actuals, _, _ = sf.load_actuals(args.workbooks, args.actuals_csv)
     sf.check_stations(actuals, list(payload["forecasts"]))
-    sf.check_against_bart_totals(actuals, sf.bart_grand_totals(args.workbooks))
 
     committed = pd.read_parquet(sf.COMMITTED_STORE)
     committed["timestamp"] = pd.to_datetime(committed["timestamp"])

@@ -104,3 +104,51 @@ def test_committed_report_is_for_the_frozen_file():
     assert report["overall"]["n"] == 300
     assert sorted(report["by_month"]) == sf.MONTHS
     assert len(report["by_station"]) == 50
+
+
+# ── data/actuals_2026.csv: scoring without the workbooks ───────────────────────
+
+def test_committed_actuals_csv_covers_jan_to_nov_2026():
+    csv = pd.read_csv(sf.ACTUALS_CSV, dtype={"station_id": str})
+    assert list(csv.columns) == sf.CSV_COLUMNS
+    assert sorted(csv["month"].unique()) == sf.CSV_MONTHS
+    assert (csv.groupby("month")["station_id"].nunique() == 50).all() and len(csv) == 550
+    assert csv["ridership"].dtype == "int64" and (csv["ridership"] > 0).all()
+
+
+def test_actuals_csv_is_the_scored_data():
+    """The CSV's Jan-Jun rows are the workbooks docs/frozen_2026_score.json was scored on:
+    same workbook sha256s, same BART system totals."""
+    report = json.loads(sf.OUT.read_text())
+    assert sf.csv_workbook_shas() == report["workbooks_sha256"]
+    actuals = sf.actuals_from_csv()
+    totals = actuals.groupby(actuals["period"].dt.strftime("%Y-%m"))["ridership"].sum().to_dict()
+    assert totals == report["bart_system_total_check"]["system_total_by_month"]
+    assert list(actuals.columns) == ["period", "station_id", "station_name", "ridership", "timestamp",
+                                     "ridership_daily_est", "agency_id", "transit_mode"]
+
+
+def test_scoring_from_the_csv_reproduces_the_committed_report(tmp_path, monkeypatch):
+    out = tmp_path / "score.json"
+    monkeypatch.setattr("sys.argv", ["score_frozen_2026.py", "--workbooks", str(tmp_path / "none"),
+                                     "--out", str(out)])
+    monkeypatch.setattr(sf, "STORE_2026", tmp_path / "feature_store_2026.parquet")
+    sf.main()
+    assert out.read_bytes() == sf.OUT.read_bytes()
+
+
+def test_csv_that_disagrees_with_the_workbooks_is_refused(tmp_path, monkeypatch):
+    for m in sf.MONTHS:
+        (tmp_path / sf.workbook_name(m)).write_bytes(b"")  # present; the readers are faked
+    wrong = sf.actuals_from_csv()
+    wrong.loc[0, "ridership"] += 1
+    monkeypatch.setattr(sf, "load_2026_actuals", lambda d, months=sf.MONTHS: wrong)
+    monkeypatch.setattr(sf, "check_against_bart_totals", lambda a, t: {})
+    monkeypatch.setattr(sf, "bart_grand_totals", lambda d, months=sf.MONTHS: {})
+    with pytest.raises(SystemExit, match="disagrees with the workbooks"):
+        sf.load_actuals(tmp_path)
+
+
+def test_no_workbooks_and_no_csv_is_refused(tmp_path):
+    with pytest.raises(SystemExit, match="Neither"):
+        sf.load_actuals(tmp_path, tmp_path / "missing.csv")

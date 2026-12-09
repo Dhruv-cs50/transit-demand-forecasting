@@ -21,6 +21,12 @@ Run from the repository root, with the six workbooks in data/raw/bart/:
     uv run python scripts/score_frozen_2026.py
 Writes docs/frozen_2026_score.json. The same overall numbers come from
     uv run python scripts/freeze_forecast.py --score data/processed/feature_store_2026.parquet
+
+Without the workbooks (git ignores them, so the submission ZIP has none), step 2 reads
+data/actuals_2026.csv instead: the same station-month numbers, written from the workbooks by
+    uv run python scripts/score_frozen_2026.py --write-actuals-csv
+with each row's workbook name and sha256. The Grand Total check of step 3 ran when the CSV was
+written. When both are present, the workbooks are used and the CSV must agree with them exactly.
 """
 
 from __future__ import annotations
@@ -52,6 +58,10 @@ COMMITTED_STORE = REPO / "data" / "processed" / "feature_store.parquet"
 STORE_2026 = REPO / "data" / "processed" / "feature_store_2026.parquet"
 OUT = REPO / "docs" / "frozen_2026_score.json"
 MONTHS = ff.EXPECTED_MONTHS  # 2026-01 ... 2026-06
+# data/actuals_2026.csv: every 2026 month BART had published on 2026-12-09 (Jan to Nov).
+ACTUALS_CSV = REPO / "data" / "actuals_2026.csv"
+CSV_MONTHS = [f"2026-{m:02d}" for m in range(1, 12)]
+CSV_COLUMNS = ["month", "station_id", "station_name", "ridership", "workbook", "workbook_sha256"]
 
 # For context: the published Jul-Dec 2025 test score (README.md, results table).
 TEST_2025H2 = {"window": "2025-07 to 2025-12", "sarima_wape_pct": 3.21,
@@ -70,30 +80,114 @@ def check_frozen_hash() -> str:
     return digest
 
 
-def workbook_paths(workbook_dir: Path) -> list[Path]:
-    paths = [workbook_dir / f"Ridership_{m.replace('-', '')}.xlsx" for m in MONTHS]
+def workbook_name(month: str) -> str:
+    return f"Ridership_{month.replace('-', '')}.xlsx"
+
+
+def workbook_paths(workbook_dir: Path, months: list[str] = MONTHS) -> list[Path]:
+    paths = [workbook_dir / workbook_name(m) for m in months]
     missing = [p.name for p in paths if not p.exists()]
     if missing:
         raise SystemExit(f"Missing workbooks in {workbook_dir}: {missing}")
     return paths
 
 
-def load_2026_actuals(workbook_dir: Path) -> pd.DataFrame:
-    """Jan-Jun 2026 station-month rows, built by the same code that built the committed store."""
+def load_2026_actuals(workbook_dir: Path, months: list[str] = MONTHS) -> pd.DataFrame:
+    """2026 station-month rows (Jan-Jun by default), built by the same code that built the
+    committed store."""
     import machine_learning_files.bart_od_from_xlsx as bart_xlsx
     import machine_learning_files.merge_pipeline as merge
 
     with tempfile.TemporaryDirectory() as tmp_in, tempfile.TemporaryDirectory() as tmp_out:
-        for path in workbook_paths(workbook_dir):  # only the six 2026 workbooks
+        for path in workbook_paths(workbook_dir, months):  # only these 2026 workbooks
             (Path(tmp_in) / path.name).write_bytes(path.read_bytes())
         bart_xlsx.build([], tmp_in, Path(tmp_out) / "transit" / "bart")
         merge.RAW_DIR = Path(tmp_out)  # load_transit reads <RAW_DIR>/transit/bart
         rows = merge.load_transit("MS")
     rows = rows.sort_values(["period", "station_id"]).reset_index(drop=True)
-    months = sorted(rows["period"].dt.strftime("%Y-%m").unique())
-    if months != MONTHS:
-        raise SystemExit(f"Workbooks gave months {months}, expected {MONTHS}")
+    got = sorted(rows["period"].dt.strftime("%Y-%m").unique())
+    if got != months:
+        raise SystemExit(f"Workbooks gave months {got}, expected {months}")
     return rows
+
+
+# ── data/actuals_2026.csv: the same rows without the workbooks ─────────────────
+
+def write_actuals_csv(workbook_dir: Path, path: Path = ACTUALS_CSV) -> pd.DataFrame:
+    """Read every 2026 workbook (CSV_MONTHS) as load_2026_actuals does, check it against BART's
+    Grand Total row, and write one CSV row per station-month with its workbook's sha256."""
+    rows = load_2026_actuals(workbook_dir, CSV_MONTHS)
+    check_against_bart_totals(rows, bart_grand_totals(workbook_dir, CSV_MONTHS))
+    month = rows["period"].dt.strftime("%Y-%m")
+    shas = {m: sha256(p) for m, p in zip(CSV_MONTHS, workbook_paths(workbook_dir, CSV_MONTHS))}
+    out = pd.DataFrame({"month": month, "station_id": rows["station_id"],
+                        "station_name": rows["station_name"],
+                        "ridership": rows["ridership"].round().astype("int64"),
+                        "workbook": month.map(workbook_name), "workbook_sha256": month.map(shas)})
+    # Whole trips: the integer column must give back exactly the floats it came from.
+    if not (out["ridership"].astype(float) == rows["ridership"]).all():
+        raise SystemExit("A ridership value is not a whole number of trips")
+    out.to_csv(path, index=False, lineterminator="\n")
+    return out
+
+
+def actuals_from_csv(path: Path = ACTUALS_CSV, months: list[str] = MONTHS) -> pd.DataFrame:
+    """The frame load_2026_actuals(months) returns (same columns, types and order), from the CSV."""
+    csv = pd.read_csv(path, dtype={"month": str, "station_id": str, "station_name": str,
+                                   "workbook": str, "workbook_sha256": str})
+    if list(csv.columns) != CSV_COLUMNS:
+        raise SystemExit(f"{path.name}: columns {list(csv.columns)}, expected {CSV_COLUMNS}")
+    csv = csv[csv["month"].isin(months)]
+    got = sorted(csv["month"].unique())
+    if got != months:
+        raise SystemExit(f"{path.name} gave months {got}, expected {months}")
+    rows = pd.DataFrame({"period": pd.to_datetime(csv["month"] + "-01"),
+                         "station_id": csv["station_id"], "station_name": csv["station_name"],
+                         "ridership": csv["ridership"].astype("float64")})
+    # The columns merge_pipeline.load_transit adds, computed the same way.
+    rows["timestamp"] = pd.to_datetime(rows["period"])
+    rows["ridership_daily_est"] = rows["ridership"] / 22
+    rows["agency_id"] = "BA"
+    rows["transit_mode"] = "rail"
+    return rows.sort_values(["period", "station_id"]).reset_index(drop=True)
+
+
+def csv_workbook_shas(path: Path = ACTUALS_CSV, months: list[str] = MONTHS) -> dict[str, str]:
+    """{workbook file name: sha256} for `months`, as recorded in the CSV (one value per month)."""
+    csv = pd.read_csv(path, dtype=str)
+    csv = csv[csv["month"].isin(months)]
+    pairs = csv[["workbook", "workbook_sha256"]].drop_duplicates()
+    if len(pairs) != len(months) or pairs["workbook"].duplicated().any():
+        raise SystemExit(f"{path.name}: expected one workbook sha256 per month")
+    return dict(zip(pairs["workbook"], pairs["workbook_sha256"]))
+
+
+def load_actuals(workbook_dir: Path, csv_path: Path = ACTUALS_CSV) -> tuple[pd.DataFrame, dict, dict]:
+    """(Jan-Jun actuals, {workbook: sha256}, BART system total by month).
+
+    The workbooks if all six are in workbook_dir: read, checked against BART's Grand Total row,
+    and, if the CSV exists, checked to agree with it exactly. Otherwise the CSV."""
+    if all(p.exists() for p in (workbook_dir / workbook_name(m) for m in MONTHS)):
+        actuals = load_2026_actuals(workbook_dir)
+        system_totals = check_against_bart_totals(actuals, bart_grand_totals(workbook_dir))
+        shas = {p.name: sha256(p) for p in workbook_paths(workbook_dir)}
+        if csv_path.exists():
+            try:
+                pd.testing.assert_frame_equal(actuals_from_csv(csv_path), actuals, check_exact=True)
+            except AssertionError as e:
+                raise SystemExit(f"{csv_path.name} disagrees with the workbooks: {e}") from None
+            if csv_workbook_shas(csv_path) != shas:
+                raise SystemExit(f"{csv_path.name} records other workbook sha256s than the files in {workbook_dir}")
+            print(f"Workbooks read from {workbook_dir}; {csv_path.name} agrees with them")
+        return actuals, shas, system_totals
+    if not csv_path.exists():
+        raise SystemExit(f"Neither the six 2026 workbooks in {workbook_dir} nor {csv_path} exists")
+    actuals = actuals_from_csv(csv_path)
+    system_totals = {m: float(g["ridership"].sum())
+                     for m, g in actuals.groupby(actuals["period"].dt.strftime("%Y-%m"))}
+    print(f"No workbooks in {workbook_dir}: read {csv_path.name} "
+          "(written from them; checked against BART's Grand Total row then)")
+    return actuals, csv_workbook_shas(csv_path), system_totals
 
 
 def check_stations(actuals: pd.DataFrame, frozen_stations: list[str]) -> None:
@@ -105,12 +199,12 @@ def check_stations(actuals: pd.DataFrame, frozen_stations: list[str]) -> None:
             raise SystemExit(f"{month}: stations differ from the frozen file; new {extra}, missing {missing}")
 
 
-def bart_grand_totals(workbook_dir: Path) -> dict[str, dict[str, float]]:
+def bart_grand_totals(workbook_dir: Path, months: list[str] = MONTHS) -> dict[str, dict[str, float]]:
     """BART's own 'Grand Total' row of the Total Trips sheet: entries per station, per month."""
     import machine_learning_files.bart_od_from_xlsx as bart_xlsx
 
     totals = {}
-    for month, path in zip(MONTHS, workbook_paths(workbook_dir)):
+    for month, path in zip(months, workbook_paths(workbook_dir, months)):
         raw = pd.read_excel(path, sheet_name="Total Trips", header=None)
         header = raw.iloc[bart_xlsx._find_header_row(raw)]
         grand = raw[raw[0].astype(str).str.strip().str.lower() == "grand total"].iloc[0]
@@ -209,14 +303,23 @@ def main() -> None:
     parser.add_argument("--workbooks", type=Path, default=WORKBOOKS,
                         help="folder holding Ridership_202601.xlsx ... Ridership_202606.xlsx")
     parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument("--actuals-csv", type=Path, default=ACTUALS_CSV,
+                        help="read when the workbooks are absent (default data/actuals_2026.csv)")
+    parser.add_argument("--write-actuals-csv", action="store_true",
+                        help="write --actuals-csv from the Jan-Nov 2026 workbooks, then stop")
     args = parser.parse_args()
+
+    if args.write_actuals_csv:
+        rows = write_actuals_csv(args.workbooks, args.actuals_csv)
+        print(f"Wrote {len(rows)} rows ({rows['month'].min()} to {rows['month'].max()}, "
+              f"{rows['station_id'].nunique()} stations) to {args.actuals_csv}")
+        return
 
     frozen_sha = check_frozen_hash()
     payload = json.loads(ff.OUT_JSON.read_text())
 
-    actuals = load_2026_actuals(args.workbooks)
+    actuals, workbook_shas, system_totals = load_actuals(args.workbooks, args.actuals_csv)
     check_stations(actuals, list(payload["forecasts"]))
-    system_totals = check_against_bart_totals(actuals, bart_grand_totals(args.workbooks))
 
     committed = pd.read_parquet(COMMITTED_STORE)
     store_2026 = build_store_2026(committed, actuals)
@@ -224,8 +327,7 @@ def main() -> None:
 
     history = committed[committed["period"] <= pd.Timestamp("2025-12-01")]
     table = score_table(payload, actuals, history)
-    report = build_report(table, payload["metadata"], frozen_sha,
-                          {p.name: sha256(p) for p in workbook_paths(args.workbooks)}, system_totals)
+    report = build_report(table, payload["metadata"], frozen_sha, workbook_shas, system_totals)
 
     # Same answer as freeze_forecast.py --score, which uses the same definitions.
     check = ff.score(payload, store_2026)
