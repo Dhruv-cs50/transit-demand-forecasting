@@ -1,6 +1,6 @@
 # Bay Area Transit Demand Forecasting
 
-**CS163 Data Science Senior Project — Dhruv Shah**
+**CS 163 Data Science Senior Project — Dhruv Shah**
 
 Forecasts monthly ridership for all 50 BART stations, six months ahead, with
 P10/P50/P90 uncertainty bands. Data ingestion and model inference both run on
@@ -70,8 +70,8 @@ Chronos-1's and seasonal naive's bands are conformal-calibrated (methods in
 covered 96.7% on the test window because it is too wide. The site publishes it calibrated with one
 width factor (k = 0.75, fitted on 2024-H2–2025-H2, validated on Jan–Jun 2026: 83.7%, 95%
 station-bootstrap interval 78.0–89.0%; [docs/sarima-calibration-2026.md](docs/sarima-calibration-2026.md)).
-Because 2025-H2 is one of the windows k was fitted on, SARIMA's 93.7% there is in-sample. The table
-above shows the own band's 96.7%, and the API serves the own band. The significance
+Because 2025-H2 is one of the windows k was fitted on, SARIMA's 93.7% there is in-sample. The Results
+table below shows the own band's 96.7%, and the API serves the own band. The significance
 tests and the persistence baseline at all three origins are in `docs/significance.json`. EDA output
 is in `docs/exploration/`, and experiment E001 in `experiments/`. Data rules are in
 `docs/data-pipeline-checklist.md`, `data/README.md` and `data/MANIFEST.md`.
@@ -112,7 +112,8 @@ monthly trips 2022–25, Embarcadero against Pittsburg Center;
 - **Clean test on Jan–Jun 2026.** The Jan–Jun 2026 SARIMA forecast was frozen on
   2026-12-09 from data through Dec 2025, before the 2026 workbooks entered the project
   (BART had already published them). Scored afterwards: WAPE 4.21% against 12.56% for
-  seasonal naive, SARIMA better at 48 of 50 stations, P10–P90 coverage 94.3%. Worst months
+  seasonal naive, SARIMA better at 48 of 50 stations, P10–P90 coverage 94.3% for SARIMA's own band
+  (83.7% with the published width factor k = 0.75). Worst months
   are March and June, about 6.7% too low. Reproduce with
   `uv run python scripts/score_frozen_2026.py` (result: `docs/frozen_2026_score.json`). The
   six workbooks must be downloaded by hand from bart.gov's ridership page into
@@ -146,7 +147,7 @@ monthly trips 2022–25, Embarcadero against Pittsburg Center;
   `scripts/significance.py`. Which simple rule is better depends on the
   forecast origin: seasonal naive from Jun 2024 and Dec 2024, persistence from
   Jun 2025.
-- **Read it as 3–6.4%, not 3%.** 3.21% is SARIMA's best of the three half-years.
+- **Read it as 3.2–6.4%, not 3.2%.** 3.21% is SARIMA's best of the three half-years.
 - **A small statistical model beat a foundation model.** With about 40 monthly
   points per station and strong yearly seasonality, the "airline" SARIMA
   (one trend difference, one seasonal difference, two parameters) outperforms
