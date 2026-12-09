@@ -28,6 +28,11 @@ holidays:
     - {name: Thanksgiving, rule: nth_weekday, month: 11, weekday: 3, nth: 4}
     - {name: Christmas Day, rule: fixed, month: 12, day: 25}
 
+# Fixed before any results: the station method ships only if its pooled comparison WAPE
+# is at least 5% lower, it wins at least 8 of 12 comparison months (a tie is not a win),
+# and its pooled test WAPE is no higher. Otherwise the baseline ships.
+ship_rule: {min_improvement: 0.05, min_wins: 8, comparison_months: 12, test_months: 3}
+
 transfer_minutes: 5
 stale_days: 62
 disruptions: []  # entries: {date, reason, source}
