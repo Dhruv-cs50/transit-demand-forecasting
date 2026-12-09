@@ -1,0 +1,2251 @@
+{
+  "generated_by": "scripts/ets_baseline.py",
+  "command": "uv run python scripts/ets_baseline.py",
+  "inputs": [
+    "data/processed/feature_store.parquet",
+    "configs/model.yaml",
+    "website/data/backtest_windows.json",
+    "website/data/forecasts_sarima.json",
+    "website/data/forecasts_seasonal_naive.json",
+    "docs/significance.json"
+  ],
+  "model": {
+    "library": "statsmodels 0.15.0 ExponentialSmoothing",
+    "per_station": true,
+    "seasonal_periods": 12,
+    "initialization_method": "estimated",
+    "fit": "default .fit() (maximum likelihood, brute-force start)",
+    "training_rows": "data.train_start (2022-01-01) through the origin, as backtest_windows.window_frames",
+    "horizon_months": 6,
+    "stations": 50,
+    "band": "none: p10 = p90 = p50, so ETS coverage is not reported"
+  },
+  "definitions": {
+    "wape": "sum |max(p50, 0) - actual| / sum actual * 100, pooled over the window's 300 station-months (evaluation.metrics.wape via backtest_windows.score_model)",
+    "stations_sarima_beats_ets": "stations where SARIMA's own six-month WAPE is lower than ETS's",
+    "sarima_wape_pct, seasonal_naive_wape_pct": "website/data/backtest_windows.json",
+    "persistence_wape_pct": "docs/significance.json (last observed month carried forward)"
+  },
+  "selection": {
+    "rule": "fit every candidate at the 2024-H2 origin (2024-06) and score it on Jul-Dec 2024 only; lowest pooled WAPE wins, ties to the earlier candidate. 2025 months never enter the choice.",
+    "tuning_window": "2024-H2",
+    "candidates": [
+      {
+        "name": "trend=add, seasonal=add",
+        "trend": "add",
+        "damped_trend": false,
+        "seasonal": "add",
+        "tuning_wape": 5.03,
+        "tuning_wape_unrounded": 5.0258,
+        "fit_failures": 0,
+        "fallback_stations": [],
+        "convergence_warning_stations": []
+      },
+      {
+        "name": "trend=add damped, seasonal=add",
+        "trend": "add",
+        "damped_trend": true,
+        "seasonal": "add",
+        "tuning_wape": 5.54,
+        "tuning_wape_unrounded": 5.5432,
+        "fit_failures": 0,
+        "fallback_stations": [],
+        "convergence_warning_stations": []
+      },
+      {
+        "name": "trend=add, seasonal=mul",
+        "trend": "add",
+        "damped_trend": false,
+        "seasonal": "mul",
+        "tuning_wape": 7.28,
+        "tuning_wape_unrounded": 7.2794,
+        "fit_failures": 0,
+        "fallback_stations": [],
+        "convergence_warning_stations": [
+          "BK"
+        ]
+      },
+      {
+        "name": "trend=add damped, seasonal=mul",
+        "trend": "add",
+        "damped_trend": true,
+        "seasonal": "mul",
+        "tuning_wape": 10.18,
+        "tuning_wape_unrounded": 10.177,
+        "fit_failures": 0,
+        "fallback_stations": [],
+        "convergence_warning_stations": [
+          "CV",
+          "SH"
+        ]
+      }
+    ],
+    "chosen": "trend=add, seasonal=add"
+  },
+  "fallback": {
+    "rule": "a station's fit fails if it raises, or its forecast is non-finite, not positive, or above 3x the station's largest training month; that station gets the seasonal-naive forecast (benchmarks.seasonal_naive_forecast). Convergence warnings are counted but do not trigger the fallback."
+  },
+  "by_origin": [
+    {
+      "window": "2024-H2",
+      "origin": "2024-06",
+      "months": "2024-07 to 2024-12",
+      "role": "tuning (configuration chosen here)",
+      "training_months": 30,
+      "n": 300,
+      "ets_wape_pct": 5.03,
+      "sarima_wape_pct": 6.36,
+      "seasonal_naive_wape_pct": 6.62,
+      "persistence_wape_pct": 9.06,
+      "fit_failures": 0,
+      "failures": [],
+      "convergence_warning_stations": [],
+      "stations_sarima_beats_ets": null,
+      "stations_ets_beats_sarima": null,
+      "stations_sarima_beats_ets_source": "not available: SARIMA's per-row forecasts are saved for the test window only (evaluation/outputs/backtest_windows/ is not committed), and SARIMA is not refit here"
+    },
+    {
+      "window": "2025-H1",
+      "origin": "2024-12",
+      "months": "2025-01 to 2025-06",
+      "role": "untuned",
+      "training_months": 36,
+      "n": 300,
+      "ets_wape_pct": 5.48,
+      "sarima_wape_pct": 4.27,
+      "seasonal_naive_wape_pct": 8.17,
+      "persistence_wape_pct": 13.93,
+      "fit_failures": 0,
+      "failures": [],
+      "convergence_warning_stations": [],
+      "stations_sarima_beats_ets": null,
+      "stations_ets_beats_sarima": null,
+      "stations_sarima_beats_ets_source": "not available: SARIMA's per-row forecasts are saved for the test window only (evaluation/outputs/backtest_windows/ is not committed), and SARIMA is not refit here"
+    },
+    {
+      "window": "2025-H2",
+      "origin": "2025-06",
+      "months": "2025-07 to 2025-12",
+      "role": "test (published holdout)",
+      "training_months": 42,
+      "n": 300,
+      "ets_wape_pct": 4.06,
+      "sarima_wape_pct": 3.21,
+      "seasonal_naive_wape_pct": 10.75,
+      "persistence_wape_pct": 7.41,
+      "fit_failures": 0,
+      "failures": [],
+      "convergence_warning_stations": [],
+      "stations_sarima_beats_ets": 39,
+      "stations_ets_beats_sarima": 11,
+      "stations_sarima_beats_ets_source": "computed from website/data/forecasts_sarima.json (SARIMA's saved per-row test forecasts)"
+    }
+  ],
+  "anchors": [
+    "seasonal naive recomputed through window_frames + score_model equals backtest_windows.json at all three origins",
+    "SARIMA test WAPE from forecasts_sarima.json equals backtest_windows.json (2025-H2)",
+    "SARIMA station wins against seasonal naive on 2025-H2 equal backtest_windows.json"
+  ],
+  "test_window_forecasts": [
+    {
+      "station_id": "12",
+      "month": "2025-07",
+      "actual": 144132.0,
+      "p50": 141285.24,
+      "fallback": false
+    },
+    {
+      "station_id": "12",
+      "month": "2025-08",
+      "actual": 145564.0,
+      "p50": 154433.79,
+      "fallback": false
+    },
+    {
+      "station_id": "12",
+      "month": "2025-09",
+      "actual": 148900.0,
+      "p50": 151662.43,
+      "fallback": false
+    },
+    {
+      "station_id": "12",
+      "month": "2025-10",
+      "actual": 155635.0,
+      "p50": 153950.28,
+      "fallback": false
+    },
+    {
+      "station_id": "12",
+      "month": "2025-11",
+      "actual": 123744.0,
+      "p50": 140441.92,
+      "fallback": false
+    },
+    {
+      "station_id": "12",
+      "month": "2025-12",
+      "actual": 127776.0,
+      "p50": 130225.11,
+      "fallback": false
+    },
+    {
+      "station_id": "16",
+      "month": "2025-07",
+      "actual": 157373.0,
+      "p50": 154328.93,
+      "fallback": false
+    },
+    {
+      "station_id": "16",
+      "month": "2025-08",
+      "actual": 164599.0,
+      "p50": 164540.28,
+      "fallback": false
+    },
+    {
+      "station_id": "16",
+      "month": "2025-09",
+      "actual": 166940.0,
+      "p50": 164396.37,
+      "fallback": false
+    },
+    {
+      "station_id": "16",
+      "month": "2025-10",
+      "actual": 178993.0,
+      "p50": 172151.9,
+      "fallback": false
+    },
+    {
+      "station_id": "16",
+      "month": "2025-11",
+      "actual": 149502.0,
+      "p50": 153900.04,
+      "fallback": false
+    },
+    {
+      "station_id": "16",
+      "month": "2025-12",
+      "actual": 149527.0,
+      "p50": 144779.02,
+      "fallback": false
+    },
+    {
+      "station_id": "19",
+      "month": "2025-07",
+      "actual": 123204.0,
+      "p50": 120450.94,
+      "fallback": false
+    },
+    {
+      "station_id": "19",
+      "month": "2025-08",
+      "actual": 131161.0,
+      "p50": 133745.02,
+      "fallback": false
+    },
+    {
+      "station_id": "19",
+      "month": "2025-09",
+      "actual": 140690.0,
+      "p50": 136054.1,
+      "fallback": false
+    },
+    {
+      "station_id": "19",
+      "month": "2025-10",
+      "actual": 150636.0,
+      "p50": 142635.07,
+      "fallback": false
+    },
+    {
+      "station_id": "19",
+      "month": "2025-11",
+      "actual": 125014.0,
+      "p50": 126240.59,
+      "fallback": false
+    },
+    {
+      "station_id": "19",
+      "month": "2025-12",
+      "actual": 120501.0,
+      "p50": 115397.8,
+      "fallback": false
+    },
+    {
+      "station_id": "24",
+      "month": "2025-07",
+      "actual": 150859.0,
+      "p50": 148064.68,
+      "fallback": false
+    },
+    {
+      "station_id": "24",
+      "month": "2025-08",
+      "actual": 156806.0,
+      "p50": 159956.39,
+      "fallback": false
+    },
+    {
+      "station_id": "24",
+      "month": "2025-09",
+      "actual": 162935.0,
+      "p50": 163082.04,
+      "fallback": false
+    },
+    {
+      "station_id": "24",
+      "month": "2025-10",
+      "actual": 173206.0,
+      "p50": 169659.02,
+      "fallback": false
+    },
+    {
+      "station_id": "24",
+      "month": "2025-11",
+      "actual": 149120.0,
+      "p50": 152201.58,
+      "fallback": false
+    },
+    {
+      "station_id": "24",
+      "month": "2025-12",
+      "actual": 147429.0,
+      "p50": 144256.77,
+      "fallback": false
+    },
+    {
+      "station_id": "AN",
+      "month": "2025-07",
+      "actual": 44159.0,
+      "p50": 43881.31,
+      "fallback": false
+    },
+    {
+      "station_id": "AN",
+      "month": "2025-08",
+      "actual": 46517.0,
+      "p50": 49714.29,
+      "fallback": false
+    },
+    {
+      "station_id": "AN",
+      "month": "2025-09",
+      "actual": 49084.0,
+      "p50": 49776.41,
+      "fallback": false
+    },
+    {
+      "station_id": "AN",
+      "month": "2025-10",
+      "actual": 52220.0,
+      "p50": 51418.57,
+      "fallback": false
+    },
+    {
+      "station_id": "AN",
+      "month": "2025-11",
+      "actual": 43146.0,
+      "p50": 44636.31,
+      "fallback": false
+    },
+    {
+      "station_id": "AN",
+      "month": "2025-12",
+      "actual": 44079.0,
+      "p50": 41526.08,
+      "fallback": false
+    },
+    {
+      "station_id": "AS",
+      "month": "2025-07",
+      "actual": 56655.0,
+      "p50": 55462.97,
+      "fallback": false
+    },
+    {
+      "station_id": "AS",
+      "month": "2025-08",
+      "actual": 60854.0,
+      "p50": 60950.34,
+      "fallback": false
+    },
+    {
+      "station_id": "AS",
+      "month": "2025-09",
+      "actual": 61835.0,
+      "p50": 61664.09,
+      "fallback": false
+    },
+    {
+      "station_id": "AS",
+      "month": "2025-10",
+      "actual": 66561.0,
+      "p50": 64067.89,
+      "fallback": false
+    },
+    {
+      "station_id": "AS",
+      "month": "2025-11",
+      "actual": 55431.0,
+      "p50": 56238.06,
+      "fallback": false
+    },
+    {
+      "station_id": "AS",
+      "month": "2025-12",
+      "actual": 52967.0,
+      "p50": 51907.43,
+      "fallback": false
+    },
+    {
+      "station_id": "BE",
+      "month": "2025-07",
+      "actual": 39657.0,
+      "p50": 38918.76,
+      "fallback": false
+    },
+    {
+      "station_id": "BE",
+      "month": "2025-08",
+      "actual": 44910.0,
+      "p50": 43542.04,
+      "fallback": false
+    },
+    {
+      "station_id": "BE",
+      "month": "2025-09",
+      "actual": 50758.0,
+      "p50": 45773.63,
+      "fallback": false
+    },
+    {
+      "station_id": "BE",
+      "month": "2025-10",
+      "actual": 53477.0,
+      "p50": 47502.18,
+      "fallback": false
+    },
+    {
+      "station_id": "BE",
+      "month": "2025-11",
+      "actual": 43161.0,
+      "p50": 41197.71,
+      "fallback": false
+    },
+    {
+      "station_id": "BE",
+      "month": "2025-12",
+      "actual": 38753.0,
+      "p50": 35850.64,
+      "fallback": false
+    },
+    {
+      "station_id": "BF",
+      "month": "2025-07",
+      "actual": 68070.0,
+      "p50": 67939.64,
+      "fallback": false
+    },
+    {
+      "station_id": "BF",
+      "month": "2025-08",
+      "actual": 71867.0,
+      "p50": 74747.75,
+      "fallback": false
+    },
+    {
+      "station_id": "BF",
+      "month": "2025-09",
+      "actual": 73536.0,
+      "p50": 73781.51,
+      "fallback": false
+    },
+    {
+      "station_id": "BF",
+      "month": "2025-10",
+      "actual": 76581.0,
+      "p50": 76018.84,
+      "fallback": false
+    },
+    {
+      "station_id": "BF",
+      "month": "2025-11",
+      "actual": 65370.0,
+      "p50": 68500.39,
+      "fallback": false
+    },
+    {
+      "station_id": "BF",
+      "month": "2025-12",
+      "actual": 65891.0,
+      "p50": 65682.64,
+      "fallback": false
+    },
+    {
+      "station_id": "BK",
+      "month": "2025-07",
+      "actual": 155813.0,
+      "p50": 151767.46,
+      "fallback": false
+    },
+    {
+      "station_id": "BK",
+      "month": "2025-08",
+      "actual": 180775.0,
+      "p50": 164855.55,
+      "fallback": false
+    },
+    {
+      "station_id": "BK",
+      "month": "2025-09",
+      "actual": 197512.0,
+      "p50": 171455.9,
+      "fallback": false
+    },
+    {
+      "station_id": "BK",
+      "month": "2025-10",
+      "actual": 214567.0,
+      "p50": 178286.48,
+      "fallback": false
+    },
+    {
+      "station_id": "BK",
+      "month": "2025-11",
+      "actual": 186078.0,
+      "p50": 160012.49,
+      "fallback": false
+    },
+    {
+      "station_id": "BK",
+      "month": "2025-12",
+      "actual": 148805.0,
+      "p50": 128104.91,
+      "fallback": false
+    },
+    {
+      "station_id": "BP",
+      "month": "2025-07",
+      "actual": 104280.0,
+      "p50": 105666.23,
+      "fallback": false
+    },
+    {
+      "station_id": "BP",
+      "month": "2025-08",
+      "actual": 116163.0,
+      "p50": 121514.37,
+      "fallback": false
+    },
+    {
+      "station_id": "BP",
+      "month": "2025-09",
+      "actual": 125217.0,
+      "p50": 124647.68,
+      "fallback": false
+    },
+    {
+      "station_id": "BP",
+      "month": "2025-10",
+      "actual": 130230.0,
+      "p50": 127949.05,
+      "fallback": false
+    },
+    {
+      "station_id": "BP",
+      "month": "2025-11",
+      "actual": 107343.0,
+      "p50": 114792.03,
+      "fallback": false
+    },
+    {
+      "station_id": "BP",
+      "month": "2025-12",
+      "actual": 108101.0,
+      "p50": 106053.0,
+      "fallback": false
+    },
+    {
+      "station_id": "CC",
+      "month": "2025-07",
+      "actual": 274099.0,
+      "p50": 258433.61,
+      "fallback": false
+    },
+    {
+      "station_id": "CC",
+      "month": "2025-08",
+      "actual": 280019.0,
+      "p50": 282425.88,
+      "fallback": false
+    },
+    {
+      "station_id": "CC",
+      "month": "2025-09",
+      "actual": 292431.0,
+      "p50": 289795.08,
+      "fallback": false
+    },
+    {
+      "station_id": "CC",
+      "month": "2025-10",
+      "actual": 323016.0,
+      "p50": 302876.13,
+      "fallback": false
+    },
+    {
+      "station_id": "CC",
+      "month": "2025-11",
+      "actual": 259659.0,
+      "p50": 269566.03,
+      "fallback": false
+    },
+    {
+      "station_id": "CC",
+      "month": "2025-12",
+      "actual": 255231.0,
+      "p50": 256371.64,
+      "fallback": false
+    },
+    {
+      "station_id": "CL",
+      "month": "2025-07",
+      "actual": 64907.0,
+      "p50": 61362.47,
+      "fallback": false
+    },
+    {
+      "station_id": "CL",
+      "month": "2025-08",
+      "actual": 65406.0,
+      "p50": 81954.72,
+      "fallback": false
+    },
+    {
+      "station_id": "CL",
+      "month": "2025-09",
+      "actual": 82674.0,
+      "p50": 71786.07,
+      "fallback": false
+    },
+    {
+      "station_id": "CL",
+      "month": "2025-10",
+      "actual": 74881.0,
+      "p50": 57457.43,
+      "fallback": false
+    },
+    {
+      "station_id": "CL",
+      "month": "2025-11",
+      "actual": 63739.0,
+      "p50": 46628.39,
+      "fallback": false
+    },
+    {
+      "station_id": "CL",
+      "month": "2025-12",
+      "actual": 54520.0,
+      "p50": 37821.69,
+      "fallback": false
+    },
+    {
+      "station_id": "CM",
+      "month": "2025-07",
+      "actual": 41761.0,
+      "p50": 40249.36,
+      "fallback": false
+    },
+    {
+      "station_id": "CM",
+      "month": "2025-08",
+      "actual": 42825.0,
+      "p50": 43432.61,
+      "fallback": false
+    },
+    {
+      "station_id": "CM",
+      "month": "2025-09",
+      "actual": 42662.0,
+      "p50": 42459.89,
+      "fallback": false
+    },
+    {
+      "station_id": "CM",
+      "month": "2025-10",
+      "actual": 46884.0,
+      "p50": 44201.69,
+      "fallback": false
+    },
+    {
+      "station_id": "CM",
+      "month": "2025-11",
+      "actual": 38385.0,
+      "p50": 39273.88,
+      "fallback": false
+    },
+    {
+      "station_id": "CM",
+      "month": "2025-12",
+      "actual": 39447.0,
+      "p50": 37768.28,
+      "fallback": false
+    },
+    {
+      "station_id": "CN",
+      "month": "2025-07",
+      "actual": 69506.0,
+      "p50": 67701.37,
+      "fallback": false
+    },
+    {
+      "station_id": "CN",
+      "month": "2025-08",
+      "actual": 73778.0,
+      "p50": 75406.58,
+      "fallback": false
+    },
+    {
+      "station_id": "CN",
+      "month": "2025-09",
+      "actual": 75519.0,
+      "p50": 75218.87,
+      "fallback": false
+    },
+    {
+      "station_id": "CN",
+      "month": "2025-10",
+      "actual": 78295.0,
+      "p50": 75544.19,
+      "fallback": false
+    },
+    {
+      "station_id": "CN",
+      "month": "2025-11",
+      "actual": 64000.0,
+      "p50": 68412.03,
+      "fallback": false
+    },
+    {
+      "station_id": "CN",
+      "month": "2025-12",
+      "actual": 65437.0,
+      "p50": 65526.81,
+      "fallback": false
+    },
+    {
+      "station_id": "CV",
+      "month": "2025-07",
+      "actual": 33534.0,
+      "p50": 31856.28,
+      "fallback": false
+    },
+    {
+      "station_id": "CV",
+      "month": "2025-08",
+      "actual": 35543.0,
+      "p50": 35590.71,
+      "fallback": false
+    },
+    {
+      "station_id": "CV",
+      "month": "2025-09",
+      "actual": 35478.0,
+      "p50": 35161.43,
+      "fallback": false
+    },
+    {
+      "station_id": "CV",
+      "month": "2025-10",
+      "actual": 36996.0,
+      "p50": 35897.68,
+      "fallback": false
+    },
+    {
+      "station_id": "CV",
+      "month": "2025-11",
+      "actual": 30823.0,
+      "p50": 31595.81,
+      "fallback": false
+    },
+    {
+      "station_id": "CV",
+      "month": "2025-12",
+      "actual": 31540.0,
+      "p50": 30388.91,
+      "fallback": false
+    },
+    {
+      "station_id": "DC",
+      "month": "2025-07",
+      "actual": 113079.0,
+      "p50": 116759.67,
+      "fallback": false
+    },
+    {
+      "station_id": "DC",
+      "month": "2025-08",
+      "actual": 122112.0,
+      "p50": 134700.47,
+      "fallback": false
+    },
+    {
+      "station_id": "DC",
+      "month": "2025-09",
+      "actual": 140584.0,
+      "p50": 140345.93,
+      "fallback": false
+    },
+    {
+      "station_id": "DC",
+      "month": "2025-10",
+      "actual": 149291.0,
+      "p50": 142481.63,
+      "fallback": false
+    },
+    {
+      "station_id": "DC",
+      "month": "2025-11",
+      "actual": 118109.0,
+      "p50": 129344.5,
+      "fallback": false
+    },
+    {
+      "station_id": "DC",
+      "month": "2025-12",
+      "actual": 119428.0,
+      "p50": 116242.81,
+      "fallback": false
+    },
+    {
+      "station_id": "ED",
+      "month": "2025-07",
+      "actual": 92138.0,
+      "p50": 85109.28,
+      "fallback": false
+    },
+    {
+      "station_id": "ED",
+      "month": "2025-08",
+      "actual": 92367.0,
+      "p50": 92194.06,
+      "fallback": false
+    },
+    {
+      "station_id": "ED",
+      "month": "2025-09",
+      "actual": 90347.0,
+      "p50": 88825.79,
+      "fallback": false
+    },
+    {
+      "station_id": "ED",
+      "month": "2025-10",
+      "actual": 91871.0,
+      "p50": 88088.32,
+      "fallback": false
+    },
+    {
+      "station_id": "ED",
+      "month": "2025-11",
+      "actual": 75536.0,
+      "p50": 75959.89,
+      "fallback": false
+    },
+    {
+      "station_id": "ED",
+      "month": "2025-12",
+      "actual": 76669.0,
+      "p50": 73722.22,
+      "fallback": false
+    },
+    {
+      "station_id": "EM",
+      "month": "2025-07",
+      "actual": 460767.0,
+      "p50": 426861.31,
+      "fallback": false
+    },
+    {
+      "station_id": "EM",
+      "month": "2025-08",
+      "actual": 453129.0,
+      "p50": 459528.59,
+      "fallback": false
+    },
+    {
+      "station_id": "EM",
+      "month": "2025-09",
+      "actual": 449511.0,
+      "p50": 431606.36,
+      "fallback": false
+    },
+    {
+      "station_id": "EM",
+      "month": "2025-10",
+      "actual": 464508.0,
+      "p50": 449345.6,
+      "fallback": false
+    },
+    {
+      "station_id": "EM",
+      "month": "2025-11",
+      "actual": 366849.0,
+      "p50": 392119.96,
+      "fallback": false
+    },
+    {
+      "station_id": "EM",
+      "month": "2025-12",
+      "actual": 373590.0,
+      "p50": 358864.33,
+      "fallback": false
+    },
+    {
+      "station_id": "EN",
+      "month": "2025-07",
+      "actual": 93338.0,
+      "p50": 91225.87,
+      "fallback": false
+    },
+    {
+      "station_id": "EN",
+      "month": "2025-08",
+      "actual": 98928.0,
+      "p50": 100875.35,
+      "fallback": false
+    },
+    {
+      "station_id": "EN",
+      "month": "2025-09",
+      "actual": 103659.0,
+      "p50": 101567.66,
+      "fallback": false
+    },
+    {
+      "station_id": "EN",
+      "month": "2025-10",
+      "actual": 109455.0,
+      "p50": 106169.13,
+      "fallback": false
+    },
+    {
+      "station_id": "EN",
+      "month": "2025-11",
+      "actual": 90384.0,
+      "p50": 94010.28,
+      "fallback": false
+    },
+    {
+      "station_id": "EN",
+      "month": "2025-12",
+      "actual": 91257.0,
+      "p50": 88849.68,
+      "fallback": false
+    },
+    {
+      "station_id": "EP",
+      "month": "2025-07",
+      "actual": 52697.0,
+      "p50": 52464.76,
+      "fallback": false
+    },
+    {
+      "station_id": "EP",
+      "month": "2025-08",
+      "actual": 58140.0,
+      "p50": 58905.65,
+      "fallback": false
+    },
+    {
+      "station_id": "EP",
+      "month": "2025-09",
+      "actual": 60520.0,
+      "p50": 59185.43,
+      "fallback": false
+    },
+    {
+      "station_id": "EP",
+      "month": "2025-10",
+      "actual": 66078.0,
+      "p50": 60881.52,
+      "fallback": false
+    },
+    {
+      "station_id": "EP",
+      "month": "2025-11",
+      "actual": 54023.0,
+      "p50": 53176.88,
+      "fallback": false
+    },
+    {
+      "station_id": "EP",
+      "month": "2025-12",
+      "actual": 53726.0,
+      "p50": 50134.81,
+      "fallback": false
+    },
+    {
+      "station_id": "FM",
+      "month": "2025-07",
+      "actual": 56382.0,
+      "p50": 53100.04,
+      "fallback": false
+    },
+    {
+      "station_id": "FM",
+      "month": "2025-08",
+      "actual": 58709.0,
+      "p50": 57625.09,
+      "fallback": false
+    },
+    {
+      "station_id": "FM",
+      "month": "2025-09",
+      "actual": 60686.0,
+      "p50": 56400.87,
+      "fallback": false
+    },
+    {
+      "station_id": "FM",
+      "month": "2025-10",
+      "actual": 63077.0,
+      "p50": 59628.0,
+      "fallback": false
+    },
+    {
+      "station_id": "FM",
+      "month": "2025-11",
+      "actual": 49353.0,
+      "p50": 51741.69,
+      "fallback": false
+    },
+    {
+      "station_id": "FM",
+      "month": "2025-12",
+      "actual": 50037.0,
+      "p50": 48156.4,
+      "fallback": false
+    },
+    {
+      "station_id": "FV",
+      "month": "2025-07",
+      "actual": 100946.0,
+      "p50": 101901.78,
+      "fallback": false
+    },
+    {
+      "station_id": "FV",
+      "month": "2025-08",
+      "actual": 110823.0,
+      "p50": 115105.79,
+      "fallback": false
+    },
+    {
+      "station_id": "FV",
+      "month": "2025-09",
+      "actual": 112842.0,
+      "p50": 115824.1,
+      "fallback": false
+    },
+    {
+      "station_id": "FV",
+      "month": "2025-10",
+      "actual": 118846.0,
+      "p50": 121301.41,
+      "fallback": false
+    },
+    {
+      "station_id": "FV",
+      "month": "2025-11",
+      "actual": 101428.0,
+      "p50": 107696.93,
+      "fallback": false
+    },
+    {
+      "station_id": "FV",
+      "month": "2025-12",
+      "actual": 96640.0,
+      "p50": 99947.92,
+      "fallback": false
+    },
+    {
+      "station_id": "GP",
+      "month": "2025-07",
+      "actual": 86847.0,
+      "p50": 85748.51,
+      "fallback": false
+    },
+    {
+      "station_id": "GP",
+      "month": "2025-08",
+      "actual": 88835.0,
+      "p50": 94057.99,
+      "fallback": false
+    },
+    {
+      "station_id": "GP",
+      "month": "2025-09",
+      "actual": 89246.0,
+      "p50": 92370.79,
+      "fallback": false
+    },
+    {
+      "station_id": "GP",
+      "month": "2025-10",
+      "actual": 96753.0,
+      "p50": 95947.93,
+      "fallback": false
+    },
+    {
+      "station_id": "GP",
+      "month": "2025-11",
+      "actual": 80216.0,
+      "p50": 86160.03,
+      "fallback": false
+    },
+    {
+      "station_id": "GP",
+      "month": "2025-12",
+      "actual": 81988.0,
+      "p50": 81927.28,
+      "fallback": false
+    },
+    {
+      "station_id": "HY",
+      "month": "2025-07",
+      "actual": 56717.0,
+      "p50": 57581.39,
+      "fallback": false
+    },
+    {
+      "station_id": "HY",
+      "month": "2025-08",
+      "actual": 61853.0,
+      "p50": 65955.09,
+      "fallback": false
+    },
+    {
+      "station_id": "HY",
+      "month": "2025-09",
+      "actual": 65394.0,
+      "p50": 67862.8,
+      "fallback": false
+    },
+    {
+      "station_id": "HY",
+      "month": "2025-10",
+      "actual": 68161.0,
+      "p50": 70308.6,
+      "fallback": false
+    },
+    {
+      "station_id": "HY",
+      "month": "2025-11",
+      "actual": 54939.0,
+      "p50": 61456.06,
+      "fallback": false
+    },
+    {
+      "station_id": "HY",
+      "month": "2025-12",
+      "actual": 54163.0,
+      "p50": 56522.37,
+      "fallback": false
+    },
+    {
+      "station_id": "LF",
+      "month": "2025-07",
+      "actual": 46930.0,
+      "p50": 44796.76,
+      "fallback": false
+    },
+    {
+      "station_id": "LF",
+      "month": "2025-08",
+      "actual": 48419.0,
+      "p50": 49314.68,
+      "fallback": false
+    },
+    {
+      "station_id": "LF",
+      "month": "2025-09",
+      "actual": 48880.0,
+      "p50": 49796.89,
+      "fallback": false
+    },
+    {
+      "station_id": "LF",
+      "month": "2025-10",
+      "actual": 50059.0,
+      "p50": 51125.9,
+      "fallback": false
+    },
+    {
+      "station_id": "LF",
+      "month": "2025-11",
+      "actual": 41240.0,
+      "p50": 45029.75,
+      "fallback": false
+    },
+    {
+      "station_id": "LF",
+      "month": "2025-12",
+      "actual": 44079.0,
+      "p50": 44966.76,
+      "fallback": false
+    },
+    {
+      "station_id": "LM",
+      "month": "2025-07",
+      "actual": 72206.0,
+      "p50": 68866.01,
+      "fallback": false
+    },
+    {
+      "station_id": "LM",
+      "month": "2025-08",
+      "actual": 80580.0,
+      "p50": 77071.34,
+      "fallback": false
+    },
+    {
+      "station_id": "LM",
+      "month": "2025-09",
+      "actual": 81748.0,
+      "p50": 75878.14,
+      "fallback": false
+    },
+    {
+      "station_id": "LM",
+      "month": "2025-10",
+      "actual": 88440.0,
+      "p50": 77600.12,
+      "fallback": false
+    },
+    {
+      "station_id": "LM",
+      "month": "2025-11",
+      "actual": 68737.0,
+      "p50": 68147.26,
+      "fallback": false
+    },
+    {
+      "station_id": "LM",
+      "month": "2025-12",
+      "actual": 66202.0,
+      "p50": 61258.51,
+      "fallback": false
+    },
+    {
+      "station_id": "MA",
+      "month": "2025-07",
+      "actual": 104950.0,
+      "p50": 101381.93,
+      "fallback": false
+    },
+    {
+      "station_id": "MA",
+      "month": "2025-08",
+      "actual": 111852.0,
+      "p50": 111074.57,
+      "fallback": false
+    },
+    {
+      "station_id": "MA",
+      "month": "2025-09",
+      "actual": 113446.0,
+      "p50": 112124.07,
+      "fallback": false
+    },
+    {
+      "station_id": "MA",
+      "month": "2025-10",
+      "actual": 122126.0,
+      "p50": 116956.71,
+      "fallback": false
+    },
+    {
+      "station_id": "MA",
+      "month": "2025-11",
+      "actual": 101267.0,
+      "p50": 103163.92,
+      "fallback": false
+    },
+    {
+      "station_id": "MA",
+      "month": "2025-12",
+      "actual": 100790.0,
+      "p50": 96913.23,
+      "fallback": false
+    },
+    {
+      "station_id": "MB",
+      "month": "2025-07",
+      "actual": 58610.0,
+      "p50": 55160.98,
+      "fallback": false
+    },
+    {
+      "station_id": "MB",
+      "month": "2025-08",
+      "actual": 61490.0,
+      "p50": 60408.47,
+      "fallback": false
+    },
+    {
+      "station_id": "MB",
+      "month": "2025-09",
+      "actual": 58794.0,
+      "p50": 59027.89,
+      "fallback": false
+    },
+    {
+      "station_id": "MB",
+      "month": "2025-10",
+      "actual": 65341.0,
+      "p50": 60314.0,
+      "fallback": false
+    },
+    {
+      "station_id": "MB",
+      "month": "2025-11",
+      "actual": 55477.0,
+      "p50": 52281.05,
+      "fallback": false
+    },
+    {
+      "station_id": "MB",
+      "month": "2025-12",
+      "actual": 55114.0,
+      "p50": 48234.38,
+      "fallback": false
+    },
+    {
+      "station_id": "ML",
+      "month": "2025-07",
+      "actual": 39405.0,
+      "p50": 35932.03,
+      "fallback": false
+    },
+    {
+      "station_id": "ML",
+      "month": "2025-08",
+      "actual": 41016.0,
+      "p50": 37615.58,
+      "fallback": false
+    },
+    {
+      "station_id": "ML",
+      "month": "2025-09",
+      "actual": 41598.0,
+      "p50": 36714.41,
+      "fallback": false
+    },
+    {
+      "station_id": "ML",
+      "month": "2025-10",
+      "actual": 41955.0,
+      "p50": 39055.38,
+      "fallback": false
+    },
+    {
+      "station_id": "ML",
+      "month": "2025-11",
+      "actual": 36268.0,
+      "p50": 33190.13,
+      "fallback": false
+    },
+    {
+      "station_id": "ML",
+      "month": "2025-12",
+      "actual": 35045.0,
+      "p50": 31031.82,
+      "fallback": false
+    },
+    {
+      "station_id": "MT",
+      "month": "2025-07",
+      "actual": 350319.0,
+      "p50": 317356.91,
+      "fallback": false
+    },
+    {
+      "station_id": "MT",
+      "month": "2025-08",
+      "actual": 345739.0,
+      "p50": 355380.16,
+      "fallback": false
+    },
+    {
+      "station_id": "MT",
+      "month": "2025-09",
+      "actual": 348760.0,
+      "p50": 338390.94,
+      "fallback": false
+    },
+    {
+      "station_id": "MT",
+      "month": "2025-10",
+      "actual": 373992.0,
+      "p50": 349378.25,
+      "fallback": false
+    },
+    {
+      "station_id": "MT",
+      "month": "2025-11",
+      "actual": 294871.0,
+      "p50": 315313.51,
+      "fallback": false
+    },
+    {
+      "station_id": "MT",
+      "month": "2025-12",
+      "actual": 303035.0,
+      "p50": 287270.19,
+      "fallback": false
+    },
+    {
+      "station_id": "NB",
+      "month": "2025-07",
+      "actual": 50875.0,
+      "p50": 50431.61,
+      "fallback": false
+    },
+    {
+      "station_id": "NB",
+      "month": "2025-08",
+      "actual": 55016.0,
+      "p50": 55819.7,
+      "fallback": false
+    },
+    {
+      "station_id": "NB",
+      "month": "2025-09",
+      "actual": 54875.0,
+      "p50": 55876.56,
+      "fallback": false
+    },
+    {
+      "station_id": "NB",
+      "month": "2025-10",
+      "actual": 59710.0,
+      "p50": 58485.19,
+      "fallback": false
+    },
+    {
+      "station_id": "NB",
+      "month": "2025-11",
+      "actual": 49502.0,
+      "p50": 52763.87,
+      "fallback": false
+    },
+    {
+      "station_id": "NB",
+      "month": "2025-12",
+      "actual": 48468.0,
+      "p50": 50055.05,
+      "fallback": false
+    },
+    {
+      "station_id": "NC",
+      "month": "2025-07",
+      "actual": 17318.0,
+      "p50": 16313.15,
+      "fallback": false
+    },
+    {
+      "station_id": "NC",
+      "month": "2025-08",
+      "actual": 17589.0,
+      "p50": 18146.54,
+      "fallback": false
+    },
+    {
+      "station_id": "NC",
+      "month": "2025-09",
+      "actual": 17921.0,
+      "p50": 18104.86,
+      "fallback": false
+    },
+    {
+      "station_id": "NC",
+      "month": "2025-10",
+      "actual": 18541.0,
+      "p50": 18403.86,
+      "fallback": false
+    },
+    {
+      "station_id": "NC",
+      "month": "2025-11",
+      "actual": 15100.0,
+      "p50": 16354.96,
+      "fallback": false
+    },
+    {
+      "station_id": "NC",
+      "month": "2025-12",
+      "actual": 15408.0,
+      "p50": 15608.98,
+      "fallback": false
+    },
+    {
+      "station_id": "OA",
+      "month": "2025-07",
+      "actual": 17014.0,
+      "p50": 16779.47,
+      "fallback": false
+    },
+    {
+      "station_id": "OA",
+      "month": "2025-08",
+      "actual": 19786.0,
+      "p50": 17879.88,
+      "fallback": false
+    },
+    {
+      "station_id": "OA",
+      "month": "2025-09",
+      "actual": 19096.0,
+      "p50": 18944.76,
+      "fallback": false
+    },
+    {
+      "station_id": "OA",
+      "month": "2025-10",
+      "actual": 17804.0,
+      "p50": 17664.32,
+      "fallback": false
+    },
+    {
+      "station_id": "OA",
+      "month": "2025-11",
+      "actual": 16091.0,
+      "p50": 15632.13,
+      "fallback": false
+    },
+    {
+      "station_id": "OA",
+      "month": "2025-12",
+      "actual": 15954.0,
+      "p50": 12226.91,
+      "fallback": false
+    },
+    {
+      "station_id": "OR",
+      "month": "2025-07",
+      "actual": 37096.0,
+      "p50": 35423.91,
+      "fallback": false
+    },
+    {
+      "station_id": "OR",
+      "month": "2025-08",
+      "actual": 38062.0,
+      "p50": 39074.79,
+      "fallback": false
+    },
+    {
+      "station_id": "OR",
+      "month": "2025-09",
+      "actual": 39345.0,
+      "p50": 39647.43,
+      "fallback": false
+    },
+    {
+      "station_id": "OR",
+      "month": "2025-10",
+      "actual": 40519.0,
+      "p50": 41013.15,
+      "fallback": false
+    },
+    {
+      "station_id": "OR",
+      "month": "2025-11",
+      "actual": 34592.0,
+      "p50": 35835.21,
+      "fallback": false
+    },
+    {
+      "station_id": "OR",
+      "month": "2025-12",
+      "actual": 35632.0,
+      "p50": 34914.68,
+      "fallback": false
+    },
+    {
+      "station_id": "OW",
+      "month": "2025-07",
+      "actual": 109230.0,
+      "p50": 106332.16,
+      "fallback": false
+    },
+    {
+      "station_id": "OW",
+      "month": "2025-08",
+      "actual": 116021.0,
+      "p50": 113916.47,
+      "fallback": false
+    },
+    {
+      "station_id": "OW",
+      "month": "2025-09",
+      "actual": 117564.0,
+      "p50": 115119.45,
+      "fallback": false
+    },
+    {
+      "station_id": "OW",
+      "month": "2025-10",
+      "actual": 125647.0,
+      "p50": 120282.06,
+      "fallback": false
+    },
+    {
+      "station_id": "OW",
+      "month": "2025-11",
+      "actual": 104345.0,
+      "p50": 108402.39,
+      "fallback": false
+    },
+    {
+      "station_id": "OW",
+      "month": "2025-12",
+      "actual": 107124.0,
+      "p50": 105601.94,
+      "fallback": false
+    },
+    {
+      "station_id": "PC",
+      "month": "2025-07",
+      "actual": 14852.0,
+      "p50": 14521.55,
+      "fallback": false
+    },
+    {
+      "station_id": "PC",
+      "month": "2025-08",
+      "actual": 14803.0,
+      "p50": 16340.85,
+      "fallback": false
+    },
+    {
+      "station_id": "PC",
+      "month": "2025-09",
+      "actual": 14783.0,
+      "p50": 16191.97,
+      "fallback": false
+    },
+    {
+      "station_id": "PC",
+      "month": "2025-10",
+      "actual": 15594.0,
+      "p50": 16873.99,
+      "fallback": false
+    },
+    {
+      "station_id": "PC",
+      "month": "2025-11",
+      "actual": 12392.0,
+      "p50": 15065.96,
+      "fallback": false
+    },
+    {
+      "station_id": "PC",
+      "month": "2025-12",
+      "actual": 11868.0,
+      "p50": 14032.34,
+      "fallback": false
+    },
+    {
+      "station_id": "PH",
+      "month": "2025-07",
+      "actual": 66177.0,
+      "p50": 64805.35,
+      "fallback": false
+    },
+    {
+      "station_id": "PH",
+      "month": "2025-08",
+      "actual": 68816.0,
+      "p50": 72165.16,
+      "fallback": false
+    },
+    {
+      "station_id": "PH",
+      "month": "2025-09",
+      "actual": 71117.0,
+      "p50": 71216.57,
+      "fallback": false
+    },
+    {
+      "station_id": "PH",
+      "month": "2025-10",
+      "actual": 74786.0,
+      "p50": 74750.9,
+      "fallback": false
+    },
+    {
+      "station_id": "PH",
+      "month": "2025-11",
+      "actual": 60355.0,
+      "p50": 65851.41,
+      "fallback": false
+    },
+    {
+      "station_id": "PH",
+      "month": "2025-12",
+      "actual": 61650.0,
+      "p50": 62873.07,
+      "fallback": false
+    },
+    {
+      "station_id": "PL",
+      "month": "2025-07",
+      "actual": 342103.0,
+      "p50": 341551.38,
+      "fallback": false
+    },
+    {
+      "station_id": "PL",
+      "month": "2025-08",
+      "actual": 365210.0,
+      "p50": 368259.69,
+      "fallback": false
+    },
+    {
+      "station_id": "PL",
+      "month": "2025-09",
+      "actual": 361501.0,
+      "p50": 369057.69,
+      "fallback": false
+    },
+    {
+      "station_id": "PL",
+      "month": "2025-10",
+      "actual": 390272.0,
+      "p50": 367045.66,
+      "fallback": false
+    },
+    {
+      "station_id": "PL",
+      "month": "2025-11",
+      "actual": 343221.0,
+      "p50": 345109.33,
+      "fallback": false
+    },
+    {
+      "station_id": "PL",
+      "month": "2025-12",
+      "actual": 352353.0,
+      "p50": 355094.04,
+      "fallback": false
+    },
+    {
+      "station_id": "RM",
+      "month": "2025-07",
+      "actual": 66194.0,
+      "p50": 66647.13,
+      "fallback": false
+    },
+    {
+      "station_id": "RM",
+      "month": "2025-08",
+      "actual": 70504.0,
+      "p50": 72172.85,
+      "fallback": false
+    },
+    {
+      "station_id": "RM",
+      "month": "2025-09",
+      "actual": 72381.0,
+      "p50": 73468.33,
+      "fallback": false
+    },
+    {
+      "station_id": "RM",
+      "month": "2025-10",
+      "actual": 75982.0,
+      "p50": 76662.36,
+      "fallback": false
+    },
+    {
+      "station_id": "RM",
+      "month": "2025-11",
+      "actual": 64344.0,
+      "p50": 69489.88,
+      "fallback": false
+    },
+    {
+      "station_id": "RM",
+      "month": "2025-12",
+      "actual": 64482.0,
+      "p50": 65555.56,
+      "fallback": false
+    },
+    {
+      "station_id": "RR",
+      "month": "2025-07",
+      "actual": 73931.0,
+      "p50": 70930.26,
+      "fallback": false
+    },
+    {
+      "station_id": "RR",
+      "month": "2025-08",
+      "actual": 79069.0,
+      "p50": 77014.07,
+      "fallback": false
+    },
+    {
+      "station_id": "RR",
+      "month": "2025-09",
+      "actual": 78961.0,
+      "p50": 77157.37,
+      "fallback": false
+    },
+    {
+      "station_id": "RR",
+      "month": "2025-10",
+      "actual": 86204.0,
+      "p50": 80564.22,
+      "fallback": false
+    },
+    {
+      "station_id": "RR",
+      "month": "2025-11",
+      "actual": 72082.0,
+      "p50": 73379.72,
+      "fallback": false
+    },
+    {
+      "station_id": "RR",
+      "month": "2025-12",
+      "actual": 72748.0,
+      "p50": 70025.35,
+      "fallback": false
+    },
+    {
+      "station_id": "SB",
+      "month": "2025-07",
+      "actual": 40426.0,
+      "p50": 40409.15,
+      "fallback": false
+    },
+    {
+      "station_id": "SB",
+      "month": "2025-08",
+      "actual": 41532.0,
+      "p50": 42821.78,
+      "fallback": false
+    },
+    {
+      "station_id": "SB",
+      "month": "2025-09",
+      "actual": 42269.0,
+      "p50": 41966.21,
+      "fallback": false
+    },
+    {
+      "station_id": "SB",
+      "month": "2025-10",
+      "actual": 45970.0,
+      "p50": 43522.54,
+      "fallback": false
+    },
+    {
+      "station_id": "SB",
+      "month": "2025-11",
+      "actual": 38568.0,
+      "p50": 39314.03,
+      "fallback": false
+    },
+    {
+      "station_id": "SB",
+      "month": "2025-12",
+      "actual": 39267.0,
+      "p50": 38012.39,
+      "fallback": false
+    },
+    {
+      "station_id": "SH",
+      "month": "2025-07",
+      "actual": 38849.0,
+      "p50": 37889.77,
+      "fallback": false
+    },
+    {
+      "station_id": "SH",
+      "month": "2025-08",
+      "actual": 41025.0,
+      "p50": 41682.61,
+      "fallback": false
+    },
+    {
+      "station_id": "SH",
+      "month": "2025-09",
+      "actual": 41467.0,
+      "p50": 41858.03,
+      "fallback": false
+    },
+    {
+      "station_id": "SH",
+      "month": "2025-10",
+      "actual": 43688.0,
+      "p50": 43173.03,
+      "fallback": false
+    },
+    {
+      "station_id": "SH",
+      "month": "2025-11",
+      "actual": 34561.0,
+      "p50": 38474.05,
+      "fallback": false
+    },
+    {
+      "station_id": "SH",
+      "month": "2025-12",
+      "actual": 36006.0,
+      "p50": 36160.27,
+      "fallback": false
+    },
+    {
+      "station_id": "SL",
+      "month": "2025-07",
+      "actual": 85360.0,
+      "p50": 83201.15,
+      "fallback": false
+    },
+    {
+      "station_id": "SL",
+      "month": "2025-08",
+      "actual": 89548.0,
+      "p50": 91318.56,
+      "fallback": false
+    },
+    {
+      "station_id": "SL",
+      "month": "2025-09",
+      "actual": 91946.0,
+      "p50": 90850.2,
+      "fallback": false
+    },
+    {
+      "station_id": "SL",
+      "month": "2025-10",
+      "actual": 96393.0,
+      "p50": 93974.45,
+      "fallback": false
+    },
+    {
+      "station_id": "SL",
+      "month": "2025-11",
+      "actual": 78977.0,
+      "p50": 82605.46,
+      "fallback": false
+    },
+    {
+      "station_id": "SL",
+      "month": "2025-12",
+      "actual": 80848.0,
+      "p50": 77892.72,
+      "fallback": false
+    },
+    {
+      "station_id": "SO",
+      "month": "2025-07",
+      "actual": 149008.0,
+      "p50": 150451.87,
+      "fallback": false
+    },
+    {
+      "station_id": "SO",
+      "month": "2025-08",
+      "actual": 152458.0,
+      "p50": 155211.79,
+      "fallback": false
+    },
+    {
+      "station_id": "SO",
+      "month": "2025-09",
+      "actual": 144192.0,
+      "p50": 161604.9,
+      "fallback": false
+    },
+    {
+      "station_id": "SO",
+      "month": "2025-10",
+      "actual": 153367.0,
+      "p50": 155495.96,
+      "fallback": false
+    },
+    {
+      "station_id": "SO",
+      "month": "2025-11",
+      "actual": 130268.0,
+      "p50": 138225.23,
+      "fallback": false
+    },
+    {
+      "station_id": "SO",
+      "month": "2025-12",
+      "actual": 131354.0,
+      "p50": 131322.01,
+      "fallback": false
+    },
+    {
+      "station_id": "SS",
+      "month": "2025-07",
+      "actual": 35691.0,
+      "p50": 34206.89,
+      "fallback": false
+    },
+    {
+      "station_id": "SS",
+      "month": "2025-08",
+      "actual": 37451.0,
+      "p50": 37332.58,
+      "fallback": false
+    },
+    {
+      "station_id": "SS",
+      "month": "2025-09",
+      "actual": 37895.0,
+      "p50": 36510.51,
+      "fallback": false
+    },
+    {
+      "station_id": "SS",
+      "month": "2025-10",
+      "actual": 40673.0,
+      "p50": 38906.97,
+      "fallback": false
+    },
+    {
+      "station_id": "SS",
+      "month": "2025-11",
+      "actual": 33407.0,
+      "p50": 34362.97,
+      "fallback": false
+    },
+    {
+      "station_id": "SS",
+      "month": "2025-12",
+      "actual": 34230.0,
+      "p50": 32324.81,
+      "fallback": false
+    },
+    {
+      "station_id": "UC",
+      "month": "2025-07",
+      "actual": 50162.0,
+      "p50": 46794.48,
+      "fallback": false
+    },
+    {
+      "station_id": "UC",
+      "month": "2025-08",
+      "actual": 52953.0,
+      "p50": 52344.45,
+      "fallback": false
+    },
+    {
+      "station_id": "UC",
+      "month": "2025-09",
+      "actual": 54331.0,
+      "p50": 50347.03,
+      "fallback": false
+    },
+    {
+      "station_id": "UC",
+      "month": "2025-10",
+      "actual": 56001.0,
+      "p50": 52697.51,
+      "fallback": false
+    },
+    {
+      "station_id": "UC",
+      "month": "2025-11",
+      "actual": 43889.0,
+      "p50": 46366.1,
+      "fallback": false
+    },
+    {
+      "station_id": "UC",
+      "month": "2025-12",
+      "actual": 45448.0,
+      "p50": 42655.6,
+      "fallback": false
+    },
+    {
+      "station_id": "WC",
+      "month": "2025-07",
+      "actual": 81621.0,
+      "p50": 78299.75,
+      "fallback": false
+    },
+    {
+      "station_id": "WC",
+      "month": "2025-08",
+      "actual": 83439.0,
+      "p50": 84301.3,
+      "fallback": false
+    },
+    {
+      "station_id": "WC",
+      "month": "2025-09",
+      "actual": 82370.0,
+      "p50": 82668.01,
+      "fallback": false
+    },
+    {
+      "station_id": "WC",
+      "month": "2025-10",
+      "actual": 85709.0,
+      "p50": 86846.02,
+      "fallback": false
+    },
+    {
+      "station_id": "WC",
+      "month": "2025-11",
+      "actual": 72931.0,
+      "p50": 77533.83,
+      "fallback": false
+    },
+    {
+      "station_id": "WC",
+      "month": "2025-12",
+      "actual": 76342.0,
+      "p50": 76411.42,
+      "fallback": false
+    },
+    {
+      "station_id": "WD",
+      "month": "2025-07",
+      "actual": 36150.0,
+      "p50": 33986.19,
+      "fallback": false
+    },
+    {
+      "station_id": "WD",
+      "month": "2025-08",
+      "actual": 36533.0,
+      "p50": 37343.74,
+      "fallback": false
+    },
+    {
+      "station_id": "WD",
+      "month": "2025-09",
+      "actual": 36145.0,
+      "p50": 35742.81,
+      "fallback": false
+    },
+    {
+      "station_id": "WD",
+      "month": "2025-10",
+      "actual": 37718.0,
+      "p50": 36336.76,
+      "fallback": false
+    },
+    {
+      "station_id": "WD",
+      "month": "2025-11",
+      "actual": 30372.0,
+      "p50": 31552.5,
+      "fallback": false
+    },
+    {
+      "station_id": "WD",
+      "month": "2025-12",
+      "actual": 32022.0,
+      "p50": 30998.38,
+      "fallback": false
+    },
+    {
+      "station_id": "WP",
+      "month": "2025-07",
+      "actual": 54175.0,
+      "p50": 51753.61,
+      "fallback": false
+    },
+    {
+      "station_id": "WP",
+      "month": "2025-08",
+      "actual": 56693.0,
+      "p50": 56229.62,
+      "fallback": false
+    },
+    {
+      "station_id": "WP",
+      "month": "2025-09",
+      "actual": 58458.0,
+      "p50": 55843.64,
+      "fallback": false
+    },
+    {
+      "station_id": "WP",
+      "month": "2025-10",
+      "actual": 62539.0,
+      "p50": 58116.88,
+      "fallback": false
+    },
+    {
+      "station_id": "WP",
+      "month": "2025-11",
+      "actual": 51188.0,
+      "p50": 52834.13,
+      "fallback": false
+    },
+    {
+      "station_id": "WP",
+      "month": "2025-12",
+      "actual": 52406.0,
+      "p50": 50723.37,
+      "fallback": false
+    },
+    {
+      "station_id": "WS",
+      "month": "2025-07",
+      "actual": 34128.0,
+      "p50": 33207.82,
+      "fallback": false
+    },
+    {
+      "station_id": "WS",
+      "month": "2025-08",
+      "actual": 35837.0,
+      "p50": 35139.75,
+      "fallback": false
+    },
+    {
+      "station_id": "WS",
+      "month": "2025-09",
+      "actual": 38318.0,
+      "p50": 34171.01,
+      "fallback": false
+    },
+    {
+      "station_id": "WS",
+      "month": "2025-10",
+      "actual": 37643.0,
+      "p50": 36263.02,
+      "fallback": false
+    },
+    {
+      "station_id": "WS",
+      "month": "2025-11",
+      "actual": 29668.0,
+      "p50": 31474.77,
+      "fallback": false
+    },
+    {
+      "station_id": "WS",
+      "month": "2025-12",
+      "actual": 30422.0,
+      "p50": 29233.62,
+      "fallback": false
+    }
+  ]
+}
