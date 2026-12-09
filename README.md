@@ -163,15 +163,36 @@ page comes from the data.
 
 ## Quick start
 
-Requires Python 3.14 (the pinned benchmark environment) and Git.
+Requires Git and [uv](https://docs.astral.sh/uv/). uv installs Python 3.14.0 (pinned in
+`.python-version`) and the exact library versions in `pyproject.toml` and `uv.lock`.
 
 ```bash
-git clone https://github.com/Dhruv-cs50/transit-demand-forecasting.git
-cd transit-demand-forecasting
+git clone <repository URL>
+cd <repository folder>
+uv sync
+```
+
+Check the setup:
+
+```bash
+uv run python -c "import sys; print(sys.version)"
+uv run python machine_learning_files/bart_stations.py --check --store data/processed/feature_store.parquet
+```
+
+The first command prints Python 3.14.0. The second checks the 50-station table against the
+committed feature store and exits without errors. Run the commands below with `uv run`, or
+activate `.venv` first.
+
+Without uv, the same versions install with pip from `requirements-lock.txt`:
+
+```bash
 python3.14 -m venv ~/.venvs/tdf-py314
 source ~/.venvs/tdf-py314/bin/activate
 pip install -r requirements-lock.txt
 ```
+
+The data plan (what is committed, where raw data and credentials are kept) is in
+[data/README.md](data/README.md).
 
 Reproduce the leaderboard from the committed feature store:
 
