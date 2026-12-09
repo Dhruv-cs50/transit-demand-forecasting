@@ -93,6 +93,23 @@ calibration:
     Chronos:       {method: shift_relative, group: horizon, scheme: rolling, half_life: 6, bias_half_life: 1,
                     bias_at: as_of, first_origin: "2023-12-31", validated_for: "amazon/chronos-t5-small"}
 
+# ── Served band width factor (API only) ───────────────────────────────────────
+# The live API (machine_learning_files/api.py) narrows SARIMA's own P10/P90 by
+# the width factor k of docs/sarima_calibration_2026.json, as the website does
+# (evaluation/sarima_width_factor.py): each half-width around P50 times k,
+#     p10 = p50 - k (p50 - p10_raw)        p90 = p50 + k (p90_raw - p50)
+# P50 is unchanged. k = 0.75 was fitted on the 2024-H2, 2025-H1 and 2025-H2
+# backtests and validated once on the frozen Jan-Jun 2026 forecast (83.7%
+# coverage; plan f3a7cbd, result d0194bb, docs/sarima-calibration-2026.md).
+# Applied only while the calibration entry above leaves the band raw; the
+# leaderboard keeps scoring and labelling SARIMA's own band. `label` is the
+# website's Interval_method string for this band; tests/test_api.py checks k and
+# label against the result file.
+interval_scale:
+  SARIMA:
+    k: 0.75
+    label: "width factor k = 0.75 on the model's own band, fitted on 2024-H2 to 2025-H2, validated on Jan-Jun 2026: 83.7%"
+
 # ── Serving ───────────────────────────────────────────────────────────────────
 serving:
   nightly_refresh_cron: "0 2 * * *"   # 2am PT every night

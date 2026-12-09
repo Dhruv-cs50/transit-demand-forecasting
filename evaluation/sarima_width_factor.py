@@ -14,8 +14,9 @@ P50 is never changed. k is used only if that result file says the validation pas
 
 Used by scripts/export_website_data.py (forecasts_sarima.json and SARIMA's row of
 model_comparison.json) and by `scripts/calibrate_sarima_2026.py --apply-website`, which applies the
-same functions to the committed website/data files. The API is not affected: it serves SARIMA's
-own band (machine_learning_files/api.py, configs/model.yaml).
+same functions to the committed website/data files. The API (machine_learning_files/api.py)
+applies the same formula, unrounded, with k from configs/model.yaml `interval_scale.SARIMA`;
+tests/test_api.py checks that k and label against this module's load().
 """
 from __future__ import annotations
 

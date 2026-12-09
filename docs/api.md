@@ -39,13 +39,21 @@ same functions `benchmarks.py` scores (`fit_station` / `predict_station` in
   exactly; that is where the 3.21% WAPE comes from. The default forecast, refit
   through Dec 2025, was frozen and later scored on BART's Jan–Jun 2026 workbooks:
   4.21% WAPE (`docs/frozen_2026_score.json`, `scripts/score_frozen_2026.py`).
-- P10/P90 are SARIMA's own band (nominal 80%), served without calibration; it
-  covered 96.7% of test actuals (over-wide). Every response says so in its
-  `interval` field, whose reason text ("no method passed validation") comes from
-  `configs/model.yaml` and was written before the width factor below.
-- The website publishes this band narrowed by one width factor, k = 0.75, which
-  held 83.7% of Jan–Jun 2026 actuals ([sarima-calibration-2026.md](sarima-calibration-2026.md)).
-  The API does not apply it.
+- P10/P90 are SARIMA's own band (nominal 80%) narrowed around P50 by one width
+  factor, k = 0.75, the same band the website publishes:
+  `p10 = p50 - k (p50 - p10_raw)`, `p90 = p50 + k (p90_raw - p50)`. k was fitted
+  on the 2024-H2, 2025-H1 and 2025-H2 backtests and held 83.7% of Jan–Jun 2026
+  actuals ([sarima-calibration-2026.md](sarima-calibration-2026.md)). It is set in
+  `configs/model.yaml` (`interval_scale.SARIMA`); `tests/test_api.py` checks it
+  against `docs/sarima_calibration_2026.json`.
+- `p10_raw`/`p90_raw` are SARIMA's own band, which covered 96.7% of the Jul–Dec
+  2025 test actuals (over-wide). The leaderboard scores and labels that band
+  ("raw: no method passed validation", from `calibration.models.SARIMA`).
+- `interval` says which band P10/P90 is: `calibrated: true`,
+  `method: "width_factor"`, and a `label` equal to the website's
+  `interval_method` for SARIMA. At `as_of` 2025-06-30 the P50, P10 and P90
+  equal `website/data/forecasts_sarima.json` to within one rider (the site
+  rounds to whole riders).
 - A NaN or infinite bound comes back as `null`, with a line in `warnings`.
 
 ## Response
@@ -54,32 +62,37 @@ same functions `benchmarks.py` scores (`fit_station` / `predict_station` in
 {
   "station_id": "EM",
   "horizon_hours": 6,
-  "generated_at": "2026-10-28T10:54:52.637510Z",
+  "generated_at": "2026-12-09T21:50:37.120927Z",
   "model": "SARIMA(0, 1, 1)x(0, 1, 1, 12)",
   "interval": {
-    "calibrated": false,
-    "method": "none",
+    "calibrated": true,
+    "method": "width_factor",
     "nominal_level": 0.8,
-    "label": "raw: no method passed validation",
-    "description": "SARIMA's own P10/P90 band (nominal 80%), not calibrated: no method passed validation."
+    "label": "width factor k = 0.75 on the model's own band, fitted on 2024-H2 to 2025-H2, validated on Jan-Jun 2026: 83.7%",
+    "description": "SARIMA's own P10/P90 band (nominal 80%) with each half-width around P50 multiplied by the width factor k = 0.75, as on the website; p10_raw/p90_raw are the model's own band."
   },
   "forecasts": [
-    { "timestamp": "2026-01-01 00:00:00", "p10": 386519.9, "p50": 415136.9, "p90": 443753.8 }
+    { "timestamp": "2025-07-01 00:00:00", "p10": 412748.6, "p50": 435764.3, "p90": 458780.1,
+      "p10_raw": 405076.7, "p90_raw": 466452.0 }
   ],
   "warnings": []
 }
 ```
 
-A live response to `{"station_id": "EM", "horizon_hours": 6}` on 2026-10-28;
-first of six rows shown, values rounded here.
+The response to `{"station_id": "EM", "horizon_hours": 6, "as_of": "2025-06-30"}`
+from the code (run locally on 2026-12-09); first of six rows shown, values
+rounded here. The website's EM row for 2025-07 is P10 412,749, P50 435,764,
+P90 458,780. `p10_raw`/`p90_raw` are new in this version; older responses lack
+them.
 
 ## Errors
 
 - Unknown station → `404`.
 - Malformed `as_of`, or one that leaves fewer than 24 months of history → `400`.
-- If `configs/model.yaml` names a calibration method for SARIMA but no matching
-  fitted calibrator ships with the API → `503`, so a raw band is never served
-  under a calibrated label.
+- If `configs/model.yaml` names a conformal calibration method for SARIMA but no
+  matching fitted calibrator ships with the API → `503`, so a raw band is never
+  served under a calibrated label. (With such a method the calibrator's band is
+  served and the width factor is not applied.)
 
 ## Where the data comes from
 

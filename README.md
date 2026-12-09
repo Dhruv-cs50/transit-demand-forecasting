@@ -71,7 +71,8 @@ covered 96.7% on the test window because it is too wide. The site publishes it c
 width factor (k = 0.75, fitted on 2024-H2–2025-H2, validated on Jan–Jun 2026: 83.7%, 95%
 station-bootstrap interval 78.0–89.0%; [docs/sarima-calibration-2026.md](docs/sarima-calibration-2026.md)).
 Because 2025-H2 is one of the windows k was fitted on, SARIMA's 93.7% there is in-sample. The Results
-table below shows the own band's 96.7%, and the API serves the own band. The significance
+table below shows the own band's 96.7%. The API serves the same narrowed band (k from
+`configs/model.yaml` `interval_scale`), with the own band as `p10_raw`/`p90_raw`. The significance
 tests and the persistence baseline at all three origins are in `docs/significance.json`. EDA output
 is in `docs/exploration/`, and experiment E001 in `experiments/`. Data rules are in
 `docs/data-pipeline-checklist.md`, `data/README.md` and `data/MANIFEST.md`.

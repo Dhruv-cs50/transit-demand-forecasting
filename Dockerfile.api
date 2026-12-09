@@ -45,8 +45,10 @@ COPY machine_learning_files/api.py        ./machine_learning_files/api.py
 COPY models/baselines/arima.py            ./models/baselines/arima.py
 # serve_band(): which P10/P90 band /forecast returns, and its label. Imported
 # as a namespace package (no evaluation/__init__.py), like models/ above.
-# No calibrator JSON is copied: configs/model.yaml leaves SARIMA's band raw
-# (calibration.models.SARIMA method: none), so none is read. If a method is
+# No calibrator JSON is copied: configs/model.yaml names no conformal method for
+# SARIMA (calibration.models.SARIMA method: none), so none is read. api.py then
+# narrows SARIMA's own band by the width factor k in configs/model.yaml
+# (interval_scale.SARIMA), which needs no other file. If a method is
 # ever configured, also copy evaluation/outputs/calibration/calibrators/
 # SARIMA.json (saved by benchmarks.py), or every /forecast answers 503.
 COPY evaluation/calibration.py            ./evaluation/calibration.py

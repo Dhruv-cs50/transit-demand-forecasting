@@ -238,15 +238,18 @@ on; a month-end date keeps its own month, a mid-month date leaves it out. Fewer
 than 24 such months is a `400`; an unknown station is a `404`. A NaN or infinite
 P10/P90 is returned as `null` with a `warnings` line.
 
-`interval` says which P10/P90 band the response carries; `label` is the
-benchmark leaderboard's `Interval_method` string. Today it is SARIMA's own band
-(nominal 80%), served without calibration (`calibrated: false`,
-`method: "none"`); the label's reason, "no method passed validation", comes from
-`configs/model.yaml` and was written before the width factor k = 0.75 that the
-website applies to its SARIMA band ([sarima-calibration-2026.md](sarima-calibration-2026.md)).
-The API does not apply that factor. If `configs/model.yaml` names a method for SARIMA and no
-matching saved calibrator is in the image, `/forecast` returns `503` rather than
-serve the raw band under a calibrated label. See
+`interval` says which P10/P90 band the response carries. It is SARIMA's own band
+(nominal 80%) narrowed around P50 by the width factor k = 0.75 that the website
+applies to its SARIMA band ([sarima-calibration-2026.md](sarima-calibration-2026.md)):
+`p10 = p50 - k (p50 - p10_raw)`, `p90 = p50 + k (p90_raw - p50)`, with
+`calibrated: true`, `method: "width_factor"`, and as `label` the website's
+`interval_method` string for that band. k is `interval_scale.SARIMA` in
+`configs/model.yaml`. Each row also carries `p10_raw`/`p90_raw`, the model's own
+band, which the leaderboard scores and labels "raw: no method passed validation"
+(`calibration.models.SARIMA`). If `configs/model.yaml` names a conformal method for
+SARIMA, the calibrator's band is served without k, and when no matching saved
+calibrator is in the image `/forecast` returns `503` rather than serve the raw band
+under a calibrated label. See
 [interval-calibration.md](interval-calibration.md#serving).
 
 ### Chronological Splits

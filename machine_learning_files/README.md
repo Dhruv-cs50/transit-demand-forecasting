@@ -133,18 +133,19 @@ curl -X POST http://localhost:8080/forecast \
 fit on history up to that date instead — that cutoff reproduces the leaderboard's SARIMA forecasts.
 
 The response carries `station_id`, `horizon_hours`, `generated_at`, `model`, `interval` and
-`forecasts` (one `{timestamp, p10, p50, p90}` row per month). `interval` says which P10/P90
-band was returned. For SARIMA it is the model's own band (nominal 80%), not calibrated
-because no method passed validation:
+`forecasts` (one `{timestamp, p10, p50, p90, p10_raw, p90_raw}` row per month). `interval` says
+which P10/P90 band was returned. For SARIMA it is the model's own band (nominal 80%) narrowed
+around P50 by the width factor k = 0.75 the website applies (`configs/model.yaml`
+`interval_scale`; docs/sarima-calibration-2026.md); `p10_raw`/`p90_raw` are the model's own band:
 
 ```json
 "model": "SARIMA(0, 1, 1)x(0, 1, 1, 12)",
 "interval": {
-  "calibrated": false,
-  "method": "none",
+  "calibrated": true,
+  "method": "width_factor",
   "nominal_level": 0.8,
-  "label": "raw: no method passed validation",
-  "description": "SARIMA's own P10/P90 band (nominal 80%), not calibrated: no method passed validation."
+  "label": "width factor k = 0.75 on the model's own band, fitted on 2024-H2 to 2025-H2, validated on Jan-Jun 2026: 83.7%",
+  "description": "SARIMA's own P10/P90 band (nominal 80%) with each half-width around P50 multiplied by the width factor k = 0.75, as on the website; p10_raw/p90_raw are the model's own band."
 }
 ```
 

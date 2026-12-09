@@ -671,7 +671,7 @@ any of them.
 |---|---|---|---|
 | Leaderboard (`model_comparison.json`) | all four | Per model: rolling-origin conformal band for SeasonalNaive and Prophet (Sprint 5), bias-shifted rolling-origin band for Chronos-1 (Sprint 6), own band for SARIMA. `Coverage_pct` scores that band; `Coverage_raw_pct` scores the model's own band | `Interval_method` |
 | `website/data/forecasts.json` | Chronos-1 zero-shot, Jul–Dec 2025 | The bias-shifted `shift_hl1 relative/horizon` band (config method `shift_relative`), the one the leaderboard scores (84.7%). The model's own bounds stay as `p10_raw`/`p90_raw` | `interval_method` on every record |
-| API `POST /forecast` | SARIMA, fit per request | SARIMA's own band (nominal 80%), not calibrated: no method passed validation | `interval` (`calibrated`, `method`, `nominal_level`, `label`, `description`) |
+| API `POST /forecast` | SARIMA, fit per request | SARIMA's own band (nominal 80%) narrowed by the width factor k = 0.75 ([sarima-calibration-2026.md](sarima-calibration-2026.md)), as on the website; the own band stays as `p10_raw`/`p90_raw` | `interval` (`calibrated`, `method` `width_factor`, `nominal_level`, `label` = the website's `interval_method`, `description`) |
 
 The `label` and `interval_method` strings are the leaderboard's
 `Interval_method` string, so a published band can be matched to the coverage
