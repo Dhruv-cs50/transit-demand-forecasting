@@ -2,7 +2,8 @@
 """Score the frozen Jan-Jun 2026 SARIMA forecast against BART's real 2026 ridership.
 
 The forecast in forecasts/frozen/bart_2026H1_sarima.json was made from data through
-Dec 2025 and frozen (with a sha256) before any 2026 month was published. This script
+Dec 2025 and frozen (with a sha256) before the 2026 workbooks entered the project
+(BART had already published them; the forecast used none of them). This script
 is its out-of-sample test:
 
   1. Check the frozen file's sha256 against the value pinned below. Stop if it differs.

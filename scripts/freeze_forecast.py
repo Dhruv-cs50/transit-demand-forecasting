@@ -6,7 +6,7 @@ the forecast it serves is never stored. This script calls the API's own forecast
 function, _run_forecast(), for every station with the API's defaults (no as_of: history
 from data.train_start 2022-01 through the store's last month, 2025-12; six months
 ahead; SARIMA (0,1,1)(0,1,1,12)) and writes the result, so it can be scored honestly
-once BART's 2026 workbooks are in the feature store.
+later. It was scored on Dec 9, 2026 by scripts/score_frozen_2026.py (4.21% WAPE).
 
 It reads the committed feature store (data/processed/feature_store.parquet), never the
 cloud store (it refuses to run with SERVING_STORE_DIR set). The publish gate keeps the cloud store's
@@ -185,6 +185,9 @@ def build_payload(stations: list[str] | None, created_at: str, code_commit: str)
 
     return {
         "metadata": {
+            # This text is part of the frozen, hashed file, so it is kept as frozen. More precisely:
+            # frozen from data through Dec 2025, before the 2026 workbooks entered the project
+            # (BART had already published some 2026 months).
             "description": ("The forecast the deployed API serves by default (POST /forecast with no "
                             "as_of), frozen before any 2026 actual was available."),
             "model": api._model_name(),

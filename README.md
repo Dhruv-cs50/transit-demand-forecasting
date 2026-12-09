@@ -430,7 +430,8 @@ history, deployed services and older documents still match.
 - BART workbooks are downloaded by hand, so new months arrive only when someone
   uploads them.
 - The test holdout is a single six-month window (the three-window backtest
-  above adds two more, one of them tuned on), and the interval methods were
+  above adds two more, one of them tuned on; the frozen Jan–Jun 2026 forecast adds a
+  clean one for SARIMA only), and the interval methods were
   revised after looking at it; coverage figures are less reliable than the
   point-forecast figures.
 - SARIMA's largest miss (Coliseum, 17.9%) comes from a one-off 2024 spike; an
