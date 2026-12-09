@@ -29,8 +29,8 @@ Reproduce the results the report relies on:
 
 ```bash
 uv sync
-uv run pytest -q                               # 721 passed, 2 skipped (80 subtests)
-uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # 721 passed, 2 skipped (80 subtests)
+uv run pytest -q                               # 730 passed, 2 skipped (80 subtests)
+uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # 730 passed, 2 skipped (80 subtests)
 uv run python scripts/eda_claims.py            # docs/exploration/: claim table, summary, figures
 uv run python scripts/baseline_experiment.py   # experiments/E001-baseline-rule/: 10.75% vs 7.41% WAPE (--record also logs to experiments/records.csv)
 uv run python scripts/significance.py          # docs/significance.json: Wilcoxon tests, per-origin baselines; SARIMA vs Prophet, station level: p = 3.0e-13
@@ -332,8 +332,8 @@ covariate table compared with `docs/covariate_experiment.csv`).
 Tests:
 
 ```bash
-uv run pytest -q                                                                      # 721 passed, 2 skipped (80 subtests)
-uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # pipeline, models, ingest, export: 721 passed, 2 skipped (80 subtests)
+uv run pytest -q                                                                      # 730 passed, 2 skipped (80 subtests)
+uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # pipeline, models, ingest, export: 730 passed, 2 skipped (80 subtests)
 ```
 
 CI (`.github/workflows/ci.yml`) runs the explicit `--ignore` command on Python 3.14, installing
