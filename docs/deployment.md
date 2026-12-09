@@ -13,6 +13,7 @@ diagram: [README § Architecture](../README.md#architecture).
 | Data bucket | Cloud Storage `gs://cs-163-final-project-tra-f1136-transit-data` (us-west1) | Versioning on, public access prevented, uniform access, noncurrent versions deleted after 30 days |
 | Ingest job | Cloud Run Job `transit-ingest` (us-west2) | Fetch → rebuild → gate → publish. 1 CPU, 2 GiB, 15 min timeout, no retries; service account `transit-ingest` (`roles/storage.objectUser` on the bucket only) |
 | Scheduler | Cloud Scheduler `transit-ingest-daily` (us-west2) | 03:15 America/Los_Angeles; calls the job's `:run` endpoint as `transit-scheduler` (`roles/run.invoker` on the job only) |
+| Route assistant | Cloud Run service `transit-assistant` (us-west2) | Separate service, own service account and Dockerfile (`Dockerfile.assistant`, built by `cloudbuild.assistant.yaml`); see [assistant.md](assistant.md) |
 | Images | Artifact Registry `us-west2-docker.pkg.dev/<project>/transit-repo` | `transit-api:<commit>` (and `:tag1`), `transit-ingest:<commit>` |
 | Builds | Cloud Build | `cloudbuild.yaml` builds `Dockerfile.api`; `cloudbuild.ingest.yaml` builds `Dockerfile.ingest`; both `linux/amd64`, tagged with the commit. Neither deploys |
 
@@ -23,6 +24,16 @@ BigQuery, Cloud Functions and Pub/Sub are not used.
 `GET https://transit-api-308878596074.us-west2.run.app/health` names the served
 model and store: `store_source` (`cloud` or `baked`), `store_run_id`,
 `store_sha256` and `store_last_month`.
+
+Verified on 2026-12-08 (20:50 PST; 2026-12-09 04:50 UTC), from a laptop with no gcloud session:
+
+- `/health` reports `store_source: "cloud"`, `store_run_id: "20261207T111518Z-4f013d"`, store
+  sha256 `ee7613cb…`, `store_last_month: "2025-12-01"`, model SARIMA(0,1,1)x(0,1,1,12) with the
+  raw band ("no method passed validation").
+- Both website hosts (Firebase and App Engine) serve all 13 `website/data/*.json` files
+  byte-identical to the submission snapshot, branch `final/pa5`.
+- Not re-checked that day: the deployed image digest and `scripts/smoke_cloud.sh`, which both
+  need gcloud. The last full smoke run is the 2026-10-28 one below.
 
 Verified on 2026-10-28:
 

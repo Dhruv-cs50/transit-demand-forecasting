@@ -102,7 +102,10 @@ the closest pair here is Sharks on test (3.19 against 3.21), which fails (2) reg
 Inputs:
 - BART workbooks per `data/MANIFEST.md`.
 - Covariate archives 2019–2023 and 2024–2025 per `data/MANIFEST.md` ("Covariate archives").
-- Python env: the gate env's 66 pins, Python 3.14.0.
+- Python env: Python 3.14.0 with the gate env's 66 pins as recorded on 2026-10-24 (plus pip and
+  setuptools; `docs/sprint-board.md`). That pin list was not committed. The closest committed
+  equivalent is `requirements-lock.txt`, added the next day (71 `==` lines then, including pip and
+  setuptools; 72 now, after `pypdf` was added for Caltrain).
 
 ```bash
 python machine_learning_files/bart_od_from_xlsx.py --dir <workbooks>
