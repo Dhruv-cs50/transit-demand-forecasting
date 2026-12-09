@@ -10,7 +10,7 @@
 | **Primary metric** | Pooled WAPE, % of actual trips; lower is better. Also reported: MAE, bias, and the median WAPE across stations. |
 | **Error costs** | Forecasting too low understates demand (crowding, too little service). Forecasting too high wastes service. Pooled WAPE weights big stations more, so the per-station median is reported too. |
 | **Command** | `uv run python scripts/baseline_experiment.py` (code commit `bc4d16a`; environment `uv.lock`, Python 3.14.0) |
-| **Records** | `experiments/records.csv`, rows `E001-*-2026-12-09T02:24:21Z` |
+| **Records** | `experiments/records.csv`, rows `E001-*-2026-12-09T02:24:21Z`. Those rows were written when every run appended to the log; since 2026-12-08 the script appends only with `--record`, so a reproduction leaves `records.csv` unchanged |
 | **Saved outputs** | `predictions.csv`, `per_station.csv`, `per_station_wape.png` |
 | **Random seed** | None; both rules are deterministic |
 

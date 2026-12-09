@@ -11,12 +11,15 @@ pooled WAPE in percent (lower is better). Also reported: MAE, bias, and the medi
 stations.
 
 Run from the repository root:
-    uv run python scripts/baseline_experiment.py
-Writes experiments/E001-baseline-rule/{predictions.csv, per_station.csv, per_station_wape.png}
-and adds one row per run to experiments/records.csv.
+    uv run python scripts/baseline_experiment.py            # reproduce; touches no tracked log
+    uv run python scripts/baseline_experiment.py --record   # also log the run
+Writes experiments/E001-baseline-rule/{predictions.csv, per_station.csv, per_station_wape.png}.
+With --record it also appends two rows (one per rule) to experiments/records.csv; without it
+records.csv is left alone, so reproducing the experiment does not change the tracked snapshot.
 """
 from __future__ import annotations
 
+import argparse
 import csv
 import hashlib
 import json
@@ -139,7 +142,12 @@ def code_version() -> tuple[str, str]:
     return "unknown (not a git checkout)", "unknown"
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="E001: seasonal naive vs persistence")
+    parser.add_argument("--record", action="store_true",
+                        help=f"append this run's two rows to {RECORDS} (off by default, so a "
+                             "reproduction leaves the tracked log unchanged)")
+    args = parser.parse_args(argv)
     cfg_text = MODEL_CFG.read_text()
     split = yaml.safe_load(cfg_text)["data"]
     store = pd.read_parquet(STORE)
@@ -160,6 +168,16 @@ def main() -> None:
     per.round(3).to_csv(OUT / "per_station.csv")
     _figure(per, len(preds))
 
+    if args.record:
+        _append_records(results, warnings, preds, cfg_text, split)
+    print(json.dumps({k: {m: round(v, 3) for m, v in r.items()} for k, r in results.items()}, indent=1))
+    for wmsg in warnings:
+        print("WARNING:", wmsg, file=sys.stderr)
+
+
+def _append_records(results: dict, warnings: list[str], preds: pd.DataFrame, cfg_text: str,
+                    split: dict) -> None:
+    """Append one row per rule to RECORDS (only with --record)."""
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     split_id = (f"configs/model.yaml sha256:{hashlib.sha256(cfg_text.encode()).hexdigest()[:12]} "
                 f"origin={split['val_end']} test={preds['period'].min():%Y-%m}..{preds['period'].max():%Y-%m}")
@@ -175,7 +193,7 @@ def main() -> None:
             w.writerow({
                 "experiment_id": EXPERIMENT_ID, "run_id": f"{EXPERIMENT_ID}-{rule}-{stamp}",
                 "timestamp_utc": stamp, "git_commit": commit, "git_dirty": dirty,
-                "command": COMMAND, "data_sha256": _sha256(STORE), "split_id": split_id,
+                "command": f"{COMMAND} --record", "data_sha256": _sha256(STORE), "split_id": split_id,
                 "config": json.dumps({"rule": rule, "horizon_months": 6}), "seed": "none (deterministic)",
                 "environment": env, "metric": "WAPE (pooled)", "value": round(r["wape_pct"], 4),
                 "unit": "percent of actual trips; 50 stations x 6 months", "n": r["n"],
@@ -185,9 +203,6 @@ def main() -> None:
                 "ai_assistance": "code drafted by Claude; checked by known-answer and split tests, "
                                  "and against the published seasonal-naive score",
             })
-    print(json.dumps({k: {m: round(v, 3) for m, v in r.items()} for k, r in results.items()}, indent=1))
-    for wmsg in warnings:
-        print("WARNING:", wmsg, file=sys.stderr)
 
 
 def _figure(per: pd.DataFrame, n: int) -> None:
