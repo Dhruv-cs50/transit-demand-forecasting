@@ -29,11 +29,16 @@ Reproduce the results the report relies on:
 
 ```bash
 uv sync
-uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # 645 passed, 2 skipped (80 subtests)
+uv run pytest -q                               # 706 passed, 2 skipped (80 subtests)
+uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # 706 passed, 2 skipped (80 subtests)
 uv run python scripts/eda_claims.py            # docs/exploration/: claim table, summary, figures
 uv run python scripts/baseline_experiment.py   # experiments/E001-baseline-rule/: 10.75% vs 7.41% WAPE (--record also logs to experiments/records.csv)
-uv run python scripts/significance.py          # docs/significance.json: Wilcoxon tests, per-origin baselines
+uv run python scripts/significance.py          # docs/significance.json: Wilcoxon tests, per-origin baselines; SARIMA vs Prophet, station level: p = 3.0e-13
 ```
+
+A bare `uv run pytest` skips `tests/test_api.py` and `tests/assistant/` when their packages are
+not installed (`tests/conftest.py`); they need their own Python 3.11 environments (see Tests
+below). The explicit `--ignore` line runs the same set.
 
 Saved results: the leaderboard's WAPE and MAE are the `2025-H2` rows of
 `website/data/backtest_windows.json` (two decimals), which also holds the other two origins. Its
@@ -284,13 +289,14 @@ development window (Jul–Dec 2025): SARIMA 2.42%.
 ### Additional evidence
 
 ```bash
-uv run python models/baselines/covariate_experiment.py   # weather / Sharks arms (about 30 s); saved table: docs/covariate_experiment.csv
-uv run python scripts/ets_baseline.py --feature-store data/processed/feature_store.parquet   # writes docs/ets_baseline.json
-uv run python scripts/window_forecasts.py --feature-store data/processed/feature_store.parquet   # docs/window_forecasts.csv: per-station-month forecasts at all 3 origins (about 3 min); then rerun scripts/significance.py
-uv run python scripts/pooled_baseline.py --feature-store data/processed/feature_store.parquet   # docs/pooled_baseline.json; station counts on the earlier windows read docs/window_forecasts.csv
-uv run python scripts/band_scaling.py   # docs/band_scaling.json: one width factor k for the SARIMA/Prophet bands, fitted to Jun 2025, scored on Jul-Dec 2025 (evaluation only)
-uv run python scripts/freeze_forecast.py --created-at 2026-12-09T05:52:20Z   # rebuilds forecasts/frozen/ (do not commit a rerun)
-(cd forecasts/frozen && shasum -a 256 -c bart_2026H1_sarima.json.sha256)       # verify the frozen Jan–Jun 2026 forecast
+uv run python models/baselines/covariate_experiment.py   # evaluation/outputs/covariate_experiment.csv (about 30 s), byte-identical to docs/covariate_experiment.csv (sha256 9363e996…): weather 3.79%, Sharks 3.19% (p = 0.54); relative-error columns: weather −0.53 pp (paired t p = 3.6e-7)
+uv run python scripts/window_forecasts.py --feature-store data/processed/feature_store.parquet   # docs/window_forecasts.csv: 4,500 per-station-month forecasts at all 3 origins (under a minute); then rerun scripts/significance.py
+uv run python scripts/ets_baseline.py --feature-store data/processed/feature_store.parquet   # docs/ets_baseline.json: ETS test WAPE 4.06%, SARIMA better at 39 of 50 stations
+uv run python scripts/pooled_baseline.py --feature-store data/processed/feature_store.parquet   # docs/pooled_baseline.json: pooled regression test WAPE 4.00%, SARIMA better at 31 of 50
+uv run python scripts/band_scaling.py   # docs/band_scaling.json (evaluation only): SARIMA k = 0.87 chosen on 2024-H2 + 2025-H1, test coverage 96.67% -> 95.33%
+uv run python scripts/growth_flag_check.py   # docs/growth_flag_check.json: flags CL, OA and PC from data to Jun 2025; all three are among SARIMA's 5 worst test stations
+(cd forecasts/frozen && shasum -a 256 -c bart_2026H1_sarima.json.sha256)       # verify the frozen Jan–Jun 2026 forecast: "OK" (run this before any rerun)
+uv run python scripts/freeze_forecast.py --created-at 2026-12-09T05:52:20Z   # rebuilds forecasts/frozen/ (overwrites both files; do not commit a rerun)
 uv run python scripts/freeze_forecast.py --score data/processed/feature_store.parquet   # score it, once 2026 months are in the store
 ```
 
@@ -298,16 +304,22 @@ The covariate experiment reads the enriched store, so run `Processing/feature_en
 first; [docs/covariate-experiment.md](docs/covariate-experiment.md) gives the expected figures
 (3.79% with weather, 3.19% with Sharks games, p = 0.54) and the table's sha256. ETS reruns write the
 same bytes. A freeze rerun at a later commit gives identical forecast values; only
-`metadata.code_commit` changes, so the committed file's hash no longer matches the rerun (details
-and scoring: [forecasts/frozen/README.md](forecasts/frozen/README.md)).
+`metadata.code_commit` changes, so the committed file's hash no longer matches the rerun. From
+the unzipped submission ZIP (no `.git`) the rerun is byte-identical to the committed file and its
+`.sha256` still checks, because with no git history the script reuses the `code_commit` recorded
+in the committed file (details and scoring: [forecasts/frozen/README.md](forecasts/frozen/README.md)).
+On 2026-12-09 the covariate experiment and the five `scripts/` commands above were each run once
+from the committed store, and each wrote a file byte-identical to the committed one (the
+covariate table compared with `docs/covariate_experiment.csv`).
 
 Tests:
 
 ```bash
-uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # pipeline, models, ingest, export
+uv run pytest -q                                                                      # 706 passed, 2 skipped (80 subtests)
+uv run python -m pytest tests --ignore=tests/test_api.py --ignore=tests/assistant -q   # pipeline, models, ingest, export: 706 passed, 2 skipped (80 subtests)
 ```
 
-CI (`.github/workflows/ci.yml`) runs this same command on Python 3.14, installing
+CI (`.github/workflows/ci.yml`) runs the explicit `--ignore` command on Python 3.14, installing
 `requirements-lock.txt` with pip. It runs the two excluded suites in separate Python 3.11
 jobs:
 - `tests/test_api.py` with `Dockerfile.api`'s pins; see
