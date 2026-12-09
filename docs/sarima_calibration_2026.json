@@ -1,0 +1,179 @@
+{
+  "generated_by": "scripts/calibrate_sarima_2026.py",
+  "command": "uv run python scripts/calibrate_sarima_2026.py",
+  "plan": "docs/sarima-calibration-2026.md",
+  "inputs": [
+    "docs/window_forecasts.csv",
+    "forecasts/frozen/bart_2026H1_sarima.json",
+    "data/raw/bart/Ridership_202601.xlsx .. Ridership_202606.xlsx (gitignored)"
+  ],
+  "checks": [
+    "raw backtest coverage equals website/data/backtest_windows.json coverage_own_band",
+    "raw 2026 coverage equals docs/frozen_2026_score.json, overall and per month",
+    "frozen forecast sha256 and BART Grand Total checks as in scripts/score_frozen_2026.py",
+    "the 50 stations are the same in the backtest and in 2026"
+  ],
+  "method": {
+    "scaling": "lower' = P50 - k (P50 - P10), upper' = P50 + k (P90 - P50); P50 unchanged",
+    "k_rule": "the smallest k on 0.30, 0.31, ..., 2.00 whose coverage on the pooled fitting rows is at least 80%",
+    "fit_windows": [
+      "2024-H2",
+      "2025-H1",
+      "2025-H2"
+    ],
+    "validation": "the frozen Jan-Jun 2026 forecast's own P10/P50/P90, scaled by the same k, scored once against BART's 2026 ridership",
+    "pass_rule": "2026 coverage point estimate between 75% and 85% inclusive; the bootstrap interval is reported, not tested",
+    "bootstrap": {
+      "what": "station-cluster bootstrap as in scripts/band_scaling.py: draw the 50 stations with replacement and keep each drawn station's months together (6 per window or in 2026, 18 on the pooled fitting rows)",
+      "resamples": 2000,
+      "seed": 163,
+      "interval": "2.5th to 97.5th percentile of the resampled coverages",
+      "limits": "k is held fixed in every resample and a shock that hits all stations in the same month is not captured, so the interval is the least uncertainty there is"
+    }
+  },
+  "k": 0.75,
+  "fit": {
+    "rows": 900,
+    "coverage_pct": 80.11,
+    "coverage_95ci_pct": [
+      76.22,
+      83.67
+    ],
+    "note": null,
+    "by_window": [
+      {
+        "window": "2024-H2",
+        "role": "fitting window (in-sample for k)",
+        "n": 300,
+        "raw": {
+          "coverage_pct": 80.33,
+          "coverage_95ci_pct": [
+            76.33,
+            84.33
+          ],
+          "within_75_85": true,
+          "mean_width": 20746.44,
+          "mean_width_pct_of_forecast": 25.4
+        },
+        "scaled": {
+          "coverage_pct": 64.67,
+          "coverage_95ci_pct": [
+            59.0,
+            70.33
+          ],
+          "within_75_85": false,
+          "mean_width": 15559.83,
+          "mean_width_pct_of_forecast": 19.05
+        }
+      },
+      {
+        "window": "2025-H1",
+        "role": "fitting window (in-sample for k)",
+        "n": 300,
+        "raw": {
+          "coverage_pct": 91.0,
+          "coverage_95ci_pct": [
+            84.0,
+            97.0
+          ],
+          "within_75_85": false,
+          "mean_width": 20869.69,
+          "mean_width_pct_of_forecast": 23.05
+        },
+        "scaled": {
+          "coverage_pct": 82.0,
+          "coverage_95ci_pct": [
+            74.67,
+            88.67
+          ],
+          "within_75_85": true,
+          "mean_width": 15652.27,
+          "mean_width_pct_of_forecast": 17.29
+        }
+      },
+      {
+        "window": "2025-H2",
+        "role": "fitting window (in-sample for k)",
+        "n": 300,
+        "raw": {
+          "coverage_pct": 96.67,
+          "coverage_95ci_pct": [
+            93.33,
+            99.0
+          ],
+          "within_75_85": false,
+          "mean_width": 20690.41,
+          "mean_width_pct_of_forecast": 22.51
+        },
+        "scaled": {
+          "coverage_pct": 93.67,
+          "coverage_95ci_pct": [
+            89.33,
+            97.01
+          ],
+          "within_75_85": false,
+          "mean_width": 15517.81,
+          "mean_width_pct_of_forecast": 16.88
+        }
+      }
+    ]
+  },
+  "validation_2026": {
+    "window": "Jan-Jun 2026 (frozen forecast, data through Dec 2025)",
+    "n": 300,
+    "raw": {
+      "coverage_pct": 94.33,
+      "coverage_95ci_pct": [
+        90.33,
+        97.67
+      ],
+      "within_75_85": false,
+      "mean_width": 19391.99,
+      "mean_width_pct_of_forecast": 20.07
+    },
+    "scaled": {
+      "coverage_pct": 83.67,
+      "coverage_95ci_pct": [
+        78.0,
+        89.0
+      ],
+      "within_75_85": true,
+      "mean_width": 14543.99,
+      "mean_width_pct_of_forecast": 15.05
+    },
+    "by_month": {
+      "2026-01": {
+        "n": 50,
+        "raw_coverage_pct": 94.0,
+        "scaled_coverage_pct": 90.0
+      },
+      "2026-02": {
+        "n": 50,
+        "raw_coverage_pct": 96.0,
+        "scaled_coverage_pct": 92.0
+      },
+      "2026-03": {
+        "n": 50,
+        "raw_coverage_pct": 84.0,
+        "scaled_coverage_pct": 54.0
+      },
+      "2026-04": {
+        "n": 50,
+        "raw_coverage_pct": 100.0,
+        "scaled_coverage_pct": 94.0
+      },
+      "2026-05": {
+        "n": 50,
+        "raw_coverage_pct": 98.0,
+        "scaled_coverage_pct": 96.0
+      },
+      "2026-06": {
+        "n": 50,
+        "raw_coverage_pct": 94.0,
+        "scaled_coverage_pct": 76.0
+      }
+    }
+  },
+  "pass": true,
+  "reading": "k = 0.75, fitted on 900 backtest station-months (pooled 80.1%; 2024-H2 64.7%, 2025-H1 82.0%, 2025-H2 93.7%). On Jan-Jun 2026 the scaled band held 83.7% of actuals (95% station bootstrap 78.0-89.0%), against 94.3% for the raw band: PASS against the pre-set 75-85% rule."
+}

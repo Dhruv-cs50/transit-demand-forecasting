@@ -84,3 +84,34 @@ scaled mean band width, so the reader can see how much narrower the band gets.
 
 Either way the result is written to `docs/sarima_calibration_2026.json` by
 `uv run python scripts/calibrate_sarima_2026.py` (no timestamps, so reruns give the same bytes).
+
+---
+
+## Result (added after the plan above was committed in `f3a7cbd`)
+
+Computed by `uv run python scripts/calibrate_sarima_2026.py` → `docs/sarima_calibration_2026.json`.
+
+| | raw band (k = 1) | scaled band (k = 0.75) |
+|---|---|---|
+| Fitting rows, three windows pooled (900) | 89.33% | **80.11%** (95% interval 76.2–83.7%) |
+| 2024-H2 (fitting, in-sample) | 80.33% | 64.67% (59.0–70.3%) |
+| 2025-H1 (fitting, in-sample) | 91.00% | 82.00% (74.7–88.7%) |
+| 2025-H2 (fitting, in-sample) | 96.67% | 93.67% (89.3–97.0%) |
+| **Jan–Jun 2026 (validation, 300)** | 94.33% (90.3–97.7%) | **83.67% (78.0–89.0%)** |
+
+- **k = 0.75**: the band is narrowed to three quarters of its own half-widths. Mean width on 2026
+  falls from 20.1% to 15.1% of the forecast.
+- **Pass.** 83.67% is inside 75–85%, so the rule set in the plan is met.
+
+What the pass does not show, stated plainly:
+
+- The 95% interval for 2026 (78.0–89.0%) reaches above 85%: 300 station-months cannot rule out
+  that the scaled band is still a little wide.
+- One k does not fit every half-year. In-sample it gives 64.7%, 82.0% and 93.7% on the three
+  windows: the raw band's coverage drifted upward over 2024–2025, and the pooled k is an average of
+  that drift.
+- By month in 2026 the scaled band held 54% (March, when P50 was 6.7% too low across the system)
+  to 96% (May). Coverage is an average over months, and a system-wide miss in one month moves all
+  50 stations together, which the station bootstrap does not capture.
+- 2025-H2 was the project's test window for point forecasts. It is a fitting window here, so any
+  scaled-band coverage on 2025-H2 is in-sample; Jan–Jun 2026 is the only out-of-sample check.
