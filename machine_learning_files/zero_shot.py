@@ -4,15 +4,14 @@ machine_learning_files/zero_shot.py
 Zero-shot Chronos inference (Chronos-1, the T5-based ChronosPipeline; the model
 is configs/model.yaml chronos2.model_id, `amazon/chronos-t5-small`; the config
 key is named "chronos2" for historical reasons) — no fine-tuning required.
-Uses your historical ridership data as context, with weather and events
-as past/future covariates, and forecasts the next N hours per station.
-
-This is your baseline. Run it first to establish a performance floor
-before investing in fine-tuning.
+Uses each station's monthly ridership history as context and forecasts the
+next N months per station (N = data.forecast_horizon_steps, 6). Weather and
+event columns are offered as covariates, but Chronos-1 cannot use them, so the
+forecast comes from ridership alone (see run_zero_shot_forecast).
 
 Usage:
     python machine_learning_files/zero_shot.py
-    python machine_learning_files/zero_shot.py --station EM --horizon 24
+    python machine_learning_files/zero_shot.py --station EM --horizon 6
 """
 
 import argparse
@@ -159,9 +158,9 @@ def run_zero_shot_forecast(
         f"covariates={available_past}, horizon={prediction_length}"
     )
 
-    # Long-format layout (the Chronos-2 predict_df style); the model actually
-    # loaded is Chronos-1 via ChronosPipeline
-    # Convert to the expected long format
+    # Long-format layout that chronos-forecasting's predict_df expects (one
+    # row per station and month); the model loaded is Chronos-1 via
+    # ChronosPipeline.
     context_long = context_df[["timestamp", "station_id", "ridership"]].copy()
     context_long = context_long.rename(columns={"ridership": "target"})
 
@@ -351,9 +350,9 @@ def forecast_all_stations(
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Run Chronos-2 zero-shot forecast")
+    parser = argparse.ArgumentParser(description="Run the Chronos-1 (chronos-t5-small) zero-shot forecast")
     parser.add_argument("--station", default=None, help="Single station ID. Default: all stations.")
-    parser.add_argument("--horizon", type=int, default=None, help="Override forecast horizon (hours)")
+    parser.add_argument("--horizon", type=int, default=None, help="Override the forecast horizon, in months (default: data.forecast_horizon_steps)")
     parser.add_argument("--as-of", default=None, help="Forecast as of this date (YYYY-MM-DD). Default: latest.")
     return parser.parse_args()
 
