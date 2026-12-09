@@ -145,13 +145,29 @@ identity rather than assumed from the labels:
 avg_weekday x n_weekdays + avg_sat x n_saturdays + avg_sun x n_sundays  ==  total_trips
 ```
 
-| Vintage | Months | Identity ratio |
-|---|---|---|
-| 2019–2023 | 36 | min 1.0000, median **1.0000** |
-| 2024–2025 | 24 | median 1.0199, max 1.0783 |
+Ratio = left side / right side, summed over all stations, with n_weekdays
+counting every Monday–Friday of the month (holidays included). Rechecked from
+the five archives above on 2026-12-09:
 
-Exact for the older vintage. The small excess in newer months is holidays
-running weekend service on a weekday.
+| Years | Months | Identity ratio |
+|---|---|---|
+| 2019 | 12 | median 1.0276, max 1.0783 (Dec); 1.0000 in the 4 months with no weekday federal holiday |
+| 2022–2023 | 24 | **1.0000 in every month** |
+| 2024–2025 | 24 | median 1.0199, max 1.0664 (Dec 2025); 1.0000 in 5 of the 6 months with no weekday federal holiday (Aug 2025: 1.0009) |
+
+(Taken as one 2019–2023 group: median 1.0000, max 1.0783.)
+
+**Why 2019 and 2024–2025 run high is not explained.** Holidays are one
+possible cause: the excess shows up only in months that contain a weekday
+federal holiday (`pandas` `USFederalHolidayCalendar`), and counting each such
+holiday as a Sunday instead of a weekday brings those months, December aside,
+to between 0.977 and 1.017. But that recount does not reach 1.0000, December
+stays high (1.047, 1.039, 1.044 for 2019, 2024, 2025), and the same recount
+pushes 2022–2023 down to about 0.95–0.98.
+Another possibility is a change in how the workbooks classify day types (which
+days each average covers): the 2022–2023 workbooks behave differently from both
+2019 and 2024–2025. Neither has been confirmed with BART. The forecast target
+does not depend on it: `ridership` comes from `Total Trips`, not the averages.
 
 **`ridership` in the feature store is the `Total Trips` block summed over
 destinations, keyed on the entry station** — i.e. monthly boardings. See
