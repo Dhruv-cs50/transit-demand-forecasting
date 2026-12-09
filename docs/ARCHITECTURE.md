@@ -249,7 +249,8 @@ serve the raw band under a calibrated label. See
 The API fits SARIMA again on every `/forecast` call instead of serving forecasts computed in
 advance. The benefit is consistency without a batch job: each answer comes from whatever store
 the API holds at that moment (the cloud store it re-reads every 10 minutes, or the baked copy),
-so a new BART month reaches the forecasts as soon as the ingest job publishes it, and no
+so a new BART month reaches the forecasts within about 10 minutes of the ingest job
+publishing it, and no
 second job has to recompute and upload forecasts that could fall out of step with the store.
 The cost is latency and CPU on every request, and the statsmodels import on each cold start.
 Precomputed forecasts (one file of 50 stations × 6 months, rebuilt after each publish) would
@@ -259,7 +260,7 @@ Measured on 2026-12-09 at 11:05 UTC from a laptop with `curl -w '%{time_total}'`
 sequential `POST /forecast` calls with the body the site's "Fetch Live from API" button sends
 (`{"station_id": "EM", "horizon_hours": 6}`) took 0.334, 0.239, 0.167, 0.186 and 0.141 s
 (median 0.19 s). Three `GET /health` calls, which fit nothing, took 0.096–0.148 s. These are
-end-to-end times (network, TLS and server together). Compared with `/health`, the refit adds
-about 0.05–0.2 s (median about 0.08 s) when the service is warm. The service was already warm: the first call was the slowest
+end-to-end times (network, TLS and server together). Comparing medians (0.19 s against
+0.11 s for `/health`), the refit adds about 0.08 s when the service is warm. The service was already warm: the first call was the slowest
 but nowhere near a cold start, so no cold start was observed. A cold start adds the container
 start and the statsmodels import; the site allows 45 s for it.
