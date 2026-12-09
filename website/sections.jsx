@@ -1395,7 +1395,7 @@ const EDA_PLOTS = [
   { file:'03_station_ranking.png', tab:'Station ranking', title:'Station ranking, 2022–2025 vs 2019',
     desc:'Median monthly Total Trips per station over 2022 to 2025 (bars, top 20 of 50) and in 2019 (circles). Embarcadero (349k), Powell St. (327k) and Montgomery St. (287k) lead. Montgomery St. had the highest 2019 median (974k). The four busiest stations carry 29.2% of all 2022 to 2025 trips.' },
   { file:'04_data_coverage.png', tab:'Data coverage', title:'Data coverage by month',
-    desc:'Each column is one month from January 2019 to December 2025. All 50 stations have a row in each of the 60 months in the store; the 24 months of 2020 and 2021 are not in it. Berryessa/North San José (BE) and Milpitas (ML) record 0 trips in every 2019 month. Weather is filled for every month in the store. The Sharks schedule files run from 2019-09-17 to 2025-12-31, so the game flags for the 8 store months outside that window (January to August 2019) are unknown (no game data), not observed zeros.' },
+    desc:'Each column is one month from January 2019 to December 2025: the committed store that every result on this page uses. All 50 stations have a row in each of its 60 months (2019 and 2022–2025); the 24 months of 2020 and 2021 are not in it. The live API reads a newer copy of the store that also has January to November 2026. Berryessa/North San José (BE) and Milpitas (ML) record 0 trips in every 2019 month. Weather is filled for every month in the store. The Sharks schedule files run from 2019-09-17 to 2025-12-31, so the game flags for the 8 store months outside that window (January to August 2019) are unknown (no game data), not observed zeros.' },
 ];
 const EDA_NOTE = 'No weather or Sharks-game plot. Comparing each month with the same month a year earlier, for the 3 pairs of consecutive years with both (2022 to 2023, 2023 to 2024, 2024 to 2025), the correlation of growth with extra rain is +0.82, -0.27, +0.26 and with extra home games -0.05, +0.41, +0.20. Neither keeps one sign across the pairs, and each value rests on 12 months, so neither is plotted (notebook section 5). Hourly, day-of-week and game-night views need hourly or daily rows; the store has one row per station per month (section 6).';
 
@@ -1701,7 +1701,7 @@ const BARTForecasts = () => {
               {loading
                 ? `Loading the static export (${FC.file}) of ${FC.full || FC.short} forecasts…`
                 : `${forecastSentence}${!fcFailed && fcRange ? ` ${bandNote}` : ''} ${actualsSentence}${reloadHint}`}
-              {' '}The button below requests a forecast from the Cloud Run API{band.widthFactor ? ", which serves SARIMA's own band without the width factor" : ''}.
+              {' '}The button below requests a forecast from the Cloud Run API{band.widthFactor ? `, which serves the same band as this page: SARIMA's own band narrowed by k = ${band.widthFactor.k.toFixed(2)}, with the unnarrowed values in p10_raw/p90_raw` : ''}.
             </p>
           </div></Reveal>
         </div>
