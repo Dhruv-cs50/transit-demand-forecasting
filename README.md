@@ -219,7 +219,9 @@ flowchart LR
   on one resource; the bucket is private and versioned.
 - **Verified live.** `scripts/smoke_cloud.sh` passed 7 of 7 checks against the
   deployed system on 2026-10-28, including 50 live forecasts that reproduce 3.21% WAPE;
-  it has not been re-run since.
+  no later smoke run is recorded. The last recorded live check, on 2026-12-08, read the API's
+  `/health` and compared the site's data files with the repository
+  ([docs/deployment.md](docs/deployment.md#what-is-live-and-how-to-check)).
 
 What it does **not** do: forecasts do not refresh nightly (new weather cannot
 change a SARIMA forecast, which uses ridership only), and BART ingestion is
