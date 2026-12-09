@@ -117,7 +117,7 @@ const Hero = () => {
             <div className="mono" style={{ fontSize: 11, color:'var(--ink-muted)' }}>ALL 50 STATIONS</div>
             <div style={{ display:'flex', alignItems:'baseline', gap:8 }}>
               <div className="mono" style={{ fontSize: 22, fontWeight:600, color:'var(--accent)' }}>{hs ? fmtPct(hs.best.WAPE_pct) : '—'}</div>
-              <div style={{ fontSize: 12, color:'var(--ink-muted)' }}>WAPE · best model</div>
+              <div style={{ fontSize: 12, color:'var(--ink-muted)' }}>WAPE · lowest of four</div>
             </div>
             <div style={{ fontSize: 11, color:'var(--ink-soft)' }}>{hs ? `${shortModel(hs.best.model)} · ${holdoutLabel(hs)}` : '—'}</div>
           </div>
@@ -168,7 +168,7 @@ const AtAGlance = () => {
   const wapeWhy = hs
     ? `WAPE = total absolute error ÷ total actual riders, over every forecast on the ${holdoutLabel(hs)}`
       + (split && split.stations && span && hs.n != null ? `: ${split.stations} stations × ${span.count} months = ${fmtInt(hs.n)} forecasts.` : '.')
-      + ' Point forecasts were never tuned on this window.'
+      + ' No point-forecast setting was tuned on this window, but SARIMA was chosen as the deployed model after it was scored.'
     : 'Loading the model comparison…';
   const wf = widthFactor(hs && hs.sarima);
   const covWhy = (hs && hs.covLo != null
@@ -177,7 +177,7 @@ const AtAGlance = () => {
     + (wf ? ` ${widthFactorSentence(wf)}` : '');
   const items = [
     { ic: <I.target />, num: hs ? hs.best.WAPE_pct.toFixed(1) : '—', unit:'% WAPE',
-      lbl: hs ? `${shortModel(hs.best.model)} best model${hs.prophet && hs.prophet !== hs.best ? ` — vs ${fmtPct(hs.prophet.WAPE_pct)} Prophet` : ''}` : 'Best model',
+      lbl: hs ? `${shortModel(hs.best.model)}, lowest of four${hs.prophet && hs.prophet !== hs.best ? ` — vs ${fmtPct(hs.prophet.WAPE_pct)} Prophet` : ''}` : 'Lowest WAPE',
       delta: hs ? `${holdoutLabel(hs)}${hs.n != null ? ` · ${fmtInt(hs.n)} station-months` : ''}` : 'loading…',
       why: wapeWhy, href:'#bench', hrefLabel:'See the benchmark table' },
     { ic: <I.chart />, num: '50', unit:' stations', lbl:'Full BART network covered', delta:'Entry-station boardings',
@@ -187,7 +187,7 @@ const AtAGlance = () => {
       why: "50 stations × 60 months (2019 and 2022–2025) = 3,000 station-months. BART published no ridership reports for 2020–21, so those months are not in the store.",
       href:'#data', hrefLabel:'See the dataset' },
     { ic: <I.bus />, num: '3', unit:' quantiles', lbl:'P10 / P50 / P90 per station',
-      delta: wf ? `SARIMA calibrated: ${wf.validation.toFixed(1)}% on Jan–Jun 2026` : 'Coverage by model below', dn: !wf,
+      delta: wf ? `SARIMA band: ${wf.validation.toFixed(1)}% on Jan–Jun 2026 (one window)` : 'Coverage by model below', dn: !wf,
       why: covWhy, href:'#why-sarima', hrefLabel:'See coverage by model' },
   ];
   return (
@@ -227,7 +227,7 @@ const Method = () => {
       ],
       details:'The weather and game data reach December 2025, the test window included. That weather is observed, so for the test window it is hindsight, not a forecast.' },
     { ic: <I.brain />, n:'03', t:'Modeling', tools:['Chronos-1','Prophet','SARIMA','Seasonal naive'],
-      head: hs ? `${shortModel(hs.best.model)} is the best of four models: ${fmtPct(hs.best.WAPE_pct)} WAPE on the ${holdoutLabel(hs)}.` : 'Four models compared on one holdout.',
+      head: hs ? `${shortModel(hs.best.model)} has the lowest WAPE of the four site models: ${fmtPct(hs.best.WAPE_pct)} on the ${holdoutLabel(hs)}. At station level it ties the report's pooled regression.` : 'Four models compared on one holdout.',
       bullets:[
         'Chronos-1 (amazon/chronos-t5-small), applied zero-shot.',
         'SARIMA, Prophet and a seasonal-naive baseline.',
@@ -236,7 +236,7 @@ const Method = () => {
       head:'Temporal train/val/test splits — no random shuffling.',
       bullets:[
         'Scored with WAPE, MAE and P10/P90 interval coverage across all 50 BART stations.',
-        'Point forecasts were never tuned on the test window. Interval methods were revised after three looks at it, so its coverage figures are not clean holdout numbers.'
+        'No point-forecast setting was tuned on the test window, but SARIMA was chosen as the deployed model after it was scored, and interval methods were revised after three looks at it, so its coverage figures are not clean holdout numbers.'
           + (wf ? ` ${widthFactorSentence(wf)}` : ''),
         `The same SARIMA scored ${halfYears}% WAPE on ${hyWord} half-year holdouts (${hy.rows.map(h => h.window).join(', ')}); the headline figure is ${hy.latestBest ? 'the best' : 'not the best'} of the ${hyWord}.`,
       ],
@@ -449,9 +449,13 @@ const parseWidthFactor = label => {
   return m ? { k: parseFloat(m[1]), validation: parseFloat(m[2]) } : null;
 };
 const widthFactor = row => (row ? parseWidthFactor(row.Interval_method) : null);
+/* In-sample coverage of the k-narrowed band on Jul–Dec 2024, the lowest of
+   the three windows k was fitted on (docs/sarima_calibration_2026.json,
+   "reading"; report §3.4). Not in the website export, so it is named here. */
+const WIDTH_FACTOR_2024H2_COV = '64.7';
 const widthFactorSentence = wf =>
-  `SARIMA's published band is calibrated (width factor k = ${wf.k.toFixed(2)}, fitted on 2024-H2–2025-H2, validated on Jan–Jun 2026: ${wf.validation.toFixed(1)}%): `
-  + `its own band narrowed by k, which was chosen on the three half-year windows; the frozen Jan–Jun 2026 forecast played no part in choosing k, and its ${wf.validation.toFixed(1)}% is inside the 75–85% target.`;
+  `SARIMA's published band is its own band narrowed by a width factor k = ${wf.k.toFixed(2)}, chosen to cover 80% of the three half-year windows pooled (2024-H2–2025-H2). `
+  + `It is only roughly calibrated: it covered ${wf.validation.toFixed(1)}% on the frozen Jan–Jun 2026 forecast (one window, judged by a 75–85% target written after the raw 2026 result), but only ${WIDTH_FACTOR_2024H2_COV}% on Jul–Dec 2024.`;
 const bandKind = records => {
   const labels = [...new Set((Array.isArray(records) ? records : []).map(r =>
     r && typeof r.interval_method === 'string' && r.interval_method ? r.interval_method : null))];
@@ -490,7 +494,7 @@ const Results = () => {
   ].filter(Boolean) : [];
   const cmpRows = siteRows(cmpRes).filter(r => r && r.WAPE_pct != null);
   const bestRow = cmpRows.length ? cmpRows.reduce((a, b) => (b.WAPE_pct < a.WAPE_pct ? b : a)) : null;
-  const bestNote = bestRow ? `best of ${cmpRows.length} models`
+  const bestNote = bestRow ? `lowest of ${cmpRows.length} models`
     : !cmpRes ? 'loading…'
     : siteFailed(cmpRes) ? 'model_comparison.json could not be loaded'
     : 'no scored models in model_comparison.json';
@@ -525,7 +529,7 @@ const Results = () => {
           <Reveal><div className="eyebrow"><span className="pip" /> Results</div></Reveal>
           <Reveal delay="1"><div className="row">
             <h2>Accurate point forecasts across all 50 stations.</h2>
-            <p className="lede" style={{ maxWidth:'60ch' }}>{hs ? `${shortModel(hs.best.model)} reaches ${fmtPct(hs.best.WAPE_pct)} WAPE on a ${holdoutLabel(hs)} never used to tune the point forecasts${ahead.length ? `, ahead of ${ahead.join(' and ')}` : ''}.` : 'Loading the model comparison…'} Interval methods were revised after three looks at that window, so its coverage figures are not clean holdout numbers.{wfRes ? ` SARIMA's band was checked once more on the frozen Jan–Jun 2026 forecast: ${wfRes.validation.toFixed(1)}% coverage.` : ''}</p>
+            <p className="lede" style={{ maxWidth:'60ch' }}>{hs ? `${shortModel(hs.best.model)} reaches ${fmtPct(hs.best.WAPE_pct)} WAPE on the ${holdoutLabel(hs)}${ahead.length ? `, ahead of ${ahead.join(' and ')}` : ''}. No point-forecast setting was tuned on that window, but SARIMA was chosen as the deployed model after it was scored.` : 'Loading the model comparison…'} Interval methods were revised after three looks at that window, so its coverage figures are not clean holdout numbers.{wfRes ? ` SARIMA's band was checked once more on the frozen Jan–Jun 2026 forecast: ${wfRes.validation.toFixed(1)}% coverage, one window.` : ''}</p>
           </div></Reveal>
         </div>
         <div className="results-grid">
@@ -557,7 +561,7 @@ const Results = () => {
               </div>
             </div>
             <div className="cm">
-              <div className="cm-cell tp"><div className="v">{bestRow ? bestRow.WAPE_pct.toFixed(1) + '%' : '—'}</div><div className="l">WAPE · {bestRow ? bestRow.model : 'best model'}</div><div className="text-muted" style={{ fontSize:11 }}>{bestNote}</div></div>
+              <div className="cm-cell tp"><div className="v">{bestRow ? bestRow.WAPE_pct.toFixed(1) + '%' : '—'}</div><div className="l">WAPE · {bestRow ? bestRow.model : 'lowest model'}</div><div className="text-muted" style={{ fontSize:11 }}>{bestNote}</div></div>
               <div className="cm-cell tn"><div className="v">{hs ? fmtK(hs.best.MAE) : '—'}</div><div className="l">MAE (riders/mo)</div><div className="text-muted" style={{ fontSize:11 }}>{hs && hs.prophet && hs.prophet !== hs.best ? `vs ${fmtK(hs.prophet.MAE)} Prophet` : ''}</div></div>
               <div className="cm-cell fp"><div className="v">P10/P90</div><div className="l">published bands</div><div className="text-muted" style={{ fontSize:11 }}>{hs && hs.covLo != null ? `${Math.round(hs.covLo)}–${Math.round(hs.covHi)}% ` : ''}vs nominal 80%</div></div>
               <div className="cm-cell fn"><div className="v">50 sta.</div><div className="l">all BART stations</div><div className="text-muted" style={{ fontSize:11 }}>no station excluded</div></div>
@@ -641,6 +645,19 @@ const REVIEW_HALF_YEARS = [
   { window:'Jul–Dec 2025', wape:'3.21' },
 ];
 
+/* The two methods the report adds in December, which this site's exports do
+   not carry: a pooled regression (docs/pooled_baseline.json) and ETS
+   (docs/ets_baseline.json). WAPE by window from each file's by_origin; the
+   test-window station-level tie with SARIMA from docs/significance.json
+   (tests_by_window, 2025-H2, SARIMA vs pooled). Strings, so they print as the
+   report prints them; update here if those scripts are re-run. */
+const REPORT_BASELINES = {
+  pooled: { name: 'pooled model', wape: { '2024-H2': 4.81, '2025-H1': 4.59, '2025-H2': 4.00 },
+            test: { wape: '4.00%', sarimaBetter: 31, p: '0.08' } },
+  ets:    { name: 'ETS', wape: { '2024-H2': 5.03, '2025-H1': 5.48, '2025-H2': 4.06 },
+            test: { wape: '4.06%' } },
+};
+
 /* SARIMA's WAPE on each half-year holdout, oldest first, for the Method and
    Benchmarks copy: from backtest_windows.json when it is usable (bt from
    backtestStats), else the review's three figures (fromReview). `latestBest`
@@ -661,8 +678,9 @@ const Benchmarks = () => {
   const cmpData = cmpRes ? siteRows(cmpRes).filter(Boolean) : null;
   const hs = headlineStats(cmpRes, useSiteData('forecasts.json'));
   const benchScope = hs ? [hs.window, hs.n != null && `${fmtInt(hs.n)} station-months`].filter(Boolean).join(', ') : '';
-  const benchLede = `All models evaluated on the same temporal split${benchScope ? ` (${benchScope})` : ''} — point forecasts were never tuned on this holdout; interval methods were revised after three looks at it. Lower WAPE and MAE is better.`
-    + (hs ? ` ${shortModel(hs.best.model)} reaches ${fmtPct(hs.best.WAPE_pct)} WAPE${hs.prophet && hs.prophet !== hs.best ? `, ahead of Prophet at ${fmtPct(hs.prophet.WAPE_pct)}` : ''}.` : '');
+  const benchLede = `All four site models evaluated on the same temporal split${benchScope ? ` (${benchScope})` : ''}. Their point-forecast settings were not tuned on this holdout, but SARIMA was chosen as the deployed model after seeing it, and interval methods were revised after three looks at it. Lower WAPE and MAE is better.`
+    + (hs ? ` ${shortModel(hs.best.model)} reaches ${fmtPct(hs.best.WAPE_pct)} WAPE${hs.prophet && hs.prophet !== hs.best ? `, ahead of Prophet at ${fmtPct(hs.prophet.WAPE_pct)}` : ''}.` : '')
+    + ` The report also scores a pooled regression (${REPORT_BASELINES.pooled.test.wape} WAPE) and ETS (${REPORT_BASELINES.ets.test.wape}), both added in December; at station level SARIMA and the pooled model are a statistical tie (SARIMA better at ${REPORT_BASELINES.pooled.test.sarimaBetter} of 50 stations, p = ${REPORT_BASELINES.pooled.test.p}).`;
   // Chronos recommendation: figures from the comparison; the ranking claims are
   // kept only while the numbers still say so.
   const chr = hs && hs.chronos;
@@ -851,11 +869,19 @@ const WhySarima = () => {
       return others.length ? Math.min(...others) - bt.byWin[w.id].sarima.wape : null;
     }).filter(v => v != null);
     if (!lost.length) {
-      lede = `SARIMA has the lowest WAPE in all ${word} half-year windows (${bt.windows.map(w => `${w.label}: ${f2(bt.byWin[w.id].sarima.wape)}`).join('; ')}).`
+      lede = `Among the four models on this site, SARIMA has the lowest WAPE in all ${word} half-year windows (${bt.windows.map(w => `${w.label}: ${f2(bt.byWin[w.id].sarima.wape)}`).join('; ')}).`
         + (gaps.length ? ` Its lead over the next-best model is ${Math.min(...gaps).toFixed(2)}–${Math.max(...gaps).toFixed(2)} percentage points.` : '');
     } else {
-      lede = `SARIMA has the lowest WAPE in ${N - lost.length} of ${N} half-year windows. `
+      lede = `Among the four models on this site, SARIMA has the lowest WAPE in ${N - lost.length} of ${N} half-year windows. `
         + lost.map(w => { const bk = bt.bestByWindow[w.id]; return `In ${w.label}, ${name(bk)} was lower (${f2(bt.byWin[w.id][bk].wape)} against SARIMA's ${f2(bt.byWin[w.id].sarima.wape)}).`; }).join(' ');
+    }
+    // The report's pooled model and ETS (REPORT_BASELINES) beat SARIMA only
+    // on 2024-H2, the window their settings were chosen on. The literal is
+    // used because TUNED_WINDOW is declared further down this component.
+    const t = bt.byWin['2024-H2'];
+    const below = t && t.sarima ? Object.values(REPORT_BASELINES).filter(r => r.wape['2024-H2'] < t.sarima.wape) : [];
+    if (below.length) {
+      lede += ` The report's ${below.map(r => `${r.name} (${f2(r.wape['2024-H2'])})`).join(' and ')} ${below.length > 1 ? 'were' : 'was'} also lower than SARIMA in Jul–Dec 2024, the window ${below.length > 1 ? 'their' : 'its'} settings were chosen on.`;
     }
   }
 
@@ -896,7 +922,7 @@ const WhySarima = () => {
       : cleanWinners.length === 1
         ? ` On the ${clean.length === 2 ? 'two' : clean.length} windows the configs were not tuned on (${clean.map(w => `${w.id}, ${w.label}`).join('; ')}), ${name(cleanWinners[0])} has the lowest WAPE${clean.length > 1 ? ' in both' : ''}.`
         : ` On the windows the configs were not tuned on: ${clean.map(w => `${w.id}, ${name(bt.bestByWindow[w.id])}`).join('; ')} has the lowest WAPE.`;
-    return <><b>† {tuned.id} ({tuned.label}) is not a clean holdout:</b> Prophet's Fourier order and SARIMA's airline order were chosen by inspecting it (configs/model.yaml), so read {name(tw)}'s lowest WAPE there with that in mind.{cleanTxt}</>;
+    return <><b>† {tuned.id} ({tuned.label}) is not a clean holdout:</b> Prophet's Fourier order and SARIMA's airline order were chosen by inspecting it (configs/model.yaml), so read {name(tw)}'s lowest WAPE of these four there with that in mind.{cleanTxt}</>;
   })() : null;
 
   return (
@@ -1718,7 +1744,7 @@ const BARTForecasts = () => {
                   color: fcModel===m.key ? 'var(--bg)' : 'var(--ink)',
                   cursor:'pointer', fontSize:13, fontWeight:500,
                 }}>
-                {m.short}{m.key===bestModelKey ? ' (best model)' : ''}
+                {m.short}{m.key===bestModelKey ? ' (lowest WAPE)' : ''}
               </button>
             ))}
           </div>
