@@ -550,7 +550,9 @@ class History:
     object never holds them. It keeps no path, so it cannot read more later.
 
     Each month is kept packed (see `_pack`), and `trips` unpacks only the rows asked for.
-    Results are the same as joining every month into one table, as this used to do.
+    For tables from `normalise`, results are the same as joining every month into one
+    table, as this used to do. Others can differ: `-0.0` riders come back as `0.0`, and
+    errors from adding up daily riders are raised by `until`.
     """
     cutoff: date
     last_full_day: date
@@ -597,8 +599,9 @@ class History:
             del trips
             # No rows, from the packed month: a file's own category lists can't come along.
             empty.append(_unpack(packed[-1], np.zeros(len(packed[-1]), dtype=bool)))
-            # Arrow keeps freed read buffers for reuse. Over 12 made-up months that came to
-            # about 100 MB more footprint, and it kept growing with each month.
+            # Arrow keeps freed read buffers for reuse. On 12 made-up months, releasing them
+            # lowered the peak footprint from 522 to 480 MB, and the footprint after `until`
+            # from 499 to 389-398 MB. No test checks this.
             pa.default_memory_pool().release_unused()
         # Joining the months used to give every column one type for all of them.
         joined = pd.concat(empty, ignore_index=True)
