@@ -131,3 +131,76 @@ def test_committed_json_is_consistent():
                 assert w["after"]["mean_width"] == pytest.approx(
                     v["chosen_k"] * w["before"]["mean_width"], abs=0.02)
                 assert w["after"]["within_75_85"] == (75.0 <= w["after"]["coverage_pct"] <= 85.0)
+
+
+# ── Station-cluster bootstrap ─────────────────────────────────────────────────
+
+def _panel(miss_by_station, months=6, window="2025-H2") -> pd.DataFrame:
+    """One row per station-month with forecast 100 and band [90, 110]. Station i's actual sits
+    miss_by_station[i] away from the forecast in every month, so a station is all in or all out."""
+    rows = []
+    for i, miss in enumerate(miss_by_station):
+        for m in range(months):
+            rows.append({"window": window, "station": f"s{i:02d}", "month": f"2025-{m + 1:02d}",
+                         "model": "SARIMA", "forecast": 100.0, "actual": 100.0 + miss,
+                         "lower": 90.0, "upper": 110.0})
+    return pd.DataFrame(rows)
+
+
+def test_same_seed_gives_the_same_draws_and_intervals():
+    a, b = bs.station_draws(50, seed=7), bs.station_draws(50, seed=7)
+    assert np.array_equal(a, b)
+    assert not np.array_equal(a, bs.station_draws(50, seed=8))
+    assert a.shape == (bs.N_RESAMPLES, 50) and a.min() >= 0 and a.max() < 50
+    rows = _panel([0.0] * 35 + [20.0] * 15)
+    stations = bs.station_list(rows)
+    assert (bs.coverage_interval(rows, 1.0, stations, a)
+            == bs.coverage_interval(rows, 1.0, stations, b))
+
+
+def test_interval_contains_the_point_estimate():
+    rows = _panel([0.0] * 40 + [20.0] * 10)            # 80% covered
+    stations = bs.station_list(rows)
+    low, high = bs.coverage_interval(rows, 1.0, stations, bs.station_draws(len(stations)))
+    assert low <= bs.band_stats(rows, 1.0)["coverage_pct"] <= high
+    assert low < 80.0 < high                           # a real spread, not a single point
+
+
+def test_resampling_keeps_a_station_s_months_together():
+    # Each station is all in or all out, so a resample of whole stations can only give a
+    # multiple of 1/50 = 2%. Resampling single months would give multiples of 1/300 instead.
+    rows = _panel([0.0] * 30 + [20.0] * 20)
+    stations = bs.station_list(rows)
+    hits, n = bs.covered_by_station(rows, bs.is_covered(rows, 1.0), stations)
+    assert hits.tolist() == [6.0] * 30 + [0.0] * 20 and n.tolist() == [6.0] * 50
+    cov = bs.resampled_coverage(hits, n, bs.station_draws(len(stations)))
+    assert np.allclose(cov / 2.0, np.round(cov / 2.0))
+
+
+def test_station_list_refuses_uneven_windows():
+    rows = _panel([0.0] * 5)
+    with pytest.raises(ValueError, match="stations or months"):
+        bs.station_list(rows.iloc[1:])                 # one station now has 5 months, not 6
+
+
+def test_committed_json_intervals_contain_their_point_estimates():
+    path = ROOT / "docs" / "band_scaling.json"
+    if not path.exists():
+        pytest.skip("docs/band_scaling.json not generated")
+    d = json.loads(path.read_text(encoding="utf-8"))
+    assert d["method"]["bootstrap"]["resamples"] == 2000
+    for variants in d["models"].values():
+        for v in variants.values():
+            entries = [v["closest_k_test"]] + [w[s] for w in v["by_window"] for s in ("before", "after")]
+            for e in entries:
+                low, high = e["coverage_95ci_pct"]
+                assert low <= e["coverage_pct"] <= high
+            for key in ("chosen_k", "closest_k"):
+                low, high = v[f"{key}_fit_coverage_95ci_pct"]
+                assert low <= v[f"{key}_fit_coverage_pct"] <= high
+    p = d["prophet_comparison"]
+    assert p["conformal_calibrated"]["coverage_pct"] == 74.0
+    assert p["simple_k_pooled_2024H2_2025H1"]["k"] == 1.77
+    assert p["simple_k_pooled_2024H2_2025H1"]["coverage_pct"] == 76.0
+    assert p["simple_k_2025H1_only"]["coverage_pct"] == 73.67
+    assert isinstance(d["reading_rule"], str) and "not as an 80% band" in d["reading_rule"]
