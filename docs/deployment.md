@@ -180,5 +180,9 @@ checks.
 - **Cloud Run** scales 0→N stateless replicas by request concurrency.
 - **Per-request SARIMA** is one small fit (about 48 monthly points). In a local
   container one forecast took 0.03–0.6 s; the `statsmodels` import (1–17 s
-  there) runs at startup, so it lands on the cold start. Neither has been
-  measured on Cloud Run. Nothing is cached between requests.
+  there) runs at startup, so it lands on the cold start. On Cloud Run, with
+  the service warm, five `POST /forecast` calls with the site's request body
+  took 0.141–0.334 s end to end from a laptop, median 0.19 s (2026-12-09; the
+  numbers and the refit-vs-precompute tradeoff are in
+  [ARCHITECTURE.md](ARCHITECTURE.md#design-tradeoff-refit-per-request-vs-precomputed-forecasts)).
+  A cold start was not measured. Nothing is cached between requests.
