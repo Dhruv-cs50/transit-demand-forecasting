@@ -13,15 +13,20 @@ holds the lock or won a race (spec section 9; bucket layout in `crowding.archive
    come from the newest upload (by creation time) that holds every day of it, by the
    source's own date column; a month no upload holds whole comes from the newest
    upload that holds any of it, so it is never written. `combine_and_write` builds the
-   months in a fresh temporary root on every run. Any failed file exits 1: uploads
-   can't be deleted by the job, so a bad one stops every run until a person removes it.
+   months in a fresh temporary root on every run. A stored file that no longer matches
+   its recorded sha256 exits 1 on every run. A file that fails a file check exits 1
+   until a valid upload is made after it; from then on it is skipped with an ERROR
+   line (`upload_skipped_invalid`), since uploads are never deleted.
 2. **Score** every loaded forecast whose month is now written, against actuals read
    from that month's file and reconstructed with the forecast's **own** saved network,
    labels with its own thresholds. The month's open last day is left out until it is
    complete. Live and backtest rows are split with `live_days(f, f.saved_at)` only.
-   A forecast whose score fails is logged and skipped; the run goes on, and exits 1.
+   A forecast whose own data or folder fails (ValueError, KeyError, SourceError) is
+   logged and skipped; the run goes on, and exits 1. Any other error ends the run.
 3. **Plan.** `L` is the latest written month. A month-ahead forecast for `L+2` is made
-   if `official()` finds none and the month hasn't ended; a refreshed forecast for the
+   if `official()` finds none and the month hasn't ended (if its official forecast
+   can't be identified, `L+2` is skipped with an ERROR line and the run exits 1 after
+   the rest); a refreshed forecast for the
    days of `L+1` that haven't begun, unless one with the same cutoff and inputs is
    saved. `--correct` makes one month-ahead correction of a month's official forecast
    instead, for its days that haven't begun, with the month's own cutoff. The schedule
@@ -33,24 +38,32 @@ holds the lock or won a race (spec section 9; bucket layout in `crowding.archive
 5. **Check the output:** all 50 stations once on every target day; finite riders that
    aren't negative, for stations and sections; riders kept through the split within
    PRESERVE (relative), and no riders lost or added while assigning them to sections
-   beyond `sections.TOLERANCE` (either sign: `abs(unassigned)`); each method's average daily total between 0.5
-   and 1.5 times that of the last 8 complete weeks; every table builds. Any failure
+   beyond `sections.TOLERANCE` (either sign: `abs(unassigned)`); each day's total, for
+   the method and the baseline, between 0.5 and 1.5 times the average of the same day
+   type (`contract.day_type`) over the last 8 complete weeks, failing closed if those
+   weeks have none of that type; every table builds. Any failure
    exits 1 before anything is saved. The largest station-day forecast against that
    station's past peak is logged.
 6. **Save** every forecast (create-only, manifest last).
-7. **Serve**, last: forecasts are loaded again and only `official()`'s choice for
-   `L+1` and `L+2` is served (or the correction, from its first day). If this run's
-   month-ahead forecast isn't the one chosen, the run exits 1. A month already in
-   `current.json` is left alone if it serves the official forecast or its
-   corrections. Then the scorecard is published if it changed.
+7. **Serve**, last: forecasts are loaded again and the scorecard is published if it
+   changed. Then corrections are served from their first day, and `official()`'s
+   choice for each of `L+1` and `L+2`, each month on its own: a month whose official
+   forecast can't be identified (`OfficialUnknown`), or whose served entry isn't its
+   official forecast or a correction of it, or for which this run's month-ahead
+   forecast isn't the one chosen, is skipped with an ERROR line (`month_not_served`)
+   and left as it is in `current.json`; the other month is still served, and the run
+   exits 1.
 
-A run that stops after step 2 because a month's official forecast is unknown
-(`OfficialUnknown`) still publishes the scorecard, which then shows it, and leaves
-`current.json` alone. Every other failure leaves `serving/` unchanged.
+Once step 2 has run, any later failure except a lost race (exit 3) still publishes the
+scorecard, so new scores, good or bad, are shown (ruling R70). `current.json` changes
+only in step 7, after every forecast is saved, and those are the run's last writes.
 
 **One run at a time:** the job creates `locks/job.json` (create-only) before it starts
-and deletes it at the end. If it exists, the run exits 3. A run that was killed leaves
-it behind: delete it by hand once no run is going. `--dry-run` takes no lock and writes
+and deletes it at the end. If it exists and is younger than LOCK_MAX_AGE (12 hours,
+twice the planned task timeout), the run exits 3. An older one was left by a run that
+was stopped: the run takes it over only if it is still the generation it read (exit 3
+if another run takes it first), logs an ERROR line (`lock_taken_over`), and goes on. A
+lock that can't be read exits 1. `--dry-run` takes no lock and writes
 nothing. `--check-late` only reads: from the 11th of a month (Pacific), it logs an
 ERROR and exits 1 if no upload holds every day of the previous month.
 
@@ -126,6 +139,7 @@ from machine_learning_files.cloud_store import PreconditionFailed, Store, open_s
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_RACE = 0, 1, 2, 3
 LOCK = "locks/job.json"
+LOCK_MAX_AGE = timedelta(hours=12)   # ruling R68: twice the planned task timeout
 DEFAULT_CONFIG = Path("configs/crowding.yaml")
 DEFAULT_METHOD = Path("configs/crowding_method.json")
 DEFAULT_NETWORK = Path("data/crowding/network.json")
@@ -145,6 +159,7 @@ log = logging.getLogger("crowding.job")
 _PACKAGE = Path(__file__).resolve().parent
 _ID_STAMP = re.compile(r"/([0-9]{8}T[0-9]{6}Z)-[0-9a-f]{8}/")
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
+_GIT_SHA = re.compile(r"[0-9a-f]{40}")
 # Their messages can hold paths, so they are logged by type only.
 _TYPE_ONLY = (ImportError, OSError, BrokenProcessPool)
 
@@ -272,7 +287,7 @@ def _lock(store: Store, now: datetime) -> Iterator[None]:
     try:
         info = store.write_bytes(LOCK, body, if_generation_match=0)
     except PreconditionFailed:
-        raise Race(f"another run holds {LOCK}; if no run is going, delete it by hand") from None
+        info = _take_over(store, body, now)
     try:
         yield
     finally:
@@ -280,6 +295,33 @@ def _lock(store: Store, now: datetime) -> Iterator[None]:
             store.delete(LOCK, if_generation_match=info.generation)
         except Exception as e:   # never hide the run's own result
             _note(logging.ERROR, event="lock_not_released", object=LOCK, error=_safe(e))
+
+
+def _take_over(store: Store, body: bytes, now: datetime):
+    """Take over a lock older than LOCK_MAX_AGE, left by a run that was killed (ruling
+    R68), only if it is still the generation read. Raises Race if another run holds it
+    or takes it over first."""
+    found = store.read_bytes(LOCK)
+    if found is None:
+        raise Race(f"another run held {LOCK} a moment ago")
+    content, generation = found
+    try:
+        created = datetime.strptime(json.loads(content)["created_at"], _STAMP).replace(
+            tzinfo=timezone.utc)
+    except (ValueError, KeyError, TypeError):
+        raise CheckFailed(f"{LOCK} can't be read; if no run is going, delete it by "
+                          "hand") from None
+    age = now - created
+    if age < LOCK_MAX_AGE:
+        raise Race(f"another run holds {LOCK}, made at {created:%Y-%m-%dT%H:%M:%SZ}")
+    try:
+        info = store.write_bytes(LOCK, body, if_generation_match=generation)
+    except PreconditionFailed:
+        raise Race(f"another run took over the old {LOCK} first") from None
+    _note(logging.ERROR, event="lock_taken_over", object=LOCK,
+          created_at=created.strftime(_STAMP), age_hours=round(age / timedelta(hours=1), 2),
+          message="a run that was stopped left its lock behind")
+    return info
 
 
 # --- 1. The files --------------------------------------------------------------------
@@ -308,31 +350,38 @@ def _source_column(cfg: dict) -> str:
 
 def _check_uploads(store: Store, cfg: dict, saved_at: SavedAt, today: date,
                    work: Path) -> list[_Upload]:
-    """Download, hash-check and normalise every upload. Raises CheckFailed."""
+    """Download, hash-check and normalise every upload. Raises CheckFailed.
+
+    A stored file that no longer matches its recorded sha256 always fails. One that
+    fails a file check blocks the run only until a valid upload is made after it; from
+    then on it is skipped with an ERROR line (ruling R72)."""
     column = _source_column(cfg)
-    found = []
+    found, invalid = [], []
     for i, record in enumerate(sorted(read_uploads(store), key=lambda r: r["object"])):
         local = work / "raw" / str(i) / record["filename"]
         store.download(record["object"], local)
         if _file_sha(local) != record["sha256"]:
             raise CheckFailed(f"{record['object']} doesn't match its recorded sha256")
+        created = saved_at(store, record["object"])
         try:
             trips = normalise(local, cfg, today)
         except SourceError as e:
-            message = str(e)
-        else:
-            message = None
-        if message is not None:
-            raise CheckFailed(f"{record['object']} failed a file check: {message}")
+            invalid.append((record["object"], created, str(e)))
+            local.unlink()
+            continue
         local.unlink()
         dates = frozenset(pd.DatetimeIndex(trips[column].unique()).date)
         rows = work / "rows" / f"{i}.parquet"
         rows.parent.mkdir(parents=True, exist_ok=True)
         trips.to_parquet(rows, index=False)
         del trips
-        found.append(_Upload(record["object"], record["sha256"],
-                             saved_at(store, record["object"]), rows, dates))
+        found.append(_Upload(record["object"], record["sha256"], created, rows, dates))
         _note(logging.INFO, event="file_checked", object=record["object"], days=len(dates))
+    for name, created, message in invalid:
+        if not any(u.created > created for u in found):
+            raise CheckFailed(f"{name} failed a file check: {message}")
+        _note(logging.ERROR, event="upload_skipped_invalid", object=name, error=message,
+              message="a valid upload was made after it, so it is skipped")
     return found
 
 
@@ -455,7 +504,9 @@ def _score(store: Store, f: SavedForecast, data: _Data, info: MonthInfo, cfg: di
 
 def _score_all(store: Store, loaded: list[SavedForecast], data: _Data, cfg: dict,
                now: datetime, work: Path, dry_run: bool) -> int:
-    """Score every forecast whose month is written. Returns how many failed."""
+    """Score every forecast whose month is written. Returns how many failed: a
+    forecast's own data or folder problem (ValueError, KeyError, SourceError) is logged
+    and skipped; anything else, such as MemoryError or a store error, ends the run."""
     failed = 0
     for f in loaded:
         info = data.months.get(f.manifest["month"])
@@ -475,7 +526,7 @@ def _score_all(store: Store, loaded: list[SavedForecast], data: _Data, cfg: dict
                 save_score(store, f, score)
         except PreconditionFailed:
             raise Race(f"another run saved {name} first") from None
-        except Exception as e:     # one forecast's score never stops the others
+        except (ValueError, KeyError, SourceError) as e:   # its own data or folder
             failed += 1
             _note(logging.ERROR, event="score_failed", forecast_id=f.forecast_id,
                   error=_safe(e))
@@ -500,6 +551,7 @@ class _Plan:
     targets: tuple[_Target, ...]
     serve: tuple[str, ...]          # months whose official forecast is served
     input_hashes: dict = field(default_factory=dict)
+    unknown: tuple[str, ...] = ()   # months whose official forecast can't be identified
 
 
 def _input_hashes(inputs: Inputs, data: _Data, cutoff: date) -> dict:
@@ -518,17 +570,24 @@ def _plan(loaded: list[SavedForecast], data: _Data, inputs: Inputs, now: datetim
     cutoff = month_days(latest)[-1]
     hashes = _input_hashes(inputs, data, cutoff)
     ahead, refresh = _add_months(latest, 2), _add_months(latest, 1)
-    targets = []
+    targets, unknown = [], []
     ended = day_started(month_days(ahead)[-1] + timedelta(days=1), now)
-    if not ended and official(loaded, ahead) is None:
-        targets.append(_Target("month_ahead", ahead, tuple(month_days(ahead))))
+    if not ended:
+        try:
+            chosen = official(loaded, ahead)
+        except OfficialUnknown as e:     # skip this month only (ruling R69)
+            unknown.append(ahead)
+            _note(logging.ERROR, event="official_unknown", month=ahead, error=_safe(e))
+        else:
+            if chosen is None:
+                targets.append(_Target("month_ahead", ahead, tuple(month_days(ahead))))
     remaining = tuple(d for d in month_days(refresh) if not day_started(d, now))
     done = any(f.manifest["kind"] == "forecast" and f.manifest["forecast_type"] == "refreshed"
                and f.manifest["month"] == refresh and f.manifest["cutoff"] == cutoff.isoformat()
                and f.manifest["input_hashes"] == hashes for f in loaded)
     if remaining and not done:
         targets.append(_Target("refreshed", refresh, remaining))
-    return _Plan(cutoff, tuple(targets), (refresh, ahead), hashes)
+    return _Plan(cutoff, tuple(targets), (refresh, ahead), hashes, tuple(unknown))
 
 
 def _plan_correction(loaded, data, inputs, now, correct, reason) -> _Plan:
@@ -577,9 +636,11 @@ def check_history_start(history, cfg: dict) -> None:
 # --- 4 and 5. Refit and check --------------------------------------------------------
 
 
-def _check_rows(rows: pd.DataFrame, days: tuple[date, ...], recent: float, what: str) -> None:
-    """All 50 stations once on every day, finite riders that aren't negative, and an
-    average daily total within TOTAL_RANGE of the recent weeks'."""
+def _check_rows(rows: pd.DataFrame, days: tuple[date, ...], recent: dict[str, float],
+                cfg: dict, what: str) -> None:
+    """All 50 stations once on every day, finite riders that aren't negative, and each
+    day's total within TOTAL_RANGE of the recent weeks' average for its own day type
+    (ruling R71). A day type the recent weeks don't have fails closed."""
     stamps = pd.DatetimeIndex(rows["service_date"])
     expected = pd.MultiIndex.from_product([pd.DatetimeIndex(list(days)), STATIONS])
     found = pd.MultiIndex.from_arrays([stamps.as_unit("ns"), pd.Index(rows["station"]).astype(str)])
@@ -590,11 +651,18 @@ def _check_rows(rows: pd.DataFrame, days: tuple[date, ...], recent: float, what:
     riders = rows["riders"].to_numpy(dtype="float64", na_value=np.nan)
     if not (np.isfinite(riders) & (riders >= 0)).all():
         raise CheckFailed(f"{what}: station riders must be finite and not negative")
-    ratio = math.fsum(riders) / len(days) / recent
+    totals = pd.Series(riders).groupby(stamps.date).sum()
     low, high = TOTAL_RANGE
-    if not low <= ratio <= high:
-        raise CheckFailed(f"{what}: the average daily total is {ratio:.3f} times that of the "
-                          f"last {TOTAL_WEEKS} complete weeks, outside {low} to {high}")
+    for day in days:
+        kind = day_type(day, cfg)
+        if kind not in recent:
+            raise CheckFailed(f"{what}: the last {TOTAL_WEEKS} complete weeks have no "
+                              f"{kind} days to check {day} against")
+        ratio = float(totals[day]) / recent[kind]
+        if not low <= ratio <= high:
+            raise CheckFailed(f"{what}: {day} ({kind}) totals {ratio:.3f} times the average "
+                              f"{kind} of the last {TOTAL_WEEKS} complete weeks, outside "
+                              f"{low} to {high}")
 
 
 def _check_sections(frame: pd.DataFrame, what: str) -> None:
@@ -603,13 +671,19 @@ def _check_sections(frame: pd.DataFrame, what: str) -> None:
         raise CheckFailed(f"{what}: section riders must be finite and not negative")
 
 
-def _recent_total(history: History) -> float:
+def _recent_totals(history: History, cfg: dict) -> dict[str, float]:
+    """The average daily total of each day type over the last TOTAL_WEEKS complete
+    weeks. A day type with no riders there is left out, so its days fail closed."""
     days = history.complete_weeks(TOTAL_WEEKS)
     rows = _on(history.station_days(), days)
-    total = math.fsum(rows["riders"].to_numpy(dtype="float64")) / len(days)
-    if not total > 0:
-        raise CheckFailed(f"the last {TOTAL_WEEKS} complete weeks have no riders")
-    return total
+    by_day = rows.groupby(pd.DatetimeIndex(rows["service_date"]).date)["riders"].sum()
+    totals = {}
+    for kind in sorted({day_type(d, cfg) for d in days}):
+        same = [d for d in days if day_type(d, cfg) == kind]
+        mean = math.fsum(float(by_day.get(d, 0.0)) for d in same) / len(same)
+        if mean > 0:
+            totals[kind] = mean
+    return totals
 
 
 def _report_largest(t: _Target, rows: pd.DataFrame, peaks: pd.Series) -> None:
@@ -666,15 +740,15 @@ def _build(history: History, plan: _Plan, inputs: Inputs, network: Network, deps
         method_rows = base_rows
     # The thresholds come from the same History as the forecast.
     cuts = table_module.thresholds(history, network, cfg)
-    recent = _recent_total(history)
+    recent = _recent_totals(history, cfg)
     peaks = history.station_days().groupby("station")["riders"].max()
     bundles = []
     for t in plan.targets:
         what = f"{t.forecast_type} {t.month}"
         rows, b_rows = _on(method_rows, t.days), _on(base_rows, t.days)
         b_sections = _on(base_sections, t.days)
-        _check_rows(rows, t.days, recent, f"{what} ({method['method']})")
-        _check_rows(b_rows, t.days, recent, f"{what} (baseline)")
+        _check_rows(rows, t.days, recent, cfg, f"{what} ({method['method']})")
+        _check_rows(b_rows, t.days, recent, cfg, f"{what} (baseline)")
         if stations_method:
             trips = section_methods.split(rows, shares, cfg)
             total = math.fsum(rows["riders"].to_numpy(dtype="float64"))
@@ -787,9 +861,13 @@ def _publish_scorecard(store: Store, loaded: list[SavedForecast]) -> None:
     _note(logging.INFO, event="scorecard_updated")
 
 
-def _serve(store: Store, plan: _Plan, bundles: list[ForecastBundle], deps: Deps) -> None:
+def _serve(store: Store, plan: _Plan, bundles: list[ForecastBundle], deps: Deps) -> list[str]:
+    """Publish the scorecard, then serve: corrections, then each month on its own
+    (ruling R69). Returns the months that couldn't be served, each logged at ERROR;
+    `current.json` is left alone for them. The serving writes come last."""
     loaded = load_forecasts(store, deps.saved_at)
     now = deps.now()
+    _publish_scorecard(store, loaded)
     for bundle in bundles:
         m = bundle.manifest
         if m["corrects"] is not None:
@@ -805,9 +883,14 @@ def _serve(store: Store, plan: _Plan, bundles: list[ForecastBundle], deps: Deps)
                 raise CheckFailed(f"correction {fid} can't be served: {e}") from None
     ours = {b.manifest["month"]: b.manifest["forecast_id"] for b in bundles
             if b.manifest["forecast_type"] == "month_ahead" and b.manifest["corrects"] is None}
+    skipped = []
     for month in plan.serve:
-        _serve_official(store, loaded, month, ours.get(month), now)
-    _publish_scorecard(store, loaded)
+        try:
+            _serve_official(store, loaded, month, ours.get(month), now)
+        except (OfficialUnknown, CheckFailed) as e:
+            skipped.append(month)
+            _note(logging.ERROR, event="month_not_served", month=month, error=_safe(e))
+    return skipped
 
 
 # --- The run ---------------------------------------------------------------------------
@@ -837,11 +920,30 @@ def _run(store: Store, inputs: Inputs, deps: Deps, now: datetime, work: Path, *,
         _note(logging.INFO, event="nothing_to_do", reason="no complete month in the files")
         return EXIT_FAILED if failed else EXIT_OK
     try:
-        plan = _plan(loaded, data, inputs, now, correct, reason)
-    except OfficialUnknown as e:      # stop for a person; the scorecard shows it
+        return _after_scoring(store, inputs, deps, now, work, data, loaded, failed,
+                              dry_run=dry_run, correct=correct, reason=reason)
+    except (Race, PreconditionFailed):
+        raise
+    except Exception as e:
+        # Ruling R70: once scoring has run, its scores are published even if a later
+        # step fails (except a lost race). current.json is left alone.
         if not dry_run:
-            _publish_scorecard(store, loaded)
-        raise CheckFailed(str(e)) from None
+            try:
+                _publish_scorecard(store, load_forecasts(store, deps.saved_at))
+            except Exception as card_error:      # the run's own error is the one to report
+                _note(logging.ERROR, event="scorecard_not_published",
+                      error=_safe(card_error))
+        if isinstance(e, OfficialUnknown):
+            raise CheckFailed(str(e)) from None
+        raise
+
+
+def _after_scoring(store: Store, inputs: Inputs, deps: Deps, now: datetime, work: Path,
+                   data: _Data, loaded: list[SavedForecast], failed: int, *, dry_run: bool,
+                   correct: str | None, reason: str | None) -> int:
+    """Steps 3 to 7."""
+    cfg = inputs.cfg
+    plan = _plan(loaded, data, inputs, now, correct, reason)
     bundles: list[ForecastBundle] = []
     if plan.targets:
         _check_schedule(json.loads(inputs.network), plan.targets, now)
@@ -856,16 +958,12 @@ def _run(store: Store, inputs: Inputs, deps: Deps, now: datetime, work: Path, *,
               forecast_type=m["forecast_type"], month=m["month"], cutoff=m["cutoff"],
               days=len(m["target_dates"]), corrects=m["corrects"])
     if dry_run:
-        return EXIT_FAILED if failed else EXIT_OK
+        return EXIT_FAILED if failed or plan.unknown else EXIT_OK
     _save(store, bundles)
-    try:
-        _serve(store, plan, bundles, deps)
-    except OfficialUnknown as e:
-        _publish_scorecard(store, load_forecasts(store, deps.saved_at))
-        raise CheckFailed(str(e)) from None
+    skipped = _serve(store, plan, bundles, deps)
     _note(logging.INFO, event="job_done", saved=[b.manifest["forecast_id"] for b in bundles],
-          scores_failed=failed)
-    return EXIT_FAILED if failed else EXIT_OK
+          scores_failed=failed, months_not_served=skipped)
+    return EXIT_FAILED if failed or plan.unknown or skipped else EXIT_OK
 
 
 def run(store: Store, inputs: Inputs, deps: Deps, *, dry_run: bool = False,
@@ -976,8 +1074,10 @@ def local_saved_at(store: Store, name: str) -> datetime:
 def _code_commit(dry_run: bool) -> str:
     """GIT_SHA in the job image; otherwise this checkout's commit, which must be clean
     unless nothing is written."""
-    commit = os.environ.get("GIT_SHA", "").strip()
+    commit = os.environ.get("GIT_SHA", "")
     if commit:
+        if not _GIT_SHA.fullmatch(commit):
+            raise CheckFailed("GIT_SHA must be a full commit: 40 lowercase hex characters")
         return commit
     identity = run_identity(_PACKAGE)
     if identity["dirty"] and not dry_run:

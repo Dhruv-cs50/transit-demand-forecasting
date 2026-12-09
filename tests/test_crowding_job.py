@@ -34,9 +34,9 @@ from crowding.archive import (
     load_forecasts,
     official,
 )
-from crowding.contract import load_config, month_days
+from crowding.contract import is_sunday_service, load_config, month_days
 from crowding.stations import STATIONS, StationForecast, baseline_stations
-from crowding.upload import upload_file
+from crowding.upload import read_uploads, upload_file
 from machine_learning_files.cloud_store import LocalStorage
 
 PT = ZoneInfo("America/Los_Angeles")
@@ -114,8 +114,17 @@ FILES = {   # calendar dates first..last, and a month whose riders are revised
 }
 
 
+@functools.cache
+def sunday_service_days():
+    """The config's Sunday-service holidays, which ride like Sundays."""
+    cfg = config()
+    return frozenset(d for d in days_between(date(2026, 7, 1), date(2027, 12, 31))
+                     if is_sunday_service(d, cfg))
+
+
 def riders(service_day, i, j, hour, revised):
-    weekly = {5: 0.6, 6: 0.4}.get(service_day.weekday(), 1.0)
+    sunday = service_day.weekday() == 6 or service_day in sunday_service_days()
+    weekly = 0.4 if sunday else {5: 0.6}.get(service_day.weekday(), 1.0)
     level = (20 + 5 * i) * weekly * (1.5 if hour == 8 else 1.0)
     bump = 3 if revised == f"{service_day:%Y-%m}" else 0
     return int(level) + (service_day.toordinal() * 7 + i * 3 + j * 5 + hour) % 4 + 1 + bump
@@ -256,6 +265,17 @@ class Harness:
     def snapshot(self, prefix=""):
         return {o.name: (self.inner.read_bytes(o.name), o.generation)
                 for o in self.inner.list(prefix)}
+
+
+def nothing_saved_but_the_scorecard(h, before):
+    """Since ruling R70, a run that fails after scoring still publishes the scorecard.
+    Everything else is as it was, and the scorecard is exactly the one built from the
+    bucket."""
+    after = h.snapshot()
+    card = after.pop(SCORECARD, None)
+    if card is not None and card != before.get(SCORECARD):
+        assert json.loads(card[0][0]) == build_scorecard(h.inner, forecasts=h.loaded())
+    return after == {k: v for k, v in before.items() if k != SCORECARD}
 
 
 def served_ids(current_bytes):
@@ -551,7 +571,7 @@ def test_a_schedule_that_isnt_known_in_time_or_doesnt_cover_the_days_exits_1(
     caplog.set_level(logging.INFO)
     net = network_bytes(**changes)
     assert fresh.run(at(2026, 12, 8), net=net) == 1
-    assert fresh.snapshot() == before
+    assert nothing_saved_but_the_scorecard(fresh, before)
     assert not [e for e in fresh.events if e[0] == "fit"]     # refused before fitting
     [error] = [line for line in json_lines(caplog) if line.get("event") == "job_failed"]
     assert "ask the user" in error["error"]
@@ -589,7 +609,7 @@ def test_output_checks_fail_closed(fresh, name, hook):
     fresh.fit_hook = hook
     before = fresh.snapshot()
     assert fresh.run(at(2026, 12, 8)) == 1, name
-    assert fresh.snapshot() == before
+    assert nothing_saved_but_the_scorecard(fresh, before)
 
 
 def test_riders_lost_while_splitting_fail_the_run(fresh, monkeypatch):
@@ -603,7 +623,7 @@ def test_riders_lost_while_splitting_fail_the_run(fresh, monkeypatch):
     monkeypatch.setattr(sections_module, "split", lossy)
     before = fresh.snapshot()
     assert fresh.run(at(2026, 12, 8)) == 1
-    assert fresh.snapshot() == before
+    assert nothing_saved_but_the_scorecard(fresh, before)
 
 
 def test_unassigned_riders_fail_the_run(fresh, monkeypatch):
@@ -618,7 +638,7 @@ def test_unassigned_riders_fail_the_run(fresh, monkeypatch):
     monkeypatch.setattr(sections_module, "reconstruct", leaky)
     before = fresh.snapshot()
     assert fresh.run(at(2026, 12, 8)) == 1
-    assert calls and fresh.snapshot() == before
+    assert calls and nothing_saved_but_the_scorecard(fresh, before)
 
 
 def raised_inside_crowding(error):
@@ -638,7 +658,7 @@ def test_a_broken_install_or_pool_fails_the_whole_run(fresh, error, caplog):
     before = fresh.snapshot()
     caplog.set_level(logging.DEBUG)
     assert fresh.run(at(2026, 12, 8)) == 1
-    assert fresh.snapshot() == before
+    assert nothing_saved_but_the_scorecard(fresh, before)
     [line] = [line for line in json_lines(caplog) if line.get("event") == "job_failed"]
     assert type(error).__name__ in line["error"]
     assert "secret" not in caplog.text and "Traceback" not in caplog.text
@@ -961,3 +981,397 @@ def test_the_baseline_method_is_used_when_it_shipped(fresh):
         "method_sections.parquet", "baseline_sections.parquet")}
     assert files["method_stations.parquet"] == files["baseline_stations.parquet"]
     assert files["method_sections.parquet"] == files["baseline_sections.parquet"]
+
+
+# --- Review fixes (task 8b review, rulings R68-R73) -----------------------------------
+
+
+def lock_body(when):
+    stamp = when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (json.dumps({"created_at": stamp}) + "\n").encode()
+
+
+def test_a_stale_lock_is_taken_over_with_an_error_line(fresh, caplog):
+    """A killed run leaves its lock behind. Once it is older than LOCK_MAX_AGE, the next
+    run takes it over (R68), says so at ERROR, and releases it at the end."""
+    fresh.inner.write_bytes(job.LOCK, lock_body(at(2026, 12, 8) - job.LOCK_MAX_AGE
+                                                - timedelta(minutes=1)),
+                            if_generation_match=0)
+    caplog.set_level(logging.INFO)
+    assert fresh.run(at(2026, 12, 8)) == 0
+    assert official(fresh.loaded(), "2027-01") is not None
+    assert fresh.inner.read_bytes(job.LOCK) is None
+    [line] = [line for line in json_lines(caplog) if line.get("event") == "lock_taken_over"]
+    assert [r.levelname for r in caplog.records
+            if r.name == "crowding.job" and "lock_taken_over" in r.getMessage()] == ["ERROR"]
+    assert line["object"] == job.LOCK and line["age_hours"] > 12
+
+
+def test_a_lock_younger_than_the_limit_still_exits_3(fresh):
+    fresh.inner.write_bytes(job.LOCK, lock_body(at(2026, 12, 8) - job.LOCK_MAX_AGE
+                                                + timedelta(minutes=1)),
+                            if_generation_match=0)
+    before = fresh.snapshot()
+    assert fresh.run(at(2026, 12, 8)) == 3
+    assert fresh.snapshot() == before
+
+
+def test_losing_the_race_to_take_over_a_stale_lock_exits_3(fresh):
+    """Two runs find the same stale lock; the other one replaces it first."""
+    fresh.inner.write_bytes(job.LOCK, lock_body(at(2026, 1, 1)), if_generation_match=0)
+    theirs = lock_body(at(2026, 12, 8))
+    tries = []
+
+    def other_run_first(h, name):
+        if name == job.LOCK:
+            tries.append(name)
+            if len(tries) == 2:          # our takeover: the other run has just won
+                h.inner.write_bytes(job.LOCK, theirs, if_generation_match=None)
+
+    fresh.write_hook = other_run_first
+    assert fresh.run(at(2026, 12, 8)) == 3
+    assert fresh.inner.read_bytes(job.LOCK)[0] == theirs       # theirs, left alone
+    assert fresh.current() is None and not fresh.loaded()
+
+
+def test_a_lock_that_cant_be_read_exits_1(fresh):
+    fresh.inner.write_bytes(job.LOCK, b"not json", if_generation_match=0)
+    before = fresh.snapshot()
+    assert fresh.run(at(2026, 12, 8)) == 1
+    assert fresh.snapshot() == before
+
+
+def test_a_damaged_official_forecast_for_one_month_doesnt_stop_the_next(tmp_path, caplog):
+    """January's official folder is damaged after it is served. February's month-ahead
+    forecast is still saved and served; January is skipped with an ERROR line and the run
+    exits 1 (R69)."""
+    h = Harness(tmp_path)
+    assert h.run(at(2026, 12, 8), upload=["2026_aug_nov"]) == 0
+    january = official(h.loaded(), "2027-01")
+    h.inner.write_bytes(forecast_folder(january.manifest) + "thresholds.json", b"{}",
+                        if_generation_match=None)
+    caplog.set_level(logging.INFO)
+    assert h.run(at(2027, 1, 8), upload=["2026_12"]) == 1
+    february = official(h.loaded(), "2027-02")
+    assert february is not None
+    assert served_ids(h.current()) == [january.forecast_id, february.forecast_id]
+    skipped = [line for line in json_lines(caplog) if line.get("event") == "month_not_served"]
+    assert [line["month"] for line in skipped] == ["2027-01"]
+    assert h.run(at(2027, 1, 9)) == 1                    # still asks for a person
+    assert served_ids(h.current()) == [january.forecast_id, february.forecast_id]
+
+
+def test_serving_is_the_last_write_of_a_run(after_base):
+    after_base.events = []
+    assert after_base.run(at(2027, 1, 8), upload=["2026_12"]) == 0
+    writes = [e[1] for e in after_base.events if e[0] == "write"]
+    assert writes[-1] == CURRENT and SCORECARD in writes
+    assert writes.index(SCORECARD) < writes.index(CURRENT)
+
+
+def test_a_new_score_is_on_the_scorecard_when_the_refit_fails(after_base):
+    """December is scored, then the refit fails an output check. The run exits 1 and
+    leaves current.json alone, but the score is published (R70)."""
+    good = after_base.current()
+    after_base.fit_hook = lambda rows: rows.assign(riders=rows["riders"] * 9)
+    assert after_base.run(at(2027, 1, 8), upload=["2026_12"]) == 1
+    assert after_base.current() == good
+    saved = after_base.inner.list("scores/")
+    assert saved
+    card = json.loads(after_base.inner.read_bytes(SCORECARD)[0])
+    assert card == build_scorecard(after_base.inner, forecasts=after_base.loaded())
+    shown = [s for entries in card["months"].values() for e in entries for s in e["scores"]]
+    assert len(shown) == len(saved)
+    [december] = [e for e in card["months"]["2026-12"] if e["forecast_type"] == "refreshed"]
+    assert december["scores"] and december["waiting_for_data"] is False
+
+
+def test_a_failed_dry_run_writes_no_scorecard(after_base):
+    after_base.fit_hook = lambda rows: rows.assign(riders=rows["riders"] * 9)
+    after_base.upload("2026_12", at(2027, 1, 8, 9))
+    before = after_base.snapshot()
+    assert after_base.run(at(2027, 1, 8), dry_run=True) == 1
+    assert after_base.snapshot() == before
+
+
+@pytest.fixture
+def quiet_sundays(monkeypatch):
+    """Sundays at a quarter of a weekday, as on real BART, rather than 0.4."""
+    def sunday_quarter(service_day, i, j, hour, revised):
+        sunday = service_day.weekday() == 6 or service_day in sunday_service_days()
+        weekly = 0.25 if sunday else {5: 0.6}.get(service_day.weekday(), 1.0)
+        level = (20 + 5 * i) * weekly * (1.5 if hour == 8 else 1.0)
+        return int(level) + 1
+
+    raw_bytes.cache_clear()
+    monkeypatch.setitem(globals(), "riders", sunday_quarter)
+    yield
+    raw_bytes.cache_clear()
+
+
+def test_a_sunday_only_refresh_passes_the_daily_total_check(tmp_path, quiet_sundays):
+    """Run on January 30 with December's file: the refresh holds only Sunday the 31st.
+    Each day is compared with its own day type, so it passes, and February's month-ahead
+    forecast is saved (R71)."""
+    h = Harness(tmp_path)
+    assert h.run(at(2027, 1, 30), upload=["2026_aug_nov", "2026_12"]) == 0
+    [refresh] = h.forecasts(forecast_type="refreshed", month="2027-01")
+    assert refresh.manifest["target_dates"] == ["2027-01-31"]
+    assert official(h.loaded(), "2027-02") is not None
+
+
+def test_one_day_far_below_its_own_day_type_fails(fresh, caplog):
+    """A single weekday at 0.4 times the riders: the month's average barely moves, but
+    the day fails its own day type's check."""
+    def one_low_day(rows):
+        low = pd.DatetimeIndex(rows["service_date"]) == pd.Timestamp("2027-01-12")
+        return rows.assign(riders=np.where(low, rows["riders"] * 0.4, rows["riders"]))
+
+    fresh.fit_hook = one_low_day
+    before = fresh.snapshot()
+    caplog.set_level(logging.INFO)
+    assert fresh.run(at(2026, 12, 8)) == 1
+    assert nothing_saved_but_the_scorecard(fresh, before)
+    [line] = [line for line in json_lines(caplog) if line.get("event") == "job_failed"]
+    assert "2027-01-12" in line["error"] and "weekday" in line["error"]
+
+
+def test_a_day_type_missing_from_the_recent_weeks_fails_closed():
+    days = (date(2027, 1, 9),)                         # a Saturday
+    rows = pd.DataFrame({"service_date": pd.to_datetime([days[0]] * len(STATIONS)),
+                         "station": list(STATIONS), "riders": 1.0})
+    with pytest.raises(job.CheckFailed, match="saturday"):
+        job._check_rows(rows, days, {"weekday": 50.0, "sunday_holiday": 20.0}, config(),
+                        "test")
+
+
+def test_the_baseline_daily_total_is_checked_too(fresh, monkeypatch, caplog):
+    """Only the job's baseline is doubled; the method (the harness fit) is not."""
+    real = baseline_stations
+
+    def doubled(history, days, n, cfg):
+        rows = real(history, days, n, cfg)
+        return rows.assign(riders=rows["riders"] * 2)
+
+    monkeypatch.setattr("crowding.stations.baseline_stations", doubled)
+    before = fresh.snapshot()
+    caplog.set_level(logging.INFO)
+    assert fresh.run(at(2026, 12, 8)) == 1
+    assert nothing_saved_but_the_scorecard(fresh, before)
+    [line] = [line for line in json_lines(caplog) if line.get("event") == "job_failed"]
+    assert "(baseline)" in line["error"]
+
+
+def test_negative_section_riders_fail_the_run(fresh, monkeypatch, caplog):
+    real = sections_module.reconstruct
+
+    def negative(trips, network, cfg):
+        result = real(trips, network, cfg)
+        found = result.sections.copy()
+        found.loc[found.index[0], "riders"] = -1.0
+        return type(result)(found, result.same_station, result.clamped, result.unassigned)
+
+    monkeypatch.setattr(sections_module, "reconstruct", negative)
+    before = fresh.snapshot()
+    caplog.set_level(logging.INFO)
+    assert fresh.run(at(2026, 12, 8)) == 1
+    assert nothing_saved_but_the_scorecard(fresh, before)
+    [line] = [line for line in json_lines(caplog) if line.get("event") == "job_failed"]
+    assert "(stations): section riders" in line["error"]
+
+
+def test_a_bad_upload_is_skipped_once_a_good_one_is_made_after_it(after_base, caplog):
+    """R72: the cut-off file blocks runs until December is uploaded again; then it is
+    skipped with an ERROR line and the run goes on."""
+    good = after_base.current()
+    assert after_base.run(at(2027, 1, 8), upload=["cut_off"]) == 1
+    assert after_base.current() == good
+    [bad] = [r for r in read_uploads(after_base.inner) if r["filename"] == "cut_off.csv"]
+    caplog.set_level(logging.INFO)
+    assert after_base.run(at(2027, 1, 9), upload=["2026_12"]) == 0
+    skipped = [line for line in json_lines(caplog)
+               if line.get("event") == "upload_skipped_invalid"]
+    assert [line["object"] for line in skipped] == [bad["object"]]
+    assert [r.levelname for r in caplog.records if r.name == "crowding.job"
+            and "upload_skipped_invalid" in r.getMessage()] == ["ERROR"]
+    assert official(after_base.loaded(), "2027-02") is not None
+
+
+def test_a_bad_upload_made_after_the_good_ones_still_blocks(after_base):
+    after_base.upload("2026_12", at(2027, 1, 8, 8))
+    assert after_base.run(at(2027, 1, 8), upload=["cut_off"]) == 1
+    assert official(after_base.loaded(), "2027-02") is None
+
+
+def test_a_stored_file_that_no_longer_matches_its_sha256_always_fails(fresh, caplog):
+    """I5: the stored bytes changed. A later good upload doesn't make it go away."""
+    [record] = read_uploads(fresh.inner)
+    fresh.inner.write_bytes(record["object"], raw_bytes("2026_aug_oct"),
+                            if_generation_match=None)
+    caplog.set_level(logging.INFO)
+    assert fresh.run(at(2026, 12, 8)) == 1
+    assert fresh.current() is None and not fresh.loaded()
+    assert fresh.run(at(2026, 12, 9), upload=["2026_11"]) == 1
+    errors = [line for line in json_lines(caplog) if line.get("event") == "job_failed"]
+    assert len(errors) == 2
+    assert all(record["object"] in e["error"] and "sha256" in e["error"] for e in errors)
+
+
+def test_the_newest_upload_is_chosen_by_creation_time_not_by_name(tmp_path):
+    """I4: of two files holding all of January, the one whose object name sorts first
+    is uploaded later, so it wins."""
+    h = Harness(tmp_path)
+    h.upload("2026_aug_nov", at(2027, 4, 8, 6))
+    h.upload("2026_12", at(2027, 4, 8, 6))
+    # Object names start with the file's sha256, so put the later name first.
+    first, last = sorted(["2027_v1", "2027_v2_january_revised"],
+                         key=lambda n: sha(raw_bytes(n)), reverse=True)
+    h.upload(first, at(2027, 4, 8, 7))
+    h.upload(last, at(2027, 4, 8, 8))
+    objects = {r["filename"]: r["object"] for r in read_uploads(h.inner)}
+    assert objects[f"{last}.csv"] < objects[f"{first}.csv"]
+    assert h.run(at(2027, 4, 8)) == 0
+    [made] = h.forecasts(forecast_type="month_ahead", month="2027-05")
+    months = made.manifest["input_hashes"]["months"]
+    assert months["2027-01"]["raw_sha256"] == sha(raw_bytes(last))
+
+
+@pytest.mark.parametrize("error", [MemoryError(), ConnectionError("the store went away")])
+def test_a_memory_or_store_error_while_scoring_stops_the_run(after_base, monkeypatch,
+                                                             error, caplog):
+    """M2: only a forecast's own data or folder problems are skipped; anything else ends
+    the run before the memory-heavy refit."""
+    def broken(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(job, "_score", broken)
+    good = after_base.current()
+    caplog.set_level(logging.INFO)
+    assert after_base.run(at(2027, 1, 8), upload=["2026_12"]) == 1
+    assert not [e for e in after_base.events if e[0] == "fit"]
+    assert not [line for line in json_lines(caplog) if line.get("event") == "score_failed"]
+    assert after_base.current() == good
+
+
+def test_no_month_ahead_forecast_is_made_for_a_month_that_has_ended(tmp_path):
+    """Data through October, run on January 8: December, L+2, has ended."""
+    h = Harness(tmp_path)
+    assert h.run(at(2027, 1, 8), upload=["2026_aug_oct"]) == 0
+    assert not h.forecasts(month="2026-12")
+    assert not [e for e in h.events if e[0] == "fit"]
+
+
+def test_another_run_saving_the_same_forecast_first_exits_3(fresh, monkeypatch):
+    real = job.save_forecast
+
+    def saved_twice(store, bundle):
+        real(store, bundle)
+        raise job.PreconditionFailed("another run saved it first")
+
+    monkeypatch.setattr(job, "save_forecast", saved_twice)
+    assert fresh.run(at(2026, 12, 8)) == 3
+    assert fresh.current() is None
+
+
+def test_a_correction_with_no_day_left_says_so(after_base, caplog):
+    january = official(after_base.loaded(), "2027-01")
+    before = after_base.snapshot()
+    caplog.set_level(logging.INFO)
+    assert after_base.run(at(2027, 2, 1), correct=january.forecast_id, reason="late") == 1
+    assert after_base.snapshot() == before
+    [line] = [line for line in json_lines(caplog) if line.get("event") == "job_failed"]
+    assert "every day of 2027-01 has begun" in line["error"]
+
+
+def test_a_correction_whose_cutoff_month_isnt_in_the_files_says_so(after_base, monkeypatch,
+                                                                   caplog):
+    january = official(after_base.loaded(), "2027-01")
+    monkeypatch.setattr(job, "cutoff_for", lambda month: date(2026, 12, 31))
+    before = after_base.snapshot()
+    caplog.set_level(logging.INFO)
+    assert after_base.run(at(2026, 12, 10), correct=january.forecast_id, reason="x") == 1
+    assert after_base.snapshot() == before
+    [line] = [line for line in json_lines(caplog) if line.get("event") == "job_failed"]
+    assert "2026-12, isn't in the files" in line["error"]
+
+
+# --- The command line's own wiring (M5) ------------------------------------------------
+
+
+def test_code_commit_takes_a_full_git_sha_from_the_image(monkeypatch):
+    monkeypatch.setenv("GIT_SHA", "0123456789abcdef" * 2 + "01234567")
+    monkeypatch.setattr(job, "run_identity", lambda path: pytest.fail("not the checkout"))
+    assert job._code_commit(dry_run=False) == "0123456789abcdef" * 2 + "01234567"
+
+
+@pytest.mark.parametrize("value", ["abc123", "A" * 40, "g" * 40, "a" * 41, "a" * 39 + "\n1"])
+def test_code_commit_refuses_a_git_sha_that_isnt_40_lowercase_hex(monkeypatch, value):
+    monkeypatch.setenv("GIT_SHA", value)
+    with pytest.raises(job.CheckFailed, match="GIT_SHA"):
+        job._code_commit(dry_run=True)
+
+
+def test_code_commit_without_git_sha_refuses_a_dirty_checkout_unless_dry(monkeypatch):
+    monkeypatch.delenv("GIT_SHA", raising=False)
+    monkeypatch.setattr(job, "run_identity",
+                        lambda path: {"code_commit": "d" * 40, "dirty": True})
+    with pytest.raises(job.CheckFailed, match="dirty"):
+        job._code_commit(dry_run=False)
+    assert job._code_commit(dry_run=True) == "d" * 40
+    monkeypatch.setattr(job, "run_identity",
+                        lambda path: {"code_commit": "e" * 40, "dirty": False})
+    assert job._code_commit(dry_run=False) == "e" * 40
+
+
+def args_for(**changes):
+    return job._parser().parse_args(["--bucket", "file:///x", *changes.pop("extra", [])])
+
+
+def test_default_deps_for_a_local_bucket(monkeypatch, tmp_path):
+    monkeypatch.setenv("GIT_SHA", "f" * 40)
+    store = LocalStorage(tmp_path)
+    deps = job._default_deps(f"file://{tmp_path}", store, args_for(extra=["--workers", "2"]))
+    assert deps.saved_at is job.local_saved_at
+    assert deps.code_commit == "f" * 40 and deps.workers == 2
+    assert deps.fit is job.station_methods.forecast_stations
+    now = deps.now()
+    assert now.tzinfo is not None and abs(now - datetime.now(UTC)) < timedelta(minutes=1)
+
+
+def test_default_deps_for_a_gcs_bucket(monkeypatch, tmp_path):
+    monkeypatch.setenv("GIT_SHA", "f" * 40)
+    asked = []
+    monkeypatch.setattr(job, "gcs_saved_at", lambda name: asked.append(name) or "saved")
+    deps = job._default_deps("gs://my-bucket/", LocalStorage(tmp_path), args_for())
+    assert asked == ["my-bucket"] and deps.saved_at == "saved"
+
+
+def test_default_deps_for_the_late_check_needs_no_commit(monkeypatch, tmp_path):
+    monkeypatch.setenv("GIT_SHA", "not a sha")
+    deps = job._default_deps(f"file://{tmp_path}", LocalStorage(tmp_path),
+                             args_for(extra=["--check-late"]))
+    assert deps.code_commit == ""
+
+
+def test_local_saved_at_is_the_exact_objects_time(tmp_path):
+    store = LocalStorage(tmp_path)
+    store.write_bytes("raw/a.csv", b"1", if_generation_match=0)
+    store.write_bytes("raw/a.csv.bak", b"2", if_generation_match=0)
+    [obj] = [o for o in store.list("raw/") if o.name == "raw/a.csv"]
+    assert job.local_saved_at(store, "raw/a.csv") == obj.updated
+    with pytest.raises(FileNotFoundError):
+        job.local_saved_at(store, "raw/a")
+
+
+def test_a_dry_run_with_an_unknown_official_forecast_exits_1(after_base, caplog):
+    """L+2's official folder is damaged: a dry run skips that month with an ERROR line,
+    still checks the rest, and exits 1 (R69)."""
+    january = official(after_base.loaded(), "2027-01")
+    after_base.inner.write_bytes(forecast_folder(january.manifest) + "thresholds.json",
+                                 b"{}", if_generation_match=None)
+    before = after_base.snapshot()
+    caplog.set_level(logging.INFO)
+    assert after_base.run(at(2026, 12, 11), dry_run=True) == 1
+    assert after_base.snapshot() == before
+    unknown = [line for line in json_lines(caplog) if line.get("event") == "official_unknown"]
+    assert [line["month"] for line in unknown] == ["2027-01"]
