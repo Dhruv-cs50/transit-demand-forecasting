@@ -241,5 +241,25 @@ serve the raw band under a calibrated label. See
 | --- | --- |
 | App Engine Standard | Auto-scales instances; scales to zero when idle |
 | Cloud Run | Scales 0→N replicas per request concurrency; stateless |
-| Per-request SARIMA | One small fit per `/forecast`: 0.03–0.6 s in a local container on a heavily loaded laptop; the `statsmodels` import (1–17 s there) runs at startup. Not measured on Cloud Run. No forecast cache |
+| Per-request SARIMA | One small fit per `/forecast`: 0.03–0.6 s in a local container on a heavily loaded laptop; the `statsmodels` import (1–17 s there) runs at startup. On Cloud Run, a whole warm `/forecast` round trip took 0.14–0.33 s (see the tradeoff below). No forecast cache |
 | Cloud Run Job | A daily trigger starts one execution. The pointer is written with a generation precondition, so a second publisher that loses the race exits 3 instead of overwriting. A run whose inputs are unchanged is a no-op that exits 0 |
+
+### Design tradeoff: refit per request vs precomputed forecasts
+
+The API fits SARIMA again on every `/forecast` call instead of serving forecasts computed in
+advance. The benefit is consistency without a batch job: each answer comes from whatever store
+the API holds at that moment (the cloud store it re-reads every 10 minutes, or the baked copy),
+so a new BART month reaches the forecasts as soon as the ingest job publishes it, and no
+second job has to recompute and upload forecasts that could fall out of step with the store.
+The cost is latency and CPU on every request, and the statsmodels import on each cold start.
+Precomputed forecasts (one file of 50 stations × 6 months, rebuilt after each publish) would
+answer faster, since the server would only read a file.
+
+Measured on 2026-12-09 at 11:05 UTC from a laptop with `curl -w '%{time_total}'`: five
+sequential `POST /forecast` calls with the body the site's "Fetch Live from API" button sends
+(`{"station_id": "EM", "horizon_hours": 6}`) took 0.334, 0.239, 0.167, 0.186 and 0.141 s
+(median 0.19 s). Three `GET /health` calls, which fit nothing, took 0.096–0.148 s. These are
+end-to-end times (network, TLS and server together). Compared with `/health`, the refit adds
+about 0.05–0.2 s (median about 0.08 s) when the service is warm. The service was already warm: the first call was the slowest
+but nowhere near a cold start, so no cold start was observed. A cold start adds the container
+start and the statsmodels import; the site allows 45 s for it.
