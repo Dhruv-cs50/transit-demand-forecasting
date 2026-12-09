@@ -39,8 +39,9 @@ Verified on 2026-12-08 (20:50 PST; 2026-12-09 04:50 UTC), from a laptop with no 
 
 Verified on 2026-10-28:
 
-- The API runs image `transit-api:a156811` (the tag is a pre-rewrite commit id, now `fc9457a`, see docs/commit-id-map.tsv) (deployed by digest
-  `sha256:2d23c42f…`) and serves the cloud store published by run
+- The API ran image `transit-api:a156811` (deployed by digest `sha256:2d23c42f…`; the tag is a
+  pre-rewrite commit id, now `fc9457a`, see [commit-id-map.tsv](commit-id-map.tsv)) and served the
+  cloud store published by run
   `20261028T084556Z-5e1329` (store sha256 `f19f6051…`, last month 2025-12).
 - `scripts/smoke_cloud.sh` against the live system passed 7 of 7 checks,
   including 50 live `/forecast` calls at `as_of=2025-06-30` that score 3.21%
@@ -48,7 +49,7 @@ Verified on 2026-10-28:
 - The ingest job's first execution fetched Jan–Sep 2026 weather and Sharks data,
   rebuilt the store, passed all 10 gate checks and published in 1m04s. Two later
   runs logged `unchanged` and exited 0.
-- Both website hosts serve `main`; all six `website/data/*.json` files are
+- Both website hosts served `main`; all six `website/data/*.json` files were
   byte-identical to the repository.
 
 Before 2026-10-28 the live API was a May 2026 image that answered `/forecast`
