@@ -120,11 +120,23 @@ def run_zero_shot_forecast(
     context_df  — historical ridership + past covariates
     future_df   — future-known covariates (weather forecast, events)
     """
-    # Covariate columns available in the feature store
+    # Covariate columns offered to the model if the feature store has them.
+    #
+    # In practice Chronos never uses them. The model is Chronos-1
+    # (chronos-t5-small), loaded as a ChronosPipeline, and with
+    # chronos-forecasting 2.3.2 the first predict_df call below always raises
+    # TypeError: `future_df` is passed on to ChronosPipeline.predict(), which
+    # has no such argument. That happens before any sampling, so the fallback
+    # call (ridership only) gives the forecast, whatever this list holds.
+    # A Chronos-2 model_id would read covariates, so revisit this then.
+    #
+    # hour_of_day and hours_to_event were removed from this list: they are
+    # leftovers from the hourly version of the project and mean nothing for
+    # monthly rows. Removing them changed no forecast, for the reason above.
     past_covariate_cols = [
         "temp_f", "precip_mm", "is_raining", "windspeed_mph",
-        "is_game_day", "is_sharks_game", "hours_to_event",
-        "hour_of_day", "day_of_week", "is_weekend", "is_holiday",
+        "is_game_day", "is_sharks_game",
+        "day_of_week", "is_weekend", "is_holiday",
         "is_am_peak", "is_pm_peak",
     ]
 
