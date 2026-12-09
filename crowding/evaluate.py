@@ -51,6 +51,8 @@ _CELL = ["service_date", "section", "service_hour"]
 _STATION_DAY = ["service_date", "station"]
 _OD = ["month", "day_type", "origin", "destination", "service_hour"]
 _MONTH_COLUMNS = ["month", "abs_err_model", "abs_err_baseline", "actual"]
+# The code that `code_identity` checks.
+_CODE = ("crowding", "configs/crowding.yaml")
 
 
 # --- Reading inputs ----------------------------------------------------------
@@ -380,24 +382,31 @@ def _top_level(folder: Path) -> Path:
 
 def require_committed(path: Path) -> None:
     """Raise RuntimeError unless `path` is committed, unchanged, in its own repository."""
-    path = Path(path)
-    if path.is_symlink():
-        raise RuntimeError(f"{path} is a symlink; give the file itself")
+    if ".." in Path(path).parts:   # abspath would remove it without following links
+        raise RuntimeError(f"{path} goes up through ..; give the file's own path")
+    path = Path(os.path.abspath(path))
     if not path.is_file():
         raise RuntimeError(f"{path} does not exist")
-    path = path.resolve()
     top = _top_level(path.parent)
-    try:
-        name = path.relative_to(top).as_posix()
-    except ValueError as e:   # for example, a different letter case on macOS
-        raise RuntimeError(f"{path} is not under {top} as git spells it") from e
+    # No part of the path from the repository's top level down may be a symlink, or the
+    # file could belong to another repository. Links above it, like /tmp, are fine.
+    inside = [path]
+    for folder in path.parents:
+        if folder.resolve() == top:
+            break
+        inside.append(folder)
+    else:
+        raise RuntimeError(f"{path} does not reach {top} without a symlink")
+    if any(part.is_symlink() for part in inside):
+        raise RuntimeError(f"{path} goes through a symlink inside {top}")
+    name = path.relative_to(folder).as_posix()
     if _git(top, "ls-files", "--error-unmatch", "--", name).returncode != 0:
         raise RuntimeError(f"{path} is not tracked by git")
     if _git(top, "diff", "--quiet", "HEAD", "--", name).returncode != 0:
         raise RuntimeError(f"{path} differs from the last commit")
     # `diff` trusts the index, which can be told to skip a file. Compare the bytes too.
     committed = _git(top, "rev-parse", "--verify", "--quiet", f"HEAD:{name}")
-    current = _git(top, "hash-object", "--", name)
+    current = _git(top, "hash-object", "--no-filters", "--", name)
     if (committed.returncode != 0 or current.returncode != 0
             or committed.stdout.strip() != current.stdout.strip()):
         raise RuntimeError(f"{path} differs from the last commit")
@@ -410,10 +419,34 @@ def code_identity(repo: Path) -> dict:
     head = _git(top, "rev-parse", "--verify", "HEAD")
     if head.returncode != 0:
         raise RuntimeError(f"{top} has no commit: {head.stderr.strip()}")
-    diff = _git(top, "diff", "--quiet", "HEAD", "--", "crowding", "configs/crowding.yaml")
+    diff = _git(top, "diff", "--quiet", "HEAD", "--", *_CODE)
     if diff.returncode not in (0, 1):
         raise RuntimeError(f"git diff failed in {top}: {diff.stderr.strip()}")
-    return {"commit": head.stdout.strip(), "dirty": diff.returncode == 1}
+    return {"commit": head.stdout.strip(),
+            "dirty": diff.returncode == 1 or _hidden_changes(top)}
+
+
+def _hidden_changes(top: Path) -> bool:
+    """Whether any file HEAD has under _CODE is missing or has other bytes on disk.
+
+    `diff` trusts the index, which --skip-worktree or --assume-unchanged can tell to
+    ignore a file, so this reads the files themselves.
+    """
+    listed = _git(top, "ls-tree", "-r", "-z", "HEAD", "--", *_CODE)
+    if listed.returncode != 0:
+        raise RuntimeError(f"git ls-tree failed in {top}: {listed.stderr.strip()}")
+    committed = {}
+    for entry in filter(None, listed.stdout.split("\0")):
+        info, name = entry.split("\t", 1)
+        committed[name] = info.split()[2]
+    if not committed:
+        return False
+    if not all((top / name).is_file() for name in committed):
+        return True
+    current = _git(top, "hash-object", "--no-filters", "--", *committed)
+    if current.returncode != 0:
+        raise RuntimeError(f"git hash-object failed in {top}: {current.stderr.strip()}")
+    return current.stdout.split() != list(committed.values())
 
 
 # --- Periods and days ----------------------------------------------------------

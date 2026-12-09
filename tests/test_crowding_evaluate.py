@@ -599,6 +599,17 @@ def test_require_committed_is_not_fooled_by_a_hidden_change(repo):
         require_committed(report)
 
 
+def test_guards_compare_raw_bytes_not_filtered_ones(repo):
+    # With autocrlf, git's filters turn CRLF back into LF, so git sees no change.
+    git(repo, "config", "core.autocrlf", "true")
+    for name in ("evaluation/outputs/selection.json", "crowding/model.py"):
+        (repo / name).write_bytes((repo / name).read_bytes().replace(b"\n", b"\r\n"))
+    assert git(repo, "diff", "HEAD", "--name-only") == ""
+    with pytest.raises(RuntimeError):
+        require_committed(repo / "evaluation/outputs/selection.json")
+    assert code_identity(repo)["dirty"] is True
+
+
 def test_require_committed_uses_the_repository_that_holds_the_file(
         repo, tmp_path, monkeypatch):
     other = make_repo(tmp_path / "other", {"notes.txt": "x\n"})
@@ -636,6 +647,34 @@ def test_require_committed_refuses_a_symlink(repo):
         require_committed(link)
 
 
+def test_require_committed_refuses_a_symlinked_folder_inside_the_repository(repo, tmp_path):
+    # Repository `a` commits evaluation/outputs as a link into repository `b`, where a
+    # file of that name is committed. `a` has no record of the report.
+    b = make_repo(tmp_path / "b", {"reports/selection.json": "{}\n"})
+    a = make_repo(tmp_path / "a", {"notes.txt": "x\n"})
+    (a / "evaluation").mkdir()
+    (a / "evaluation/outputs").symlink_to(b / "reports")
+    git(a, "add", "evaluation/outputs")
+    git(a, "commit", "-q", "-m", "link")
+    with pytest.raises(RuntimeError):
+        require_committed(a / "evaluation/outputs/selection.json")
+    # A linked folder within the same repository is refused too.
+    (repo / "evaluation/alias").symlink_to("outputs")
+    git(repo, "add", "evaluation/alias")
+    git(repo, "commit", "-q", "-m", "alias")
+    with pytest.raises(RuntimeError):
+        require_committed(repo / "evaluation/alias/selection.json")
+    # So is a path that goes up through `..`, which abspath would tidy away.
+    with pytest.raises(RuntimeError):
+        require_committed(repo / "evaluation/alias/../outputs/selection.json")
+
+
+def test_require_committed_allows_a_symlink_above_the_repository(repo, tmp_path):
+    # Like macOS /tmp -> /private/tmp: the link is outside the repository.
+    (tmp_path / "alias").symlink_to(repo)
+    require_committed(tmp_path / "alias/evaluation/outputs/selection.json")
+
+
 def test_code_identity_reports_dirty_crowding_code(repo, tmp_path):
     head = git(repo, "rev-parse", "HEAD")
     assert code_identity(repo) == {"commit": head, "dirty": False}
@@ -653,6 +692,26 @@ def test_code_identity_reports_dirty_crowding_code(repo, tmp_path):
     git(repo, "add", "crowding/model.py")                     # staged still counts
     assert code_identity(repo) == {"commit": head, "dirty": True}
     assert code_identity(repo / "crowding") == {"commit": head, "dirty": True}
+    git(repo, "reset", "-q", "--hard")
+    assert code_identity(repo) == {"commit": head, "dirty": False}
+
+    # Changes hidden from the index still count, and so does a deleted file.
+    hidden = [("--skip-worktree", "crowding/model.py", "x = 3\n"),
+              ("--assume-unchanged", "crowding/model.py", "x = 4\n"),
+              ("--skip-worktree", "configs/crowding.yaml", "a: 3\n"),
+              ("--assume-unchanged", "configs/crowding.yaml", "a: 4\n"),
+              ("--skip-worktree", "crowding/model.py", None)]
+    for flag, name, text in hidden:
+        git(repo, "update-index", flag, name)
+        if text is None:
+            (repo / name).unlink()
+        else:
+            (repo / name).write_text(text)
+        assert git(repo, "diff", "HEAD", "--name-only") == ""   # git itself sees nothing
+        assert code_identity(repo) == {"commit": head, "dirty": True}, (flag, name, text)
+        git(repo, "update-index", "--no-" + flag[2:], name)
+        git(repo, "checkout", "-q", "--", name)
+        assert code_identity(repo) == {"commit": head, "dirty": False}
 
     with pytest.raises(RuntimeError):
         code_identity(tmp_path / "not-a-repo")
