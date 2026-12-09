@@ -78,7 +78,7 @@ The fallback count: `grep -c "Falling back to univariate" <benchmark log>` → 5
 | 19 | :626-628 Resources | "Repo · MIT license"; "Chronos-1 fine-tuning" | No LICENSE file; fine-tuning never run (README "AutoETS" note) | Drop "MIT license"; list what the repo runs |
 | 20 | :631 Resources | Open-Meteo "used for weather covariates — hourly granularity" | Monthly aggregates, 2019–2023, unused by ranked models | Say so |
 | 21 | :100, :514, :626-627 | "Project report (PDF)", "Section 6 of the project report", "Report · 38 pages", "Slides · 22 slides" — all `href="#"` | Template text (f9b8585 (now `5bacf7b`, see docs/commit-id-map.tsv)); no report or slides in the repo | Removed (user). The pull quote stays with citation "project takeaway" (user's choice) |
-| 22 | :606-610 About | "Previously: data intern at a Bay Area mobility startup; TA for CS 122; two summers building inference pipelines on AWS" | Template text (f9b8585 (now `5bacf7b`, see docs/commit-id-map.tsv)) | Removed (student confirmed it is not true) |
+| 22 | :606-610 About | A "Previously:" biography line | Template text (f9b8585 (now `5bacf7b`, see docs/commit-id-map.tsv)) | Removed (student confirmed it is not true) |
 | 22a | :160 Method 02 tool tag | "scikit-learn" | No tracked Python file imports `sklearn` (`git grep`) | Tag removed |
 | 22b | :629 Resources notebook card | "COVID recovery patterns, and the case for temporal splits" | The notebook has summary stats, seasonality, missing-data, correlation plots; no temporal-split discussion; its saved plots are the superseded ones in 18 | Describe its contents; say the plots are due to be regenerated |
 | 22c | :289 Results interval caption | "zero-shot forecast · Jan–Jun 2024" | — | Fixed by #139 |
