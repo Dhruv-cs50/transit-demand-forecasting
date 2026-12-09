@@ -16,6 +16,16 @@ A forecast ID (ruling R6) is unique across the whole bucket, because its scores 
 filed under the ID alone. A folder without `manifest.json`, or failing any check, is
 never loaded, so it is never scored or served. A retry uses a new ID.
 
+Fail closed (ruling R65): `load_forecasts` returns the folders it skipped as well, and
+`official` raises `OfficialUnknown` for a month whose `forecasts/month_ahead/<month>/`
+holds a folder that has `manifest.json` but fails a check, since that folder may be the
+official one. A folder with no `manifest.json` is a save that never finished (the
+manifest is written last) and blocks nothing.
+
+Anything read back from the bucket is parsed defensively: a malformed object is skipped
+(and logged as one JSON line, without its contents) or listed as unreadable, and never
+stops a whole call.
+
 **Manifest** (`MANIFEST_KEYS`, all required):
 
 - `version` 1; `forecast_id`, which must equal `table.forecast_id` of `table.json`;
@@ -35,7 +45,7 @@ never loaded, so it is never scored or served. A retry uses a new ID.
 
 `manifest.sha256` holds `"<sha256 of manifest.json>  manifest.json\\n"`.
 
-**Score** (`save_score` input; `SCORE_KEYS`, all required):
+**Score** (`save_score(store, forecast, score)` input; `SCORE_KEYS`, all required):
 
     {"forecast_id": ID, "month": "YYYY-MM",
      "data": {"raw_sha256", "content_sha256", "body_sha256", "last_day_complete"},
@@ -47,17 +57,20 @@ never loaded, so it is never scored or served. A retry uses a new ID.
 
 `data` is the month's `source.MonthInfo` and the raw upload's sha256. `days` must be
 the forecast's target days, less the month's last day while it is open
-(`last_day_complete` false). `live` and `backtest` split `days` between them, with no
-day in both; a backtest forecast has no `live` row. `metrics` is any JSON object of
-finite numbers, never combined across the two rows. The saved score adds `version`,
-`status`, `left_out` (target days not scored) and `forecast` (kind, forecast_type,
-corrects, reason, created_at, from the manifest).
+(`last_day_complete` false). `live` holds exactly the scored days that hadn't begun
+(03:00 Pacific) when the forecast was saved, `live_days(forecast, forecast.saved_at)`,
+and `backtest` the rest; an empty row is null, so a backtest forecast has no `live`
+row (ruling R64). `metrics` is a JSON object whose values are finite numbers (not
+true/false) or objects of the same, at most `METRIC_DEPTH` levels deep; never combined
+across the two rows. The saved score adds `version`, `status`, `left_out` (target days
+not scored) and `forecast` (`FORECAST_INFO`, from the manifest).
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import logging
+import math
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
@@ -83,6 +96,9 @@ GTFS_KEYS = ("feed_sha256", "published_on", "valid_from", "valid_to")
 SCORE_KEYS = ("forecast_id", "month", "data", "network_sha256", "scored_at", "days",
               "live", "backtest")
 DATA_KEYS = ("raw_sha256", "content_sha256", "body_sha256", "last_day_complete")
+FORECAST_INFO = ("kind", "forecast_type", "method", "cutoff", "corrects", "reason",
+                 "created_at")
+METRIC_DEPTH = 4
 STATUSES = ("original", "completed", "revised")
 CURRENT = "serving/current.json"
 SCORECARD = "serving/scorecard.json"
@@ -104,6 +120,26 @@ _ENTRY_KEYS = ("object", "sha256", "first_date", "last_date")
 def _note(level: int, **fields) -> None:
     """One JSON object per line. Callers never pass file contents."""
     log.log(level, json.dumps(fields, sort_keys=True))
+
+
+def _checked(check: Callable, *args):
+    """Run a pure check or parse. Any failure, whatever its type, becomes ValueError,
+    so malformed input can't escape as TypeError, RecursionError and the like.
+    MemoryError still propagates. Never wrap store calls in this: an I/O error must
+    not look like a bad object."""
+    try:
+        return check(*args)
+    except MemoryError:
+        raise
+    except ValueError:
+        raise
+    except Exception as e:
+        raise ValueError(f"malformed input ({type(e).__name__})") from None
+
+
+def _detail(error: ValueError) -> str:
+    """A log-safe description: our own message, or only the type of anything else."""
+    return str(error)[:200] if type(error) is ValueError else type(error).__name__
 
 
 def _sha(data: bytes) -> str:
@@ -194,7 +230,9 @@ def day_started(day: date, at: datetime) -> bool:
     included. `at` must carry a time zone."""
     if not isinstance(at, datetime) or at.tzinfo is None or at.utcoffset() is None:
         raise ValueError("the time must carry a time zone")
-    return at >= datetime.combine(day, time(SERVICE_DAY_START_HOUR), tzinfo=PT)
+    start = datetime.combine(day, time(SERVICE_DAY_START_HOUR), tzinfo=PT)
+    # Compare instants: two datetimes with the same tzinfo would compare wall times.
+    return at.astimezone(timezone.utc) >= start.astimezone(timezone.utc)
 
 
 # --- Forecasts ----------------------------------------------------------------------
@@ -211,6 +249,31 @@ class SavedForecast:
     forecast_id: str
     manifest: dict
     saved_at: datetime     # the latest creation time among its objects
+
+
+@dataclass(frozen=True)
+class SkippedFolder:
+    """A folder (or stray object) that `load_forecasts` passed over. `complete` is true
+    when it is a folder holding `manifest.json`, so it may have been loadable once."""
+    folder: str
+    reason: str
+    complete: bool
+    detail: str = ""
+
+
+class LoadedForecasts(list):
+    """`load_forecasts`' result: a list of SavedForecast, plus `skipped`, a tuple of
+    SkippedFolder. Filtering or slicing gives a plain list without `skipped`; pass the
+    object itself to `official` and `build_scorecard`."""
+
+    def __init__(self, forecasts=(), skipped=()) -> None:
+        super().__init__(forecasts)
+        self.skipped: tuple[SkippedFolder, ...] = tuple(skipped)
+
+
+class OfficialUnknown(ValueError):
+    """The month's official forecast can't be told: a complete month-ahead folder for
+    it fails a check. Stop for a human; never pick another."""
 
 
 def forecast_folder(manifest: dict) -> str:
@@ -320,15 +383,33 @@ def _check_bundle(bundle: ForecastBundle) -> None:
     read_cuts(cuts, table["sections"])
 
 
-def _folder_ids(store: Store) -> dict[str, list[str]]:
-    """Each forecast ID in the bucket and the folders it appears in."""
-    found: dict[str, set[str]] = {}
+def _list_folders(store: Store) -> tuple[dict[str, list[str]], list[str]]:
+    """Every forecast folder (`.../<id>/`) with its object names, and every stray
+    object under `forecasts/` or `backtests/` that isn't inside a folder."""
+    folders: dict[str, list[str]] = {}
+    stray: list[str] = []
     for prefix, depth in (("forecasts/", 4), ("backtests/", 3)):
         for obj in store.list(prefix):
             parts = obj.name.split("/")
             if len(parts) > depth:
-                found.setdefault(parts[depth - 1], set()).add("/".join(parts[:depth]) + "/")
-    return {fid: sorted(folders) for fid, folders in found.items()}
+                folders.setdefault("/".join(parts[:depth]) + "/", []).append(obj.name)
+            else:
+                stray.append(obj.name)
+    return folders, stray
+
+
+def _ids(folders) -> dict[str, list[str]]:
+    """Each forecast ID and the real folders it appears in."""
+    found: dict[str, list[str]] = {}
+    for folder in sorted(folders):
+        found.setdefault(folder.split("/")[-2], []).append(folder)
+    return found
+
+
+def _folder_ids(store: Store) -> dict[str, list[str]]:
+    """Each forecast ID in the bucket and the folders it appears in. Stray objects
+    that aren't inside a folder don't count."""
+    return _ids(_list_folders(store)[0])
 
 
 def _manifest_sha_line(manifest_bytes: bytes) -> bytes:
@@ -343,13 +424,15 @@ def save_forecast(store: Store, forecast: ForecastBundle) -> str:
     the bucket, even by a partial folder; this is checked right after the manifest,
     before the files. Raises ValueError, writing nothing, if any check fails.
     """
+    if not isinstance(forecast, ForecastBundle):
+        raise ValueError("save_forecast takes a ForecastBundle")
     m = forecast.manifest
-    _check_manifest(m)
+    _checked(_check_manifest, m)
     fid = m["forecast_id"]
     ids = _folder_ids(store)
     if fid in ids:   # before the file checks: an ID in use is refused whatever the files
         raise PreconditionFailed(f"forecast {fid} already exists in {ids[fid][0]}")
-    _check_bundle(forecast)
+    _checked(_check_bundle, forecast)
     if m["corrects"] is not None:
         target = f"forecasts/month_ahead/{m['month']}/{m['corrects']}/"
         if ids.get(m["corrects"]) != [target] or store.read_bytes(target + MANIFEST) is None:
@@ -374,69 +457,75 @@ class _Skip(Exception):
 def _load_folder(store: Store, folder: str, names: list[str]) -> dict:
     """Read and check one folder. Returns the manifest, or raises _Skip."""
     inside = {name[len(folder):] for name in names}
-    if MANIFEST not in inside or MANIFEST_SHA not in inside:
-        raise _Skip("incomplete")
+    if MANIFEST not in inside:
+        raise _Skip("incomplete")        # the manifest is written last: a save that stopped
     expected = set(FORECAST_FILES) | {MANIFEST, MANIFEST_SHA}
     if inside - expected:
         raise _Skip("unexpected_files")
     if inside != expected:
-        raise _Skip("incomplete")
+        raise _Skip("missing_files")
     contents = {}
-    for name in expected:
+    for name in sorted(expected):        # store I/O stays outside the checks below
         found = store.read_bytes(folder + name)
         if found is None:
-            raise _Skip("incomplete")
+            raise _Skip("missing_files")
         contents[name] = found[0]
     if contents[MANIFEST_SHA] != _manifest_sha_line(contents[MANIFEST]):
         raise _Skip("manifest_hash")
     try:
-        manifest = json.loads(contents[MANIFEST])
-        _check_manifest(manifest)
+        manifest = _checked(json.loads, contents[MANIFEST])
+        _checked(_check_manifest, manifest)
     except ValueError as e:
-        raise _Skip("bad_manifest", str(e)[:200]) from None
+        raise _Skip("bad_manifest", _detail(e)) from None
     if forecast_folder(manifest) != folder:
         raise _Skip("wrong_folder")
     if any(_sha(contents[name]) != manifest["files"][name] for name in FORECAST_FILES):
         raise _Skip("file_hash")
     try:
-        _check_bundle(ForecastBundle(manifest, {n: contents[n] for n in FORECAST_FILES}))
+        _checked(_check_bundle,
+                 ForecastBundle(manifest, {n: contents[n] for n in FORECAST_FILES}))
     except ValueError as e:
-        raise _Skip("invalid", str(e)[:200]) from None
+        raise _Skip("invalid", _detail(e)) from None
     return manifest
 
 
-def load_forecasts(store: Store, saved_at: SavedAt) -> list[SavedForecast]:
-    """Every complete, valid saved forecast and backtest, by save time then ID.
+def load_forecasts(store: Store, saved_at: SavedAt) -> LoadedForecasts:
+    """Every complete, valid saved forecast and backtest, by save time then ID, as a
+    LoadedForecasts: a list, with the folders passed over in `.skipped`.
 
-    A folder is skipped, and logged as one JSON line, if it has no manifest, any object
-    it shouldn't have, a failed hash or check, or an ID that another folder also uses.
-    `saved_at` is the latest creation time among the folder's objects.
+    A folder is skipped, and logged as one JSON line, if it has no manifest
+    (`incomplete`), any object it shouldn't have, a missing file, a failed hash or
+    check, or an ID that another folder also uses. An object under `forecasts/` or
+    `backtests/` that isn't inside a folder is skipped as `stray_object` and doesn't
+    count towards any ID. `saved_at` is the latest creation time among the folder's
+    objects. Store errors propagate; malformed contents never do.
     """
-    folders: dict[str, list[str]] = {}
-    for prefix, depth in (("forecasts/", 4), ("backtests/", 3)):
-        for obj in store.list(prefix):
-            parts = obj.name.split("/")
-            folder = "/".join(parts[:depth]) + "/" if len(parts) > depth else obj.name
-            folders.setdefault(folder, []).append(obj.name)
-    ids: dict[str, list[str]] = {}
-    for folder in folders:
-        ids.setdefault(folder.rstrip("/").rsplit("/", 1)[-1], []).append(folder)
+    folders, stray = _list_folders(store)
+    ids = _ids(folders)
+    skipped: list[SkippedFolder] = []
+
+    def skip(folder: str, reason: str, complete: bool, detail: str = "") -> None:
+        fields = {"detail": detail} if detail else {}
+        _note(logging.WARNING, event="forecast_skipped", folder=folder, reason=reason,
+              **fields)
+        skipped.append(SkippedFolder(folder, reason, complete, detail))
+
+    for name in sorted(stray):
+        skip(name, "stray_object", False)
     found = []
     for folder, names in sorted(folders.items()):
+        complete = folder + MANIFEST in names
         try:
-            if not folder.endswith("/"):
-                raise _Skip("unexpected_files")
-            if len(ids[folder.rstrip("/").rsplit("/", 1)[-1]]) > 1:
+            if len(ids[folder.split("/")[-2]]) > 1:
                 raise _Skip("duplicate_id")
             manifest = _load_folder(store, folder, names)
-        except _Skip as skip:
-            fields = {"detail": skip.detail} if skip.detail else {}
-            _note(logging.WARNING, event="forecast_skipped", folder=folder,
-                  reason=skip.reason, **fields)
+        except _Skip as e:
+            skip(folder, e.reason, complete, e.detail)
             continue
         when = max(saved_at(store, name) for name in names)
         found.append(SavedForecast(manifest["forecast_id"], manifest, when))
-    return sorted(found, key=lambda f: (f.saved_at, f.forecast_id))
+    return LoadedForecasts(sorted(found, key=lambda f: (f.saved_at, f.forecast_id)),
+                           skipped)
 
 
 def read_file(store: Store, forecast: SavedForecast, name: str) -> bytes:
@@ -465,8 +554,20 @@ def live_days(f: SavedForecast, saved_at: datetime) -> list[date]:
 def official(forecasts: list[SavedForecast], month: str) -> SavedForecast | None:
     """The first-saved month-ahead forecast (kind forecast) for `month` that covers
     every day of it and isn't a correction. Later saves, corrections and backtests
-    never replace it."""
+    never replace it.
+
+    Raises OfficialUnknown (a ValueError) if `forecasts.skipped` (from
+    `load_forecasts`) holds a complete folder under `forecasts/month_ahead/<month>/`:
+    that folder could be the official one, so no other may be chosen (ruling R65).
+    Pass `load_forecasts`' result itself; a plain list carries no skipped folders.
+    """
     whole = [d.isoformat() for d in month_days(month)]
+    prefix = f"forecasts/month_ahead/{month}/"
+    blocked = sorted(s.folder for s in getattr(forecasts, "skipped", ())
+                     if s.complete and s.folder.startswith(prefix))
+    if blocked:
+        raise OfficialUnknown(f"the official forecast for {month} is unknown: "
+                              f"{blocked[0]} has a manifest but fails a check")
     candidates = [f for f in forecasts
                   if f.manifest["kind"] == "forecast"
                   and f.manifest["forecast_type"] == "month_ahead"
@@ -479,24 +580,41 @@ def official(forecasts: list[SavedForecast], month: str) -> SavedForecast | None
 # --- Scores -------------------------------------------------------------------------
 
 
-def _find_manifest(store: Store, fid: str) -> dict:
-    """The checked manifest of saved forecast `fid`. Raises ValueError if there isn't
-    exactly one complete folder for it."""
-    folders = _folder_ids(store).get(fid, [])
-    if len(folders) != 1:
-        raise ValueError(f"no single saved forecast {fid}")
-    folder = folders[0]
-    manifest_found = store.read_bytes(folder + MANIFEST)
-    sha_found = store.read_bytes(folder + MANIFEST_SHA)
-    if manifest_found is None or sha_found is None:
-        raise ValueError(f"forecast {fid} is incomplete")
-    if sha_found[0] != _manifest_sha_line(manifest_found[0]):
-        raise ValueError(f"the manifest of {fid} doesn't match its hash")
-    manifest = json.loads(manifest_found[0])
-    _check_manifest(manifest)
-    if forecast_folder(manifest) != folder:
-        raise ValueError(f"forecast {fid} is in the wrong folder")
-    return manifest
+def _verify_saved(store: Store, forecast: SavedForecast) -> None:
+    """Re-run every check `load_forecasts` runs on the forecast's folder, and require
+    the saved manifest to be the one given. Raises ValueError."""
+    if not isinstance(forecast, SavedForecast):
+        raise ValueError("save_score takes a SavedForecast from load_forecasts")
+    manifest = forecast.manifest
+    _checked(_check_manifest, manifest)
+    fid = forecast.forecast_id
+    if manifest["forecast_id"] != fid:
+        raise ValueError("the forecast's ID isn't its manifest's")
+    folder = forecast_folder(manifest)
+    if _folder_ids(store).get(fid) != [folder]:
+        raise ValueError(f"forecast {fid} isn't saved in exactly one folder, {folder}")
+    names = [obj.name for obj in store.list(folder)]
+    try:
+        saved = _load_folder(store, folder, names)
+    except _Skip as e:
+        raise ValueError(f"forecast {fid} fails its folder check: {e.reason}") from None
+    if saved != manifest:
+        raise ValueError(f"forecast {fid} isn't the one saved in {folder}")
+
+
+def _check_metrics(value: object, name: str, depth: int = 1) -> None:
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} must be an object")
+    if depth > METRIC_DEPTH:
+        raise ValueError(f"{name} may nest at most {METRIC_DEPTH} levels")
+    for key, item in value.items():
+        if not isinstance(key, str) or not key:
+            raise ValueError(f"{name} keys must be text")
+        if isinstance(item, dict):
+            _check_metrics(item, name, depth + 1)
+        elif isinstance(item, bool) or not isinstance(item, (int, float)) or (
+                isinstance(item, float) and not math.isfinite(item)):
+            raise ValueError(f"{name} must hold only finite numbers, or objects of them")
 
 
 def _check_row(row: object, name: str) -> list[date]:
@@ -504,15 +622,17 @@ def _check_row(row: object, name: str) -> list[date]:
         return []
     if not isinstance(row, dict) or set(row) != {"days", "metrics"}:
         raise ValueError(f"{name} must be null or have exactly days and metrics")
-    if not isinstance(row["metrics"], dict):
-        raise ValueError(f"{name} metrics must be an object")
+    _check_metrics(row["metrics"], f"{name} metrics")
     return _days(row["days"], f"{name} days")
 
 
-def _check_score(score: object, manifest: dict) -> list[date]:
-    """Check a score against its forecast's manifest. Returns the target days left out."""
+def _check_score(score: object, forecast: SavedForecast) -> list[date]:
+    """Check a score against its saved forecast. Returns the target days left out."""
+    manifest = forecast.manifest
     if not isinstance(score, dict) or set(score) != set(SCORE_KEYS):
         raise ValueError(f"a score must have exactly these keys: {', '.join(SCORE_KEYS)}")
+    if score["forecast_id"] != forecast.forecast_id:
+        raise ValueError("the score is for another forecast")
     data = score["data"]
     if not isinstance(data, dict) or set(data) != set(DATA_KEYS):
         raise ValueError(f"data must have exactly these keys: {', '.join(DATA_KEYS)}")
@@ -537,7 +657,12 @@ def _check_score(score: object, manifest: dict) -> list[date]:
         raise ValueError("live and backtest must split days between them")
     if live and manifest["kind"] == "backtest":
         raise ValueError("a backtest has no live days")
-    return [d for d in targets if d not in set(days)]
+    scored = set(days)
+    not_begun = [d for d in live_days(forecast, forecast.saved_at) if d in scored]
+    if live != not_begun or backtest != [d for d in days if d not in set(not_begun)]:
+        raise ValueError("live must be exactly the scored days that hadn't begun when the "
+                         "forecast was saved, and backtest the rest")
+    return [d for d in targets if d not in scored]
 
 
 def _status(new: dict, earlier: list[dict]) -> str:
@@ -553,19 +678,25 @@ def _status(new: dict, earlier: list[dict]) -> str:
     return "revised"
 
 
-def save_score(store: Store, score: dict) -> str | None:
-    """Save a score as `scores/<forecast_id>/<content_sha256>.json`, create-only.
+def save_score(store: Store, forecast: SavedForecast, score: dict) -> str | None:
+    """Save a score of `forecast` (from `load_forecasts`) as
+    `scores/<forecast_id>/<content_sha256>.json`, create-only (ruling R64).
+
+    The forecast's folder is checked again in full first (every file's hash, the
+    manifest and its hash, and an ID used by no other folder), and its saved manifest
+    must be `forecast.manifest`. The live row must be exactly the scored days in
+    `live_days(forecast, forecast.saved_at)`, the backtest row the rest.
 
     Returns the object name, or None if that data version is already scored. The first
     score is `original`; a later one that only adds the month's open last day (same
     body_sha256) is `completed`; any other new hash is `revised`. Raises ValueError,
-    writing nothing, if the score or an earlier score for the forecast fails a check.
+    writing nothing, if the forecast, the score or an earlier score for the forecast
+    fails a check.
     """
-    if not isinstance(score, dict) or "forecast_id" not in score or "data" not in score:
-        raise ValueError("a score needs forecast_id and data")
-    fid = _forecast_id(score["forecast_id"])
-    manifest = _find_manifest(store, fid)
-    left_out = _check_score(score, manifest)
+    _verify_saved(store, forecast)
+    fid = forecast.forecast_id
+    manifest = forecast.manifest
+    left_out = _checked(_check_score, score, forecast)
     folder = f"scores/{fid}/"
     name = f"{folder}{score['data']['content_sha256']}.json"
     earlier = []
@@ -579,42 +710,57 @@ def save_score(store: Store, score: dict) -> str | None:
             raise ValueError(f"an earlier score can't be read: {obj.name}") from None
     stored = {**score, "version": VERSION, "status": _status(score, earlier),
               "left_out": [d.isoformat() for d in left_out],
-              "forecast": {key: manifest[key] for key in
-                           ("kind", "forecast_type", "corrects", "reason", "created_at")}}
+              "forecast": {key: manifest[key] for key in FORECAST_INFO}}
     content = _json_bytes(stored)
     store.write_bytes(name, content, if_generation_match=0)
     _note(logging.INFO, event="score_saved", object=name, status=stored["status"])
     return name
 
 
-def _read_saved_score(raw: bytes, name: str) -> dict:
-    try:
-        score = json.loads(raw)
-    except ValueError:
-        raise ValueError("not JSON") from None
+def _parse_saved_score(raw: bytes, name: str) -> dict:
+    score = json.loads(raw)
     if not isinstance(score, dict) or score.get("status") not in STATUSES:
         raise ValueError("not a saved score")
+    fid = _forecast_id(score.get("forecast_id"))
+    if not isinstance(score.get("month"), str) or not _MONTH.fullmatch(score["month"]):
+        raise ValueError("not a saved score")
+    _stamp(score.get("scored_at"), "scored_at")
     data = score.get("data")
     if not isinstance(data, dict) or set(data) != set(DATA_KEYS):
         raise ValueError("not a saved score")
-    if name != f"scores/{score.get('forecast_id')}/{data['content_sha256']}.json":
+    if name != f"scores/{fid}/{_hex(data['content_sha256'], 'content_sha256')}.json":
         raise ValueError("a score is filed under the wrong name")
-    if not isinstance(score.get("forecast"), dict):
+    info = score.get("forecast")
+    if not isinstance(info, dict) or set(info) != set(FORECAST_INFO):
         raise ValueError("not a saved score")
     return score
 
 
-def build_scorecard(store: Store, *, forecasts: list[SavedForecast] | None = None) -> dict:
-    """Every saved score, by target month and forecast.
+def _read_saved_score(raw: bytes, name: str) -> dict:
+    """A saved score read back, checked enough to file and sort it. Raises ValueError
+    for anything malformed."""
+    return _checked(_parse_saved_score, raw, name)
 
-    `{"version": 1, "months": {month: [entry]}, "unreadable": [object names]}`, where
-    an entry is `{"forecast_id", "kind", "forecast_type", "corrects", "reason",
-    "created_at", "official", "scores": [saved score]}`. Each score keeps its live and backtest rows
-    apart. Nothing is filtered: bad scores stay, and a file that can't be read is
-    listed in `unreadable`. `official` is true or false only when `forecasts` (from
-    `load_forecasts`) is given, which also puts each month's official forecast first;
-    otherwise it is null. Then entries go by creation time and ID, and scores by
-    `scored_at` and name.
+
+def build_scorecard(store: Store, *, forecasts: list[SavedForecast]) -> dict:
+    """Every loaded forecast and every saved score, by target month.
+
+    `forecasts` is required: pass `load_forecasts`' result itself, so its skipped
+    folders count. Returns `{"version": 1, "months": {month: [entry]}, "unreadable":
+    [object names]}`. An entry is `{"forecast_id", "kind", "forecast_type", "method",
+    "cutoff", "corrects", "reason", "created_at", "official", "waiting_for_data",
+    "scores": [saved score]}`:
+
+    - Each loaded forecast has an entry, with `scores: []` and `waiting_for_data: true`
+      until its first score is saved.
+    - Scores whose forecast no longer loads keep an entry (details from the newest
+      score), with `official` false. Nothing is filtered: bad scores stay, and a score
+      file that can't be read is listed in `unreadable`.
+    - `official` is null for every entry of a month whose official forecast is unknown
+      (`OfficialUnknown`); otherwise true for the official forecast only.
+
+    The official forecast comes first, then entries by creation time and ID. Scores go
+    by `scored_at` and name, and keep their live and backtest rows apart.
     """
     by_forecast: dict[str, list[tuple[str, dict]]] = {}
     unreadable = []
@@ -626,22 +772,30 @@ def build_scorecard(store: Store, *, forecasts: list[SavedForecast] | None = Non
             unreadable.append(obj.name)
             continue
         by_forecast.setdefault(score["forecast_id"], []).append((obj.name, score))
+    loaded = {f.forecast_id: f for f in forecasts}
     months: dict[str, list[dict]] = {}
-    for fid, named in by_forecast.items():
-        scores = [s for _, s in sorted(named, key=lambda ns: (ns[1].get("scored_at", ""), ns[0]))]
-        info = scores[-1]["forecast"]
-        month = scores[-1].get("month")
-        months.setdefault(str(month), []).append({
-            "forecast_id": fid, "kind": info.get("kind"),
-            "forecast_type": info.get("forecast_type"), "corrects": info.get("corrects"),
-            "reason": info.get("reason"), "official": None,
-            "created_at": info.get("created_at"), "scores": scores})
+    for fid in sorted(set(loaded) | set(by_forecast)):
+        named = sorted(by_forecast.get(fid, []), key=lambda ns: (ns[1]["scored_at"], ns[0]))
+        scores = [s for _, s in named]
+        if fid in loaded:
+            manifest = loaded[fid].manifest
+            info, month = {key: manifest[key] for key in FORECAST_INFO}, manifest["month"]
+        else:
+            info, month = scores[-1]["forecast"], scores[-1]["month"]
+        months.setdefault(month, []).append({
+            "forecast_id": fid, **info, "official": False,
+            "waiting_for_data": not scores, "scores": scores})
     for month, entries in months.items():
-        chosen = official(forecasts, month) if forecasts is not None else None
-        for entry in entries:
-            if forecasts is not None:
+        try:
+            chosen = official(forecasts, month)
+        except OfficialUnknown:
+            for entry in entries:
+                entry["official"] = None
+        else:
+            for entry in entries:
                 entry["official"] = chosen is not None and entry["forecast_id"] == chosen.forecast_id
-        entries.sort(key=lambda e: (not e["official"], str(e["created_at"]), e["forecast_id"]))
+        entries.sort(key=lambda e: (e["official"] is not True, str(e["created_at"]),
+                                    e["forecast_id"]))
     return {"version": VERSION, "months": dict(sorted(months.items())),
             "unreadable": sorted(unreadable)}
 

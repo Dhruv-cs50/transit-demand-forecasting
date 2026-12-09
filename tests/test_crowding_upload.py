@@ -1,6 +1,7 @@
 """Raw hourly uploads (crowding/upload.py). All made up."""
 import hashlib
 import json
+import logging
 import subprocess
 import sys
 from datetime import date
@@ -8,7 +9,7 @@ from datetime import date
 import pytest
 
 from crowding.upload import main, read_uploads, upload_file
-from machine_learning_files.cloud_store import LocalStorage
+from machine_learning_files.cloud_store import LocalStorage, PreconditionFailed
 
 ROWS = b"2026-11-01,3,12,OA,7\n2026-11-01,4,OA,12,9\n"
 SHA = hashlib.sha256(ROWS).hexdigest()
@@ -177,3 +178,127 @@ def test_the_command_runs_as_a_module(raw, bucket):
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout)["status"] == "stored"
     assert store.read_bytes(FOLDER + raw.name)[0] == ROWS
+
+
+def record(**changes):
+    return {"sha256": SHA, "filename": "date-hour-soo-dest-2026.csv", "size": len(ROWS),
+            "source_url": URL, "downloaded_on": "2026-12-03", **changes}
+
+
+def put_record(store, folder, content):
+    data = content if isinstance(content, bytes) else json.dumps(content).encode()
+    store.write_bytes(folder + "source.json", data, if_generation_match=0)
+
+
+def skip_lines(caplog):
+    return [json.loads(r.getMessage()) for r in caplog.records if r.name == "crowding.upload"]
+
+
+@pytest.mark.parametrize("content", [
+    record(sha256=5),                                   # not text
+    record(sha256=SHA.upper()),                         # not lower-case hex
+    record(filename=5),
+    record(filename="../../serving/current.json"),      # not one path segment
+    record(filename=".."),
+    record(filename=""),
+    record(filename="source.json"),
+    record(filename=".hidden"),
+    record(size="42"),
+    record(size=True),
+    record(source_url=["x"]),
+    record(downloaded_on=20261203),
+    b'{"x":' + b"[" * 200_000 + b"]" * 200_000 + b"}",  # too deep to parse
+    b"\xff\xfe not text",
+    b"[]",
+], ids=lambda c: "raw" if isinstance(c, bytes) else None)
+def test_read_uploads_skips_a_bad_source_record(raw, bucket, caplog, content):
+    uri, store = bucket
+    assert run(raw, uri) == 0
+    other = f"raw/hourly/{'ab' * 6}/"
+    store.write_bytes(other + "date-hour-soo-dest-2026.csv", b"x", if_generation_match=0)
+    put_record(store, other, content)
+    with caplog.at_level(logging.WARNING, logger="crowding.upload"):
+        found = read_uploads(store)
+    assert [r["object"] for r in found] == [FOLDER + raw.name]
+    [line] = skip_lines(caplog)
+    assert line["event"] == "upload_skipped" and line["object"] == other + "source.json"
+    assert "OA" not in caplog.text
+
+
+def test_read_uploads_skips_a_record_in_another_files_folder(bucket, caplog):
+    _, store = bucket
+    folder = "raw/hourly/000000000000/"
+    store.write_bytes(folder + "date-hour-soo-dest-2026.csv", ROWS, if_generation_match=0)
+    put_record(store, folder, record())                # SHA doesn't start 000000000000
+    with caplog.at_level(logging.WARNING, logger="crowding.upload"):
+        assert read_uploads(store) == []
+    assert len(skip_lines(caplog)) == 1
+
+
+def test_read_uploads_skips_a_record_whose_file_is_missing(bucket, caplog):
+    _, store = bucket
+    put_record(store, FOLDER, record())
+    with caplog.at_level(logging.WARNING, logger="crowding.upload"):
+        assert read_uploads(store) == []
+    assert len(skip_lines(caplog)) == 1
+
+
+def test_a_bad_stored_record_refuses_the_upload_with_a_message(raw, bucket, capsys):
+    uri, store = bucket
+    store.write_bytes(FOLDER + raw.name, ROWS, if_generation_match=0)
+    put_record(store, FOLDER, record(filename=["x"]))
+    before = snapshot(store)
+    assert run(raw, uri) == 1
+    assert snapshot(store) == before
+    [line], _ = lines(capsys)
+    assert line["error"].startswith("UploadError: ")
+
+
+def test_the_loser_of_a_race_names_the_stored_file(raw, bucket, tmp_path):
+    _, store = bucket
+    winner = tmp_path / "files" / "first-name.csv"
+    winner.write_bytes(ROWS)
+
+    class Racing:
+        """Another upload of the same bytes, under another name, runs to the end after
+        this one has looked at the folder and before it stores its file."""
+
+        def __getattr__(self, name):
+            return getattr(store, name)
+
+        def upload(self, src, name, *, if_generation_match=None):
+            upload_file(store, winner, source_url=URL, downloaded_on=date(2026, 12, 2))
+            return store.upload(src, name, if_generation_match=if_generation_match)
+
+    result = upload_file(Racing(), raw, source_url=URL, downloaded_on=date(2026, 12, 3))
+    assert result["status"] == "already_stored"
+    assert result["object"] == FOLDER + "first-name.csv"
+    assert result["source_differs"] is True
+    assert json.loads(store.read_bytes(FOLDER + "source.json")[0])["filename"] == "first-name.csv"
+
+
+def test_a_lost_race_to_a_different_file_is_refused(raw, bucket):
+    _, store = bucket
+
+    class Racing:
+        def __getattr__(self, name):
+            return getattr(store, name)
+
+        def write_bytes(self, name, data, *, if_generation_match):
+            if name == FOLDER + "source.json":
+                put_record(store, FOLDER, record(sha256=SHA[:12] + "0" * 52))
+            return store.write_bytes(name, data, if_generation_match=if_generation_match)
+
+    with pytest.raises(Exception) as caught:
+        upload_file(Racing(), raw, source_url=URL, downloaded_on=date(2026, 12, 3))
+    assert type(caught.value).__name__ == "UploadError"
+    assert not isinstance(caught.value, PreconditionFailed)
+
+
+@pytest.mark.parametrize("uri", ["s3://bucket", "gs://", "gs://bucket/prefix", "file://",
+                                 "bucket"])
+def test_a_bad_bucket_is_an_argument_error(raw, tmp_path, capsys, uri):
+    assert run(raw, uri) == 2
+    [line], out = lines(capsys)
+    assert line["severity"] == "ERROR" and "--bucket" in line["error"]
+    assert out.err == ""
