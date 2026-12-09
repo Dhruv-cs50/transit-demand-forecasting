@@ -14,7 +14,7 @@ figure traces to the run that made it.
 
 | Model | MAE | WAPE | Coverage (nominal 80%) | Model's own band | Interval | Predictions |
 | --- | ---: | ---: | ---: | ---: | --- | ---: |
-| SARIMA airline (0,1,1)(0,1,1,12) | 3,086 | 3.21% | 96.7% | 96.7% | own band (no method passed validation) | 300 |
+| SARIMA airline (0,1,1)(0,1,1,12) | 3,086 | 3.21% | 96.7% | 96.7% | own band; the site publishes it narrowed by k = 0.75 (see [Interval calibration](#interval-calibration)) | 300 |
 | Prophet (per-station) | 5,526 | 5.75% | 74.0% | 46.0% | rolling-origin conformal, fit on data to Jun 2025 | 300 |
 | Chronos-1 zero-shot (`chronos-t5-small`) | 9,321 | 9.70% | 84.7% | 51.0% | bias-shifted rolling-origin conformal, fit on data to Jun 2025 | 300 |
 | Seasonal naive | 10,333 | 10.75% | 83.7% | 94.3% | rolling-origin conformal (asymmetric), fit on data to Jun 2025 | 300 |
@@ -70,7 +70,8 @@ Downtown Berkeley (bias −9.75%, after +23% year-over-year growth in Jul–Dec
 
 The default forecast (SARIMA, fitted through Dec 2025) was frozen on 2026-12-09, before the 2026
 workbooks entered the project, then scored: WAPE 4.21% against 12.56% for seasonal naive, better at
-48 of 50 stations, P10–P90 coverage 94.3%, March and June about 6.7% too low. Reproduce with
+48 of 50 stations, P10–P90 coverage 94.3% for SARIMA's own band (83.7% with the width factor k = 0.75,
+[sarima-calibration-2026.md](sarima-calibration-2026.md)), March and June about 6.7% too low. Reproduce with
 `uv run python scripts/score_frozen_2026.py`; detail in [frozen_2026_score.json](frozen_2026_score.json).
 
 ## All four models across three half-years
@@ -105,9 +106,10 @@ applying them to 2024 would leak.
 
 ## Interval calibration
 
-Point accuracy is sound; interval calibration is not finished. Seasonal naive's
+Point accuracy is sound; interval calibration is less settled. Seasonal naive's
 and Chronos-1's P10–P90 bands landed in 75–85% on the holdout; Prophet's and
-SARIMA's did not, and that is a single six-month window.
+SARIMA's did not, and that is a single six-month window. SARIMA's band was later
+narrowed by one width factor and checked once on Jan–Jun 2026 (below).
 
 - **Seasonal naive:** its band is fit to recent errors, a weighted conformal
   quantile over forecasts from every month since December 2023, wider above P50
@@ -123,9 +125,14 @@ SARIMA's did not, and that is a single six-month window.
   and widened by a conformal quantile. It covers 84.7%, with 5.3% of actuals
   below P10 and 10.0% above P90, at 70% of the earlier width. October 2025 still
   covered only 56%.
-- **SARIMA:** its own band is too wide (96.7%). No calibration method passed
-  validation for it, so it is published unchanged, and every API response says
-  so.
+- **SARIMA:** its own band is too wide (96.7%), and no method in the original
+  calibration round passed validation for it. A later check, whose rule was
+  committed before it was run ([sarima-calibration-2026.md](sarima-calibration-2026.md)),
+  narrows it around P50 by one width factor, k = 0.75, fitted on the three
+  backtest windows pooled. It covers 93.7% on the test window (in-sample: that
+  window is one of the three) and 83.7% on the frozen Jan–Jun 2026 forecast,
+  inside 75–85%. The site publishes this narrowed band; the API serves the own
+  band, and every API response says so.
 - Calibration never touches the point forecast: WAPE and MAE are identical with
   or without it.
 
@@ -136,7 +143,8 @@ an earlier Prophet MCMC attempt failed are in
 
 **What is published where.** The API serves SARIMA's own band and labels it in
 each response. `website/data/forecasts_sarima.json` carries SARIMA's test
-forecasts with that band (the site's default view);
+forecasts (the site's default view) with the band narrowed by k = 0.75 as
+`p10`/`p90` and the own band as `p10_raw`/`p90_raw`;
 `website/data/forecasts.json` carries Chronos-1's bias-shifted band behind a
 toggle. Each Chronos record keeps the model's own bounds as `p10_raw`/`p90_raw`
 and an `interval_method` label matching the leaderboard's. See
