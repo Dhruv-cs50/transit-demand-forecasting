@@ -59,9 +59,14 @@ the store's `station_name` column.
 
   forecasts_sarima.json
       SARIMA's test-window forecasts (the leaderboard's best model), same fields
-      as forecasts.json plus `model`; p10/p90 are SARIMA's own band, labelled by
-      the leaderboard's Interval_method. Refused unless the parquet reproduces
-      the leaderboard's SARIMA row (n, WAPE, MAE, coverage).
+      as forecasts.json plus `model`. p10_raw/p90_raw are SARIMA's own band.
+      Refused unless the parquet reproduces the leaderboard's SARIMA row (n,
+      WAPE, MAE, coverage of the own band). p10/p90 are the own band narrowed
+      by the width factor k of docs/sarima_calibration_2026.json
+      (evaluation/sarima_width_factor.py) when that file's validation passed,
+      labelled with it; otherwise the own band, labelled by the leaderboard's
+      Interval_method. model_comparison.json's SARIMA row then carries the same
+      label and the scaled band's coverage (2025-H2 is in-sample for k).
 
   forecasts_prophet.json, forecasts_seasonal_naive.json
       Prophet's and seasonal naive's test-window forecasts, the same records as
@@ -141,6 +146,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from evaluation.calibration import CalibratorUnavailable, serve_band  # noqa: E402
+from evaluation import sarima_width_factor  # noqa: E402
 from evaluation.metrics import coverage, mae as metric_mae, wape as metric_wape  # noqa: E402
 from machine_learning_files.bart_stations import (  # noqa: E402
     BY_CODE,
@@ -168,6 +174,8 @@ CALIBRATOR_PATH = Path("evaluation/outputs/calibration/calibrators/Chronos.json"
 # standalone `models/baselines/arima.py` run writes the same file with another
 # cutoff, so export_sarima_forecasts() checks it against the leaderboard row.
 SARIMA_PREDS_PATH = Path("models/baselines/outputs/arima/arima_forecasts.parquet")
+# SARIMA's width factor k (scripts/calibrate_sarima_2026.py); used only if its validation passed.
+SARIMA_WIDTH_FACTOR_PATH = sarima_width_factor.RESULT
 # Prophet's test-window forecasts (its model's own band; the calibrator
 # benchmarks.py saved turns it into the band the leaderboard scored) and seasonal
 # naive's (already carrying the scored band), written by the same benchmarks.py run.
@@ -759,12 +767,18 @@ def export_sarima_forecasts(out_dir: Path, actuals: pd.DataFrame) -> str | None:
         }
         for r in df.sort_values(key, kind="stable").itertuples(index=False)
     ]
+    # The checks above scored SARIMA's own band; the published band is that band narrowed by
+    # the validated width factor k, when there is one (docs/sarima-calibration-2026.md).
+    wf = sarima_width_factor.load(SARIMA_WIDTH_FACTOR_PATH)
+    if wf is not None:
+        records = sarima_width_factor.scale_records(records, wf)
+        label = wf["label"]
     with open(out_dir / "forecasts_sarima.json", "w") as f:
         json.dump(records, f)
     log.info(
         f"forecasts_sarima.json → {out_dir / 'forecasts_sarima.json'}  ({len(records)} records, "
         f"{df['station_id'].nunique()} stations, {df['month'].min()} … {df['month'].max()}; "
-        f"band: {label}, coverage {row['Coverage_%']}% and WAPE {row['WAPE_%']}% as on the leaderboard)"
+        f"band: {label}; own-band coverage {row['Coverage_%']}% and WAPE {row['WAPE_%']}% as on the leaderboard)"
     )
     return None
 
@@ -1034,6 +1048,10 @@ def export_model_comparison(out_dir: Path) -> None:
                 "source": "benchmark_leaderboard",
                 "scored_split": "test",
             })
+        # SARIMA's row describes the band forecasts_sarima.json publishes (see export_sarima_forecasts).
+        wf = sarima_width_factor.load(SARIMA_WIDTH_FACTOR_PATH)
+        if wf is not None:
+            comparison = sarima_width_factor.scale_comparison(comparison, wf)
         with open(out_dir / "model_comparison.json", "w") as f:
             json.dump(comparison, f, indent=2)
         log.info(f"model_comparison.json → {out_dir / 'model_comparison.json'}  ({len(comparison)} models from benchmark leaderboard)")

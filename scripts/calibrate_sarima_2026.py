@@ -27,6 +27,13 @@ Run from the repository root, with the six workbooks in data/raw/bart/:
     uv run python scripts/calibrate_sarima_2026.py
 Writes docs/sarima_calibration_2026.json. Nothing in it carries a timestamp, so reruns write the
 same bytes.
+
+Applying k to the website (only if the validation passed)
+    uv run python scripts/calibrate_sarima_2026.py --apply-website
+rewrites website/data/forecasts_sarima.json (p10/p90 from p10_raw/p90_raw, scaled by k) and
+SARIMA's row of website/data/model_comparison.json with evaluation/sarima_width_factor.py, the
+same functions scripts/export_website_data.py applies on a full export. It needs no workbooks and
+gives the same bytes when run twice. Every other website file is left alone.
 """
 from __future__ import annotations
 
@@ -51,6 +58,8 @@ def _load_script(name: str):
 
 
 bs = _load_script("band_scaling")          # scale_band, choose_k, bootstrap helpers
+
+from evaluation import sarima_width_factor  # noqa: E402
 
 PLAN = "docs/sarima-calibration-2026.md"
 WINDOW_FORECASTS = ROOT / "docs" / "window_forecasts.csv"
@@ -216,6 +225,24 @@ def scaled_fit_text(result: dict) -> str:
     return f"pooled {result['fit']['coverage_pct']:.1f}%; " + ", ".join(parts)
 
 
+# ── Applying k to the committed website data ───────────────────────────────────
+
+def apply_website(data_dir: Path, result_path: Path = OUT) -> dict:
+    """Rewrite forecasts_sarima.json and SARIMA's model_comparison.json row in data_dir with the
+    validated k, in the export's own JSON layout. Refuses if the validation did not pass."""
+    wf = sarima_width_factor.load(result_path)
+    if wf is None:
+        raise SystemExit(f"{result_path}: no validated width factor (validation did not pass); nothing applied")
+    fc_path, cmp_path = data_dir / "forecasts_sarima.json", data_dir / "model_comparison.json"
+    records = sarima_width_factor.scale_records(json.loads(fc_path.read_text()), wf)
+    comparison = sarima_width_factor.scale_comparison(json.loads(cmp_path.read_text()), wf)
+    with open(fc_path, "w") as f:          # same layout as export_website_data.py
+        json.dump(records, f)
+    with open(cmp_path, "w") as f:
+        json.dump(comparison, f, indent=2)
+    return wf
+
+
 # ── Loading the real inputs ────────────────────────────────────────────────────
 
 def load_2026_rows(workbooks: Path) -> pd.DataFrame:
@@ -235,7 +262,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--workbooks", type=Path, default=ROOT / "data" / "raw" / "bart")
     parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument("--apply-website", action="store_true",
+                        help="apply the validated k to website/data (forecasts_sarima.json, model_comparison.json)")
+    parser.add_argument("--website-data", type=Path, default=ROOT / "website" / "data")
     args = parser.parse_args(argv)
+
+    if args.apply_website:
+        wf = apply_website(args.website_data, args.out)
+        print(f"applied k = {wf['k']:.2f} to {args.website_data}: {wf['label']}")
+        return 0
 
     backtest_rows = bs.load_rows(WINDOW_FORECASTS)
     rows_2026 = load_2026_rows(args.workbooks)
