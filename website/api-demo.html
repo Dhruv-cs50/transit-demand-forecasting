@@ -156,8 +156,8 @@ label.toggle span.sub{display:block;font-size:11px;color:var(--ink-muted);margin
     <p>
       Live interface for the <b>Bay Area Transit Demand Forecast</b> FastAPI service.
       Fits SARIMA — the best model on the benchmark leaderboard — per request and returns P10/P50/P90
-      monthly ridership per BART station for up to 6 months. Newer versions of the API say in each response
-      which P10/P90 band they return; the result below shows that description, or says when the API does not give one.
+      monthly ridership per BART station for up to 6 months. Each response says which P10/P90 band it returns,
+      and the result below shows that description: SARIMA's own band, without the width factor the project page applies to it.
     </p>
     <div style="margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <span id="healthBadge" class="status loading"><span class="status-dot"></span>Checking…</span>

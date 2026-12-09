@@ -260,7 +260,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); }
     <div class="cf-target" id="cfTarget">—</div>
     <button class="cf-btn" id="cfBtn" type="button">Forecast on Cloud Run</button>
     <div class="cf-out" id="cfOut" aria-live="polite"></div>
-    <div class="hint">Calls the SARIMA model deployed on Google Cloud Run. The forecast is monthly: the hour, day, weather and event controls above are illustrative and do not change it.</div>
+    <div class="hint">Calls the SARIMA model deployed on Google Cloud Run. The forecast is monthly: the hour, day, weather and event controls above are illustrative and do not change it. Its P10/P90 is SARIMA's own band, without the width factor the project page applies to it.</div>
   </div>
 
   <hr class="sep"/>
