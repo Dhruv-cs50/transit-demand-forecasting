@@ -15,12 +15,21 @@ _spec.loader.exec_module(ff)
 
 CREATED_AT = "2026-12-09T05:52:20Z"
 
+# Once 2026 months are added to the store, the frozen forecast can no longer be refit
+# from it (build_payload refuses, by design); the hash and shape tests still run.
+_STORE_LAST = pd.read_parquet(REPO / ff.STORE, columns=["timestamp"])["timestamp"].max()
+needs_2025_store = pytest.mark.skipif(
+    pd.Timestamp(_STORE_LAST).strftime("%Y-%m") != ff.EXPECTED_LAST_MONTH,
+    reason="feature store has months after 2025-12; the frozen forecast is not refittable from it",
+)
+
 
 @pytest.fixture(scope="module")
 def frozen() -> dict:
     return json.loads(ff.OUT_JSON.read_text())
 
 
+@needs_2025_store
 def test_build_is_deterministic_on_a_subset(monkeypatch):
     """Two builds of the same stations render to identical bytes."""
     monkeypatch.chdir(REPO)
@@ -32,6 +41,7 @@ def test_build_is_deterministic_on_a_subset(monkeypatch):
     assert payload["metadata"]["created_at"] == CREATED_AT
 
 
+@needs_2025_store
 def test_subset_matches_the_frozen_file(monkeypatch, frozen):
     """A fresh fit gives the committed values (to the 2-decimal rounding, within 0.01)."""
     monkeypatch.chdir(REPO)

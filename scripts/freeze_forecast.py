@@ -19,7 +19,7 @@ forecast (FORECAST_INPUTS), so later commits that leave those files alone do not
 the file; the script refuses to run while any of them has uncommitted changes.
 
 Run from the repository root:
-    uv run python scripts/freeze_forecast.py --created-at 2026-12-09T06:00:00Z
+    uv run python scripts/freeze_forecast.py --created-at 2026-12-09T05:52:20Z
 Writes forecasts/frozen/bart_2026H1_sarima.json and its .sha256 (sha256sum format).
 
 Score it once the 2026 months are in the store:
