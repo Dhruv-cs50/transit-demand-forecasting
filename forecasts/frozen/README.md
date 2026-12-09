@@ -16,5 +16,5 @@ Never regenerate the frozen file after any 2026 month is in the store: `freeze_f
 
 Result (`docs/frozen_2026_score.json`, 300 station-months, Jan to Jun 2026):
 - P50 WAPE 4.21%, against 12.56% for seasonal naive (same month of 2025); SARIMA is better at 48 of 50 stations.
-- P10 to P90 coverage 94.3% (the band is not calibrated and is too wide); overall bias -2.13%.
+- P10 to P90 coverage 94.3% (the band is not calibrated and is too wide); overall bias -2.13%. Narrowed by the width factor k = 0.75 that the website applies, the band held 83.7% (`docs/sarima-calibration-2026.md`, `docs/sarima_calibration_2026.json`).
 - Worst months are March and June, about 6.7% too low.
