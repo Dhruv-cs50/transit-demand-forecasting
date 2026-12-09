@@ -46,10 +46,15 @@ bash scripts/reproduce_all.sh --full   # also the benchmark chain and Caltrain f
 It copies `docs/`, `experiments/`, `website/data/` and `forecasts/frozen/` to a temporary folder
 before running, then compares every output with that copy (`diff -r`) and with
 `docs/covariate_experiment.csv` (`cmp`). It needs no `.git`, so it also works from the unzipped
-ZIP. It exits 0 when everything is byte-identical and 1 otherwise. On 2026-12-09, on a laptop:
-the fast set took 2 min 8 s and every output was byte-identical; `--full` took 7 min 37 s and
-every output was byte-identical except `website/data/forecasts_sarima.json`, where 14 values in 6
-rows moved by 1 trip (the known SARIMA refit difference explained below), so it exited 1.
+ZIP. One file is allowed the known SARIMA refit difference explained below:
+`website/data/forecasts_sarima.json` is compared by `scripts/compare_json_within.py`, which prints
+every value that moved and accepts a number only if it moved by at most 1 trip (everything else in
+the file must be identical). It exits 0 when every other output is byte-identical and that file is
+within 1 trip, and 1 otherwise; then it keeps the temporary copy and prints its path, so the
+difference can be inspected. On 2026-12-09, on a laptop: the fast set took 2 min 8 s and every
+output was byte-identical. `--full`, run from a fresh checkout of commit `d561fa6`, took 10 min 56 s:
+every other output was byte-identical, and in `forecasts_sarima.json` 14 values in 6 rows moved by
+1 trip, so it exited 0.
 
 A bare `uv run pytest` skips `tests/test_api.py` and `tests/assistant/` when their packages are
 not installed (`tests/conftest.py`); they need their own Python 3.11 environments (see Tests
