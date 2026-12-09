@@ -252,9 +252,10 @@ the local Hugging Face cache, so it needs network access once.
 `benchmarks.py` writes `evaluation/outputs/benchmark_leaderboard.csv`.
 `backtest_windows.py` checks its Jul–Dec 2025 rows against that leaderboard and writes
 `evaluation/outputs/backtest_windows.csv`. The export reads both and regenerates
-`website/data/*.json`. Every metric should match the committed files exactly. One small caveat:
-in `forecasts_sarima.json`, up to six Orinda rows can differ by ±1 trip between fits, with metrics
-still identical to two decimals. The export is all-or-nothing: if any file fails, none is
+`website/data/*.json`. Every other file comes out byte-identical to the committed one.
+`forecasts_sarima.json` can differ by ±1 trip in a handful of values between fits: in a clean-clone
+run on 2026-12-08, 14 values in 6 rows (Orinda and San Leandro) changed, while every metric stayed
+identical to two decimals and `scripts/significance.py` produced the same `docs/significance.json`. The export is all-or-nothing: if any file fails, none is
 replaced. Rebuilding the feature store itself needs the raw BART workbooks
 (`machine_learning_files/bart_od_from_xlsx.py`, then `merge_pipeline.py`; see
 [data/MANIFEST.md](data/MANIFEST.md)).
