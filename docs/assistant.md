@@ -106,7 +106,54 @@ revision `00004`, image `e7825ae`):
 
 The first request after a scale-from-zero start took 2.3 s to `options` and
 6.3 s to `done` (`explain` 3.4 s); warm requests are in the table. A repeated
-question inside 10 minutes skips the Routes call (routing cache).
+question inside 10 minutes skips the Routes call (routing cache). That November
+figure is from a single request; the December measurement below is slower.
+
+## Saved evaluation and cold start (2026-12-08)
+
+Both runs were made on 2026-12-08 at about 21:08 PST (2026-12-09 05:08 UTC), from a laptop,
+against the live service. They used 9 of the 10 questions an hour allowed per address. The raw
+results are committed:
+
+- [`eval/results/assistant_eval_2026-12-08.json`](../eval/results/assistant_eval_2026-12-08.json):
+  the output of `python eval/assistant_eval.py --api <URL> --out eval/results/assistant_eval_2026-12-08.json`
+  (Python 3.11, `assistant/requirements*.txt`). One discarded warm-up, then the 7 questions in
+  `eval/assistant_questions.yaml`.
+- [`eval/results/assistant_cold_start_2026-12-08.json`](../eval/results/assistant_cold_start_2026-12-08.json):
+  one `/chat` request ("Fremont BART to Embarcadero BART tomorrow at 10 am") with the time of every
+  streamed event, sent 17 seconds before the evaluation.
+
+**Checks.** All 7 questions passed every check defined for them. The 4 route questions returned
+options and met their expectations: agencies, the 12th St destination stop and the departure
+window, where the question sets one. Every time in their text matched the options (no
+`unverifiable` sentences). The 3 out-of-bounds questions (out of area, driving, nonsense) returned the expected
+`scope` reason. The script exits 1 because the latency gate (below) failed.
+
+**Latency, warm (the 4 route questions, n = 4).** Seconds from sending the request:
+
+| | Median | Max | Min | Target |
+| --- | ---: | ---: | ---: | --- |
+| First `options` | 2.59 | 3.84 | 2.01 | p50 ≤ 2.0, p95 ≤ 3.5 |
+| `done` | 4.93 | 5.55 | 4.11 | p50 ≤ 4.0, p95 ≤ 7.0 |
+
+The 3 out-of-bounds answers finished in 1.18–1.50 s (median 1.34 s). With n = 4, the script's
+"p95" is only an interpolation between the two slowest of four values, so read the median and
+the maximum, not a percentile. On this run the medians missed both p50 targets. The warm-up
+("Diridon Caltrain to San Francisco Caltrain tomorrow at 8 am") returned an `options` event with
+no routes (`no_routes`) in 2.6 s. It is discarded by design, so it affects no check.
+
+**Cold start.** The probe found the service scaled to zero. The service was not called from this
+session before the probe, and the last known requests were about 30 minutes earlier. Cloud Run's
+logs were not read (no gcloud session), so the scale-from-zero is inferred from the timings:
+
+| First byte and first `options` | `done` | Server's own total (`latency_ms.total`) |
+| ---: | ---: | ---: |
+| 8.94 s | 11.92 s | 4.86 s (extract 1.38, routing 0.40, context 0.24, explain 2.84) |
+
+The server's own total for the request was 4.86 s, but the client waited 11.92 s. The difference,
+about 7 s, is the instance starting before the request reached the app. So the first request
+after an idle period takes about 10 s. For a demo, set `--min-instances=1` beforehand (see
+Costs) or send one request first.
 
 ## Out-of-bounds questions
 
