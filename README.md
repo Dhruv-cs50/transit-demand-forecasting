@@ -83,8 +83,12 @@ new one.
 
 ## Results
 
-Scored on **Jul–Dec 2025**, a holdout no model or setting was chosen on: 300
-station-months (50 stations × 6 months ahead), the same 300 for every model.
+Scored on **Jul–Dec 2025**, the test window: 300 station-months (50 stations × 6
+months ahead), the same 300 for every model. No model setting was tuned on it (SARIMA's
+order and Prophet's Fourier order were fixed on 2026-10-21, before the 2025 workbooks were
+read), but it was partly used for model selection: the API switched to SARIMA on
+2026-10-22 (`3d105ea`), after the first test leaderboard (`ba6082f`). The clean test is the
+frozen Jan–Jun 2026 forecast below.
 WAPE is the main metric because stations differ in size by about 27× (mean
 monthly trips 2022–25, Embarcadero against Pittsburg Center;
 `docs/exploration/claims.md`).
