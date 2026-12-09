@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Paired significance tests and per-origin baselines, from the committed website data only.
+
+Nothing is refit: every number comes from website/data/*.json, so this runs in seconds and anyone
+can reproduce docs/significance.json from a fresh clone.
+
+1. Simple baselines at all three forecast origins (the windows in backtest_windows.json):
+     persistence    : every month of the window = the station's last observed month (the origin)
+     seasonal naive : every month = the same station's value 12 months earlier
+   Both are computed from ridership_actuals.json. Seasonal naive is checked against the published
+   backtest values, and the published SARIMA WAPE is shown beside them.
+
+2. Stations won per window. Per-row forecasts of SARIMA, Prophet and seasonal naive are committed
+   for the test window only (forecasts_*.json, Jul-Dec 2025), so the test window's counts are
+   computed here and checked against backtest_windows.json. The two earlier windows' counts are
+   read from backtest_windows.json ("stations_sarima_beats"). Persistence counts exist for the
+   test window only.
+
+3. Two-sided Wilcoxon signed-rank tests of SARIMA against Prophet, persistence and seasonal naive,
+   on the test window (the only window with per-row forecasts in website/data):
+     station level (the headline): one pair per station, the station's own WAPE over its six
+       months, SARIMA minus the comparator; n = 50, exact null distribution.
+     row level: one pair per station-month, absolute error, SARIMA minus the comparator; n = 300,
+       normal approximation. The six months of one station are not independent, so this p-value
+       overstates the evidence; it is reported only beside the station-level one.
+
+Run from the repository root:
+    uv run python scripts/significance.py
+Writes docs/significance.json.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from scipy.stats import wilcoxon
+
+DATA = Path("website/data")
+OUT = Path("docs/significance.json")
+COMMAND = "uv run python scripts/significance.py"
+TEST_WINDOW = "2025-H2"
+# Committed per-row test-window forecasts, keyed by the model name in backtest_windows.json.
+FORECAST_FILES = {
+    "SARIMA": "forecasts_sarima.json",
+    "Prophet": "forecasts_prophet.json",
+    "SeasonalNaive": "forecasts_seasonal_naive.json",
+}
+# Short name -> model name as backtest_windows.json spells it.
+BACKTEST_NAMES = {
+    "Prophet": "Prophet",
+    "Chronos1_ZeroShot": "Chronos1_ZeroShot (chronos-t5-small)",
+    "SeasonalNaive": "SeasonalNaive",
+}
+COMPARATORS = ("Prophet", "Persistence", "SeasonalNaive")
+
+
+def wape(actual, forecast) -> float:
+    """Pooled weighted absolute percentage error, in percent: sum|f - a| / sum|a| * 100."""
+    a = np.asarray(actual, dtype=float)
+    f = np.asarray(forecast, dtype=float)
+    if a.shape != f.shape or a.size == 0:
+        raise ValueError("actual and forecast must be non-empty and the same length")
+    if not (np.isfinite(a).all() and np.isfinite(f).all()):
+        raise ValueError("actual and forecast must be finite")
+    total = np.abs(a).sum()
+    if total == 0:
+        raise ValueError("WAPE is undefined when every actual is zero")
+    return float(np.abs(f - a).sum() / total * 100)
+
+
+def months_between(first: str, last: str) -> list[str]:
+    """'YYYY-MM' months from ``first`` to ``last``, inclusive."""
+    return [p.strftime("%Y-%m") for p in pd.period_range(first, last, freq="M")]
+
+
+def year_before(month: str) -> str:
+    """'2025-07' -> '2024-07'."""
+    return f"{int(month[:4]) - 1:04d}{month[4:]}"
+
+
+def baseline_rows(actuals: pd.DataFrame, origin: str, months: list[str]) -> pd.DataFrame:
+    """One row per station and month: the actual and the persistence and seasonal-naive forecasts.
+
+    ``actuals`` has columns station_id, month ('YYYY-MM') and ridership. ``origin`` is the last
+    month the forecaster may see; no forecast reads a later month. Raises KeyError if a needed
+    month is missing.
+    """
+    a = actuals.set_index(["station_id", "month"])["ridership"]
+    rows = []
+    for station in sorted(actuals["station_id"].unique()):
+        last = a[(station, origin)]
+        for m in months:
+            rows.append((station, m, a[(station, m)], last, a[(station, year_before(m))]))
+    return pd.DataFrame(rows, columns=["station_id", "month", "actual", "Persistence", "SeasonalNaive"])
+
+
+def station_wape(rows: pd.DataFrame, column: str) -> pd.Series:
+    """Each station's own WAPE (percent) over its rows, indexed by station_id."""
+    g = rows.assign(_ae=(rows[column] - rows["actual"]).abs()).groupby("station_id")
+    return g["_ae"].sum() / g["actual"].sum() * 100
+
+
+def paired_wilcoxon(diff, method: str) -> dict:
+    """Two-sided Wilcoxon signed-rank test of ``diff`` (SARIMA minus comparator; negative = SARIMA better)."""
+    d = np.asarray(diff, dtype=float)
+    res = wilcoxon(d, alternative="two-sided", zero_method="wilcox", method=method)
+    return {
+        "n": int(d.size),
+        "sarima_better": int((d < 0).sum()),
+        "comparator_better": int((d > 0).sum()),
+        "ties": int((d == 0).sum()),
+        "statistic": float(res.statistic),
+        "p_value": float(f"{res.pvalue:.4g}"),
+        "method": method,
+    }
+
+
+def _load(name: str):
+    return json.loads((DATA / name).read_text(encoding="utf-8"))
+
+
+def build() -> dict:
+    actuals = pd.DataFrame(_load("ridership_actuals.json"))[["station_id", "month", "ridership"]]
+    backtest = _load("backtest_windows.json")
+    published = {(r["window"], r["model"]): r for r in backtest["rows"]}
+
+    # 1. Simple baselines at every origin.
+    origins = []
+    for w in backtest["windows"]:
+        origin = w["fit_through"][:7]
+        rows = baseline_rows(actuals, origin, months_between(w["first_month"], w["last_month"]))
+        persistence = round(wape(rows["actual"], rows["Persistence"]), 2)
+        seasonal = round(wape(rows["actual"], rows["SeasonalNaive"]), 2)
+        if seasonal != published[(w["id"], "SeasonalNaive")]["wape"]:
+            raise SystemExit(f"{w['id']}: seasonal naive {seasonal} does not match backtest_windows.json")
+        origins.append({
+            "window": w["id"],
+            "origin": origin,
+            "months": f"{w['first_month']} to {w['last_month']}",
+            "n": int(len(rows)),
+            "persistence_wape_pct": persistence,
+            "seasonal_naive_wape_pct": seasonal,
+            "better_simple_rule": "persistence" if persistence < seasonal else "seasonal naive",
+            "sarima_wape_pct": published[(w["id"], "SARIMA")]["wape"],
+        })
+
+    # Test-window rows: the actual, persistence and every committed per-row forecast.
+    tw = next(w for w in backtest["windows"] if w["id"] == TEST_WINDOW)
+    rows = baseline_rows(actuals, tw["fit_through"][:7], months_between(tw["first_month"], tw["last_month"]))
+    rows = rows.drop(columns="SeasonalNaive")
+    for model, fname in FORECAST_FILES.items():
+        f = pd.DataFrame(_load(fname))[["station_id", "month", "p50"]].rename(columns={"p50": model})
+        rows = rows.merge(f, on=["station_id", "month"], how="inner", validate="one_to_one")
+    if len(rows) != 300:
+        raise SystemExit(f"expected 300 test-window rows, got {len(rows)}")
+    for model in FORECAST_FILES:
+        got = round(wape(rows["actual"], rows[model]), 2)
+        if got != published[(TEST_WINDOW, model)]["wape"]:
+            raise SystemExit(f"{model}: test WAPE {got} does not match backtest_windows.json")
+
+    per_station = {m: station_wape(rows, m) for m in ("SARIMA", *COMPARATORS)}
+
+    # 2. Stations won per window.
+    wins = []
+    for w in backtest["windows"]:
+        beats = {short: published[(w["id"], long)]["stations_sarima_beats"] for short, long in BACKTEST_NAMES.items()}
+        entry = {"window": w["id"], "stations": 50, "sarima_beats": beats}
+        if w["id"] == TEST_WINDOW:
+            for comp in ("Prophet", "SeasonalNaive"):
+                computed = int((per_station["SARIMA"] < per_station[comp]).sum())
+                if computed != beats[comp]:
+                    raise SystemExit(f"{comp}: {computed} station wins does not match backtest_windows.json")
+            beats["Persistence"] = int((per_station["SARIMA"] < per_station["Persistence"]).sum())
+            entry["source"] = ("computed from forecasts_*.json and ridership_actuals.json (Prophet and "
+                               "SeasonalNaive agree with backtest_windows.json); Chronos1_ZeroShot from "
+                               "backtest_windows.json")
+        else:
+            entry["source"] = ("backtest_windows.json (stations_sarima_beats); website/data has no per-row "
+                               "forecasts for this window")
+        wins.append(entry)
+
+    # 3. Paired tests on the test window.
+    tests = []
+    for comp in COMPARATORS:
+        station_diff = per_station["SARIMA"] - per_station[comp]
+        row_diff = (rows["SARIMA"] - rows["actual"]).abs() - (rows[comp] - rows["actual"]).abs()
+        tests.append({
+            "window": TEST_WINDOW,
+            "comparison": f"SARIMA vs {comp}",
+            "station_level": paired_wilcoxon(station_diff.to_numpy(), method="exact"),
+            "row_level": paired_wilcoxon(row_diff.to_numpy(), method="approx"),
+        })
+
+    return {
+        "generated_by": "scripts/significance.py",
+        "command": COMMAND,
+        "inputs": [f"website/data/{n}" for n in
+                   ("ridership_actuals.json", "backtest_windows.json", *FORECAST_FILES.values())],
+        "definitions": {
+            "wape": "sum |forecast - actual| / sum actual * 100, pooled over the rows",
+            "persistence": "every month of the window = the station's actual in the origin month (the last observed month)",
+            "seasonal_naive": "every month = the station's actual 12 months earlier",
+            "test": "Wilcoxon signed-rank, two-sided, zero_method='wilcox' (scipy.stats.wilcoxon)",
+            "station_level": ("unit = station, n = 50: the difference in each station's own six-month WAPE, "
+                              "SARIMA minus comparator; exact null distribution. This is the headline test."),
+            "row_level": ("unit = station-month, n = 300: the difference in absolute error, SARIMA minus "
+                          "comparator; normal approximation. The six months of a station are dependent, so "
+                          "this p-value overstates the evidence."),
+            "sarima_beats": "number of stations where SARIMA's six-month WAPE is lower than the comparator's",
+        },
+        "baselines_by_origin": origins,
+        "wins_by_window": wins,
+        "tests": tests,
+        "tests_scope": ("Only the test window (Jul-Dec 2025) has per-row forecasts in website/data, so the "
+                        "Wilcoxon tests cover that window only."),
+    }
+
+
+def main() -> int:
+    result = build()
+    OUT.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    for o in result["baselines_by_origin"]:
+        print(f"{o['window']} (origin {o['origin']}): persistence {o['persistence_wape_pct']:.2f}%, "
+              f"seasonal naive {o['seasonal_naive_wape_pct']:.2f}%, SARIMA {o['sarima_wape_pct']:.2f}%")
+    for t in result["tests"]:
+        s, r = t["station_level"], t["row_level"]
+        print(f"{t['comparison']}: station level {s['sarima_better']}/{s['n']}, p = {s['p_value']:.3g}; "
+              f"row level {r['sarima_better']}/{r['n']}, p = {r['p_value']:.3g}")
+    print(f"wrote {OUT}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

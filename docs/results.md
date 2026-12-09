@@ -43,13 +43,27 @@ The same specification, refit at each origin:
 | Jan–Jun 2025 | Dec 2024 | 4.27% | 91.0% |
 | **Jul–Dec 2025 (test)** | Jun 2025 | **3.21%** | 96.7% |
 
-Read it as 3.2–6.4%. On the test window SARIMA beats Prophet at 46 and seasonal
-naive at 48 of 50 stations (paired Wilcoxon vs Prophet p ≈ 8e-21); its error does
-not grow with the horizon (2.6 / 2.5 / 3.3 / 3.5 / 4.4 / 2.9% for months 1–6);
-bias is −0.47%; per-station median WAPE 2.55%, 90th percentile 5.2%. The largest
-miss is Coliseum (17.9%: the August 2025 forecast was 37% high after an
-Aug–Sep 2024 spike), then Pittsburg Center (+11.8%) and Downtown Berkeley
-(−9.75%, after +24% year-over-year growth in 2025). Source:
+Read it as 3.2–6.4%. On the test window SARIMA beats Prophet at 46, persistence
+at 48 and seasonal naive at 48 of 50 stations. Paired two-sided Wilcoxon
+signed-rank tests, SARIMA vs Prophet:
+
+- **station level** (unit = station, n = 50, each station's own six-month WAPE;
+  the headline test): p = 3.0e-13;
+- row level (unit = station-month, n = 300, absolute error): p = 8.0e-21. The six
+  months of one station are dependent, so this overstates the evidence.
+
+Against persistence the station-level p is 1.8e-9 (row level 2.7e-26); against
+seasonal naive, 2.5e-14 (row level 8.9e-42). All values come from
+[significance.json](significance.json), written by `scripts/significance.py`
+from the committed `website/data` files.
+
+There is no clear growth of error with the horizon on this one window: under
+4.5% at every step (2.6 / 2.5 / 3.3 / 3.5 / 4.4 / 2.9% for months 1–6).
+Bias is −0.47%; per-station median WAPE 2.55%, 90th percentile 5.2%. The largest
+miss is Coliseum (WAPE 17.9%: the August 2025 forecast was 37% high after an
+Aug–Sep 2024 spike), then Pittsburg Center (WAPE 12.2%, bias +11.8%) and
+Downtown Berkeley (bias −9.75%, after +23% year-over-year growth in Jul–Dec
+2025; +17.2% over the full year). Source:
 [review-2026-10-28.md](review-2026-10-28.md).
 
 ## All four models across three half-years
@@ -65,6 +79,15 @@ station-months per cell; the Jul–Dec 2025 rows equal the leaderboard exactly.
 | Prophet | **5.36%** | 4.58% | 5.75% | 12 / 25 / 46 |
 | Chronos-1 zero-shot | 8.92% | 9.60% | 9.70% | 38 / 41 / 49 |
 | Seasonal naive | 6.62% | 8.17% | 10.75% | 27 / 42 / 48 |
+| Persistence ¹ | 9.06% | 13.93% | 7.41% | – / – / 48 |
+
+¹ Persistence (each station's last observed month carried forward) is not part of
+the backtest run. `scripts/significance.py` computes it from
+`website/data/ridership_actuals.json` at all three origins
+([significance.json](significance.json)). Which simple rule is better depends on the
+forecast origin: seasonal naive wins from the Jun 2024 and Dec 2024 origins,
+persistence from Jun 2025. The station counts need per-row SARIMA forecasts,
+which are committed for the test window only.
 
 Jul–Dec 2024 is not a clean holdout: Prophet's `yearly_fourier_order` and
 SARIMA's airline order were both selected by inspecting it
