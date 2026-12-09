@@ -20,7 +20,7 @@ Google Cloud.
 
 | | |
 | --- | --- |
-| Repository | https://github.com/Dhruv-cs50/transit-demand-forecasting (the course-organization copy is pending an invitation) |
+| Repository | https://github.com/Dhruv-cs50/transit-demand-forecasting (public; this is the canonical copy of the project) |
 | Public site | https://cs-163-final-project-tra-f1136.web.app |
 | Forecast API | https://transit-api-308878596074.us-west2.run.app/docs |
 | Snapshot | branch `final/pa5`; the exact commit is in `SNAPSHOT.txt` in the submitted ZIP |
@@ -37,8 +37,12 @@ uv run python scripts/significance.py          # docs/significance.json: Wilcoxo
 
 Saved results: the leaderboard's WAPE and MAE are the `2025-H2` rows of
 `website/data/backtest_windows.json` (two decimals), which also holds the other two origins. Its
-coverage column (the published, calibrated bands) is `Coverage_pct` in
-`website/data/model_comparison.json`, whose WAPE is rounded to one decimal for the site. The significance
+coverage column (the published P10–P90 bands) is `Coverage_pct` in
+`website/data/model_comparison.json`, whose WAPE is rounded to one decimal for the site. Three of
+those bands are calibrated: Prophet's, Chronos-1's and seasonal naive's (methods in
+[docs/interval-calibration.md](docs/interval-calibration.md)). SARIMA's is not: it is the model's
+own band, nominally 80%, which covered 96.7% on the test window because it is too wide; no
+calibration method passed validation for it. The significance
 tests and the persistence baseline at all three origins are in `docs/significance.json`. EDA output
 is in `docs/exploration/`, and experiment E001 in `experiments/`. Data rules are in
 `docs/data-pipeline-checklist.md`, `data/README.md` and `data/MANIFEST.md`.
