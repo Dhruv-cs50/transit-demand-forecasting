@@ -1476,7 +1476,7 @@ const About = () => (
       <div className="res">
         {[
           { lbl:'Repo · GitHub', t:'Source code', d:'Pipeline scripts, the benchmark runner (SARIMA, Prophet, seasonal naive, Chronos-1 zero-shot) and this website.', href:'https://github.com/Dhruv-cs50/transit-demand-forecasting' },
-          { lbl:'Notebook', t:'Exploratory analysis', d:'Summary statistics, seasonality, missing-data and correlation plots, made from the feature store of 25 October 2026. Ridership in the current store (28 October 2026) is identical; only its Sharks-game columns were rebuilt.', href:'https://github.com/Dhruv-cs50/transit-demand-forecasting/blob/final/pa5/transit_eda/notebooks/eda_complete.ipynb' },
+          { lbl:'Notebook', t:'Exploratory analysis', d:'Summary statistics, seasonality, missing-data and correlation plots, made from the current feature store (rebuilt 28 October 2026).', href:'https://github.com/Dhruv-cs50/transit-demand-forecasting/blob/final/pa5/transit_eda/notebooks/eda_complete.ipynb' },
           { lbl:'BART OD ridership', t:'Dataset · BART OD', d:'Public BART origin-destination monthly ridership data from BART.gov.', href:'https://www.bart.gov/about/reports/ridership' },
           { lbl:'Open-Meteo weather', t:'Dataset · Open-Meteo', d:'Free historical weather API. The feature store holds its monthly aggregates for 2019 and 2022–2025, and the cloud ingest job fetches it daily; no ranked model uses it.', href:'https://open-meteo.com' },
         ].map((r,i) => (
