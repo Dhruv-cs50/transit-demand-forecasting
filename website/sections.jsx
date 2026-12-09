@@ -42,8 +42,8 @@ const Nav = ({ dark, onToggleDark }) => {
     ['results','Results'], ['demo','Demo'], ['recs','Recommendations'], ['caltrain','Caltrain'], ['eda','EDA'], ['about','About']
   ];
   const extLinks = [
-    { href:'transit-demo.html?v=27', label:'Map Demo ↗' },
-    { href:'api-demo.html?v=26',     label:'API Playground ↗' },
+    { href:'transit-demo.html?v=28', label:'Map Demo ↗' },
+    { href:'api-demo.html?v=27',     label:'API Playground ↗' },
   ];
   const [active, setActive] = useState('overview');
   useEffect(() => {
@@ -418,7 +418,7 @@ const Dataset = () => {
           </div>
           <div className="divider" />
           <p className="text-muted" style={{ fontSize: 13 }}>
-            <span className="mono" style={{ color:'var(--ink)' }}>●</span> external data: weather for every month in the store; Sharks games from September 2019, so January–May 2019 reads as months without a game. Lags and rolling windows count calendar months; a lag that lands in 2020–21 is empty; a rolling window uses only the months in it that have data, and is empty when too few do. No ranked model reads any of these columns. A separate, pre-registered experiment that added weather and Sharks games to SARIMA found no improvement (docs/covariate-experiment.md).
+            <span className="mono" style={{ color:'var(--ink)' }}>●</span> external data: weather for every month in the store; Sharks games from September 2019, so January–August 2019 is stored as unknown, not as months without a game. Lags and rolling windows count calendar months; a lag that lands in 2020–21 is empty; a rolling window uses only the months in it that have data, and is empty when too few do. No ranked model reads any of these columns. A separate, pre-registered experiment that added weather and Sharks games to SARIMA found no improvement (docs/covariate-experiment.md).
           </p>
         </Reveal>
       </div>
@@ -611,7 +611,7 @@ const Demo = () => {
           </div>
           <div style={{ display:'flex', gap:12, flexWrap:'wrap', alignItems:'center' }}>
             <a
-              href="transit-demo.html?v=27"
+              href="transit-demo.html?v=28"
               target="_blank"
               rel="noopener noreferrer"
               style={{
@@ -769,7 +769,7 @@ const Benchmarks = () => {
             </table>
             </div>
             <p className="text-muted" style={{ fontSize: 13, margin:0, padding:'14px 18px 16px', borderTop:'1px solid var(--line)' }}>
-              The same SARIMA, refit on earlier half-year holdouts, scored {hy.rows.map(h => `${h.wape}% WAPE (${h.window})`).join(', ')}.
+              The same SARIMA, refit for each half-year holdout, scored {hy.rows.map(h => `${h.wape}% WAPE (${h.window})`).join(', ')}.
               {` The headline figure is ${hy.latestBest ? 'the best' : 'not the best'} of the ${hyWord}. `}
               {hy.fromReview ? 'The earlier figures come from the project review of 2026-10-28 (docs/review-2026-10-28.md), not from the exported data above.' : 'All of them come from backtest_windows.json, which runs every model on each window.'}
               {' '}Click a column heading to sort; click a model name to highlight it in every table and chart on the page, and again to clear it.
@@ -1452,8 +1452,8 @@ const About = () => (
           <p className="lede">
             Senior in Computer Science at San José State University.
             Interested in applied ML for transportation and infrastructure, time-series forecasting,
-            and the gap between a "good" validation MAPE and a model that anyone actually trusts on
-            a Wednesday morning service planning meeting.
+            and the gap between a "good" validation MAPE and a model that anyone actually trusts at
+            a Wednesday-morning service-planning meeting.
           </p>
           <div style={{ height: 18 }} />
           <p className="lede" style={{ fontSize: 16 }}>
@@ -1476,7 +1476,7 @@ const About = () => (
       <div className="res">
         {[
           { lbl:'Repo · GitHub', t:'Source code', d:'Pipeline scripts, the benchmark runner (SARIMA, Prophet, seasonal naive, Chronos-1 zero-shot) and this website.', href:'https://github.com/Dhruv-cs50/transit-demand-forecasting' },
-          { lbl:'Notebook', t:'Exploratory analysis', d:'Summary statistics, seasonality, missing-data and correlation plots, made from the current feature store (rebuilt 28 October 2026).', href:'https://github.com/Dhruv-cs50/transit-demand-forecasting/blob/final/pa5/transit_eda/notebooks/eda_complete.ipynb' },
+          { lbl:'Notebook', t:'Exploratory analysis', d:'Network levels, seasonality, station ranking and data coverage, plotted from the current feature store (rebuilt 28 October 2026).', href:'https://github.com/Dhruv-cs50/transit-demand-forecasting/blob/final/pa5/transit_eda/notebooks/eda_complete.ipynb' },
           { lbl:'BART OD ridership', t:'Dataset · BART OD', d:'Public BART origin-destination monthly ridership data from BART.gov.', href:'https://www.bart.gov/about/reports/ridership' },
           { lbl:'Open-Meteo weather', t:'Dataset · Open-Meteo', d:'Free historical weather API. The feature store holds its monthly aggregates for 2019 and 2022–2025, and the cloud ingest job fetches it daily; no ranked model uses it.', href:'https://open-meteo.com' },
         ].map((r,i) => (
