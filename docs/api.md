@@ -91,7 +91,8 @@ statsmodels pins have no Python 3.14 wheels, so it gets its own venv:
 ```bash
 python3.11 -m venv ~/.venvs/tdf-api-py311
 source ~/.venvs/tdf-api-py311/bin/activate
-pip install fastapi==0.115.0 "uvicorn[standard]==0.30.0" pydantic==2.7.0 pandas==2.2.0 pyarrow==16.0.0 numpy==1.26.4 PyYAML==6.0.1 scipy==1.14.1 patsy==1.0.1 statsmodels==0.14.4 httpx pytest
-python -m pytest tests/test_api.py tests/test_api_serving_store.py
+pip install fastapi==0.115.0 "uvicorn[standard]==0.30.0" pydantic==2.7.0 pandas==2.2.0 pyarrow==16.0.0 numpy==1.26.4 PyYAML==6.0.1 scipy==1.14.1 patsy==1.0.1 statsmodels==0.14.4 httpx==0.28.1 pytest==9.2.0
+python -m pytest tests/test_api.py tests/test_api_serving_store.py tests/test_ingest_gate.py -q
+python -m pytest tests/test_cloud_ingest.py -k api_accepts -q
 uvicorn machine_learning_files.api:app --reload --port 8080
 ```
