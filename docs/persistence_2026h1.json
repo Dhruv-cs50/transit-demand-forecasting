@@ -2,7 +2,7 @@
   "caveats": [
     "scored after the data arrived (Dec 9); not frozen in advance; settings unchanged from the Dec 2025 configuration",
     "The 50 stations are not independent: they share system-wide shocks (holidays, return-to-office, fare changes), so their WAPE differences are cross-sectionally correlated and the exact p-values, which assume independent stations, overstate the evidence.",
-    "December is a seasonal low for BART, so carrying it forward under-forecasts most of Jan-Jun."
+    "December 2025 (4.40 million trips) is below every Jan-Jun 2026 month (4.54-5.54 million): 2026 ran 11-20% above 2025, and March-June are busier than December in 2025 too, so carrying December forward under-forecasts."
   ],
   "checks": [
     "frozen SARIMA WAPE equals docs/frozen_2026_score.json",

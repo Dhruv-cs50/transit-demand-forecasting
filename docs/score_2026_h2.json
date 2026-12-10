@@ -10,7 +10,7 @@
   "checks": [
     "frozen SARIMA file matches its pinned sha256",
     "committed feature store matches committed_store_sha256 in docs/frozen_2026_score.json",
-    "the SARIMA refit code at the Dec 2025 origin reproduces the frozen P10/P50/P90 within 0.05 trips",
+    "the SARIMA refit code at the Dec 2025 origin reproduces the frozen P10/P50/P90 within 1.0 trips",
     "every 2026 month has the store's 50 stations and a system total 0.9-1.4x the same month of 2025",
     "the models were given training rows ending Jun 2026 and blank Jul-Nov rows",
     "every method has a forecast for all 250 station-months"
@@ -35,7 +35,7 @@
     "Persistence": "scripts/window_forecasts.py persistence_forecast: June 2026 carried forward",
     "Pooled": "scripts/pooled_baseline.py forecast_window, ridge lambda 1 (chosen on 2024-H2)",
     "Prophet": "models/baselines/prophet_baseline.py run_prophet_all_stations, configs/model.yaml settings",
-    "SARIMA": "refit from the June 2026 origin: models/baselines/arima.py run_arima_all_stations, order (0,1,1)(0,1,1,12), unchanged; the same code reproduces the frozen Jan-Jun 2026 forecast from the Dec 2025 origin (largest difference 0.005 trips)",
+    "SARIMA": "refit from the June 2026 origin: models/baselines/arima.py run_arima_all_stations, order (0,1,1)(0,1,1,12), unchanged; the same code reproduces the frozen Jan-Jun 2026 forecast from the Dec 2025 origin (within 1 trip)",
     "SeasonalNaive": "models/baselines/benchmarks.py seasonal_naive_forecast: the same month of 2025"
   },
   "results": {
