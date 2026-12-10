@@ -43,7 +43,7 @@ const Nav = ({ dark, onToggleDark }) => {
   ];
   const extLinks = [
     { href:'transit-demo.html?v=28', label:'Map Demo ↗' },
-    { href:'api-demo.html?v=27',     label:'API Playground ↗' },
+    { href:'api-demo.html?v=28',     label:'API Playground ↗' },
   ];
   const [active, setActive] = useState('overview');
   useEffect(() => {
@@ -94,10 +94,13 @@ const Hero = () => {
         <div style={{ height: 20 }} />
         <p className="lede">
           A machine‑learning pipeline that forecasts monthly ridership at all 50 BART stations,
-          six months ahead, built to support service planning decisions. Four models are scored
-          on the same holdout: SARIMA, Prophet, a seasonal‑naïve baseline and Chronos‑1
-          (chronos-t5-small), a pretrained time‑series foundation model run zero‑shot. None of the
-          ranked models uses weather or event data.
+          six months ahead, built to support service planning decisions. Seven methods are compared
+          on the same test window. Four are on this site: SARIMA, Prophet, a seasonal‑naïve baseline
+          and Chronos‑1 (chronos-t5-small), a pretrained time‑series foundation model run zero‑shot;
+          the report adds a pooled regression, ETS and persistence. On a clean Jan–Jun 2026 test,
+          SARIMA's {CLEAN_2026.sarima} WAPE is the lowest of the five single methods scored, but tied
+          with the pooled regression ({CLEAN_2026.pooled}, p = {CLEAN_2026.p}). None of the ranked
+          models uses weather or event data.
         </p>
         <div style={{ height: 28 }} />
         <div className="flex gap-md" style={{ flexWrap:'wrap' }}>
@@ -117,7 +120,7 @@ const Hero = () => {
             <div className="mono" style={{ fontSize: 11, color:'var(--ink-muted)' }}>ALL 50 STATIONS</div>
             <div style={{ display:'flex', alignItems:'baseline', gap:8 }}>
               <div className="mono" style={{ fontSize: 22, fontWeight:600, color:'var(--accent)' }}>{hs ? fmtPct(hs.best.WAPE_pct) : '—'}</div>
-              <div style={{ fontSize: 12, color:'var(--ink-muted)' }}>WAPE · lowest of four</div>
+              <div style={{ fontSize: 12, color:'var(--ink-muted)' }}>WAPE · {lowestOfSeven(hs) ? 'lowest of seven' : 'best site model'}</div>
             </div>
             <div style={{ fontSize: 11, color:'var(--ink-soft)' }}>{hs ? `${shortModel(hs.best.model)} · ${holdoutLabel(hs)}` : '—'}</div>
           </div>
@@ -168,6 +171,7 @@ const AtAGlance = () => {
   const wapeWhy = hs
     ? `WAPE = total absolute error ÷ total actual riders, over every forecast on the ${holdoutLabel(hs)}`
       + (split && split.stations && span && hs.n != null ? `: ${split.stations} stations × ${span.count} months = ${fmtInt(hs.n)} forecasts.` : '.')
+      + ` Seven methods are compared on this window: the four on this site and the report's pooled regression (${REPORT_BASELINES.pooled.test.wape}), ETS (${REPORT_BASELINES.ets.test.wape}) and persistence (${PERSISTENCE_TEST_WAPE.toFixed(2)}%).`
       + ' No point-forecast setting was tuned on this window, but SARIMA was chosen as the deployed model after it was scored.'
     : 'Loading the model comparison…';
   const wf = widthFactor(hs && hs.sarima);
@@ -177,7 +181,7 @@ const AtAGlance = () => {
     + (wf ? ` ${widthFactorSentence(wf)}` : '');
   const items = [
     { ic: <I.target />, num: hs ? hs.best.WAPE_pct.toFixed(1) : '—', unit:'% WAPE',
-      lbl: hs ? `${shortModel(hs.best.model)}, lowest of four${hs.prophet && hs.prophet !== hs.best ? ` — vs ${fmtPct(hs.prophet.WAPE_pct)} Prophet` : ''}` : 'Lowest WAPE',
+      lbl: hs ? `${shortModel(hs.best.model)}, ${lowestOfSeven(hs) ? 'lowest of seven' : 'best of the four site models'}${hs.prophet && hs.prophet !== hs.best ? ` — vs ${fmtPct(hs.prophet.WAPE_pct)} Prophet` : ''}` : 'Lowest WAPE',
       delta: hs ? `${holdoutLabel(hs)}${hs.n != null ? ` · ${fmtInt(hs.n)} station-months` : ''}` : 'loading…',
       why: wapeWhy, href:'#bench', hrefLabel:'See the benchmark table' },
     { ic: <I.chart />, num: '50', unit:' stations', lbl:'Full BART network covered', delta:'Entry-station boardings',
@@ -227,7 +231,7 @@ const Method = () => {
       ],
       details:'The weather and game data reach December 2025, the test window included. That weather is observed, so for the test window it is hindsight, not a forecast.' },
     { ic: <I.brain />, n:'03', t:'Modeling', tools:['Chronos-1','Prophet','SARIMA','Seasonal naive'],
-      head: hs ? `${shortModel(hs.best.model)} has the lowest WAPE of the four site models: ${fmtPct(hs.best.WAPE_pct)} on the ${holdoutLabel(hs)}. At station level it ties the report's pooled regression.` : 'Four models compared on one holdout.',
+      head: hs ? `${shortModel(hs.best.model)} has the lowest WAPE of the ${lowestOfSeven(hs) ? 'seven methods compared' : 'four site models'}: ${fmtPct(hs.best.WAPE_pct)} on the ${holdoutLabel(hs)}. At station level it ties the report's pooled regression, and on Jan–Jun 2026 its ${CLEAN_2026.sarima} is the lowest of five single methods but still tied with pooled (${CLEAN_2026.pooled}, p = ${CLEAN_2026.p}).` : 'Seven methods compared on one test window.',
       bullets:[
         'Chronos-1 (amazon/chronos-t5-small), applied zero-shot.',
         'SARIMA, Prophet and a seasonal-naive baseline.',
@@ -658,6 +662,35 @@ const REPORT_BASELINES = {
             test: { wape: '4.06%' } },
 };
 
+/* Persistence (every month = the origin month's actual), the third method the
+   report scores on the test window that this site does not carry:
+   docs/significance.json, baselines_by_origin, 2025-H2. The four site models
+   plus pooled, ETS and persistence are the report's seven methods. */
+const PERSISTENCE_TEST_WAPE = 7.41;
+
+/* True when the site's best model (hs.best, scored on the Jul–Dec 2025 test
+   window) also beats the three report-only methods there, so "lowest of seven"
+   is what the numbers say. Otherwise the copy falls back to "the four site
+   models". */
+const lowestOfSeven = hs => !!hs && [REPORT_BASELINES.pooled.wape['2025-H2'], REPORT_BASELINES.ets.wape['2025-H2'], PERSISTENCE_TEST_WAPE]
+  .every(w => hs.best.WAPE_pct < w);
+
+/* The clean test on Jan–Jun 2026 (docs/alternatives_2026_score.json): the frozen
+   SARIMA forecast against the other single methods run on it (pooled, ETS,
+   Prophet, seasonal naive; Chronos-1 was not run on 2026). SARIMA has the
+   lowest WAPE of those five, but the pooled regression is a statistical tie
+   (Wilcoxon, 29 of 50 stations, p = 0.1117). The SARIMA + pooled average
+   (4.10%) is not a single method, so "of the five single methods". */
+const CLEAN_2026 = { sarima: '4.21%', pooled: '4.43%', sarimaBetter: 29, p: '0.11' };
+
+/* Trip-weighted WAPE gap, SARIMA minus pooled, in points, with its 95% station
+   bootstrap interval (docs/wape_difference_ci.json). Negative = SARIMA better.
+   The interval excludes zero on the test window only, not on Jan–Jun 2025. */
+const POOLED_GAP = {
+  test:   { pp: '−0.79', ci: '[−1.34, −0.22]' },   // 2025-H2
+  h1_2025: { pp: '−0.32', ci: '[−1.09, +0.58]' },  // 2025-H1
+};
+
 /* SARIMA's WAPE on each half-year holdout, oldest first, for the Method and
    Benchmarks copy: from backtest_windows.json when it is usable (bt from
    backtestStats), else the review's three figures (fromReview). `latestBest`
@@ -680,7 +713,9 @@ const Benchmarks = () => {
   const benchScope = hs ? [hs.window, hs.n != null && `${fmtInt(hs.n)} station-months`].filter(Boolean).join(', ') : '';
   const benchLede = `All four site models evaluated on the same temporal split${benchScope ? ` (${benchScope})` : ''}. Their point-forecast settings were not tuned on this holdout, but SARIMA was chosen as the deployed model after seeing it, and interval methods were revised after three looks at it. Lower WAPE and MAE is better.`
     + (hs ? ` ${shortModel(hs.best.model)} reaches ${fmtPct(hs.best.WAPE_pct)} WAPE${hs.prophet && hs.prophet !== hs.best ? `, ahead of Prophet at ${fmtPct(hs.prophet.WAPE_pct)}` : ''}.` : '')
-    + ` The report also scores a pooled regression (${REPORT_BASELINES.pooled.test.wape} WAPE) and ETS (${REPORT_BASELINES.ets.test.wape}), both added in December; at station level SARIMA and the pooled model are a statistical tie (SARIMA better at ${REPORT_BASELINES.pooled.test.sarimaBetter} of 50 stations, p = ${REPORT_BASELINES.pooled.test.p}).`;
+    + ` The report also scores a pooled regression (${REPORT_BASELINES.pooled.test.wape} WAPE) and ETS (${REPORT_BASELINES.ets.test.wape}), both added in December; at station level SARIMA and the pooled model are a statistical tie (SARIMA better at ${REPORT_BASELINES.pooled.test.sarimaBetter} of 50 stations, p = ${REPORT_BASELINES.pooled.test.p}).`
+    + ` Weighted by trips, the gap favours SARIMA on the test window only: ${POOLED_GAP.test.pp} points (95% CI ${POOLED_GAP.test.ci}), not on Jan–Jun 2025 (${POOLED_GAP.h1_2025.pp}, ${POOLED_GAP.h1_2025.ci}).`
+    + ` On the clean Jan–Jun 2026 test, SARIMA's ${CLEAN_2026.sarima} WAPE is the lowest of the five single methods scored, but still tied with the pooled model (${CLEAN_2026.pooled}, SARIMA better at ${CLEAN_2026.sarimaBetter} of 50 stations, p = ${CLEAN_2026.p}).`;
   // Chronos recommendation: figures from the comparison; the ranking claims are
   // kept only while the numbers still say so.
   const chr = hs && hs.chronos;
