@@ -90,7 +90,8 @@ Chronos-1's and seasonal naive's bands are conformal-calibrated (methods in
 [docs/interval-calibration.md](docs/interval-calibration.md)). SARIMA's own band, nominally 80%,
 covered 96.7% on the test window because it is too wide. The site publishes it calibrated with one
 width factor (k = 0.75, fitted on 2024-H2–2025-H2, validated on Jan–Jun 2026: 83.7%, 95%
-station-bootstrap interval 78.0–89.0%; [docs/sarima-calibration-2026.md](docs/sarima-calibration-2026.md)).
+station-bootstrap interval 78.0–89.0%; [docs/sarima-calibration-2026.md](docs/sarima-calibration-2026.md);
+85.2% on Jul–Nov 2026, scored after the data arrived, k not refit, `docs/score_2026_h2.json`).
 Because 2025-H2 is one of the windows k was fitted on, SARIMA's 93.7% there is in-sample. The Results
 table below shows the own band's 96.7%. The API serves the same narrowed band (k from
 `configs/model.yaml` `interval_scale`), with the own band as `p10_raw`/`p90_raw`. The significance
@@ -138,8 +139,8 @@ monthly trips 2022–25, Embarcadero against Pittsburg Center;
   (83.7% with the published width factor k = 0.75). Worst months
   are March and June, about 6.7% too low. Reproduce with
   `uv run python scripts/score_frozen_2026.py` (result: `docs/frozen_2026_score.json`). It reads
-  the six workbooks from `data/raw/bart/` if they are there (downloaded by hand from bart.gov's
-  ridership page; git ignores the folder), and otherwise `data/actuals_2026.csv`, the same
+  the six workbooks from `data/raw/bart/` if they are there (downloaded through a web browser from
+  bart.gov's ridership page; git ignores the folder), and otherwise `data/actuals_2026.csv`, the same
   station-month numbers written from them; either way the JSON is the same. Their sha256 hashes
   are in `data/MANIFEST.md`, in the CSV and in `workbooks_sha256` in the JSON.
   `score_2026_alternatives.py`, `calibrate_sarima_2026.py` and `weekday_adjustment.py` read the
@@ -148,7 +149,7 @@ monthly trips 2022–25, Embarcadero against Pittsburg Center;
   - Three more checks, scored after the data arrived (Dec 9); not frozen in advance; settings unchanged from the Dec 2025 configuration. **Jul–Nov 2026** from a June 2026 origin (every method refit on data through Jun 2026; 250 station-months): SARIMA 3.21% (bias +1.8%), pooled 2.73% (SARIMA better at 20/50 stations, Wilcoxon p = 0.19), ETS 4.06% (37/50, p = 0.0005), Prophet 5.02% (43/50, p = 4.6e-7), persistence 7.02% (47/50), seasonal naive 12.74% (49/50); the SARIMA+pooled average, 2.52%, beats SARIMA at 33/50 (p = 0.0008). SARIMA's band covers 93.2% raw and 85.2% with k = 0.75 (not refit); its worst station is Milpitas (18.9%); Milpitas was second-worst on Jan–Jun 2026 and worst on Jul–Nov. **Persistence on Jan–Jun 2026** (Dec 2025 carried forward): 14.07%, SARIMA better at 49/50 (p = 5.3e-15). **Growth flag at the Dec 2025 origin** (`growth_flag_check.py`'s rule, unchanged): flags Millbrae (MB) and Pittsburg Center (PC), 11th and 41st of 50 by Jan–Jun 2026 SARIMA WAPE, so it misses the three worst (SO, ML, OA). See `docs/score_2026_h2.json`, `docs/persistence_2026h1.json` and `docs/growth_flag_2026.json` (`uv run python scripts/score_2026_h2.py`, about 20 s).
   - **What 2026 changes.** SARIMA is the lowest single method on Jan–Jun 2026 (six scored, persistence included), and only there: on Jul–Nov 2026 pooled was lower (a tie, p = 0.19). SARIMA stays the recommended and deployed model because it is the only method frozen before the 2026 data and, unlike the pooled model and the average, it has a P10–P90 band; not because it is the best point forecast: the SARIMA+pooled average was lower on every window from Jul 2025 on (3.12% vs 3.21% on the test window, p = 0.07; 4.10% vs 4.21% on Jan–Jun 2026, p = 0.12; 2.52% vs 3.21% on Jul–Nov 2026, p = 0.0008). The average is the lead candidate for the next frozen test, where both are frozen and scored once. Caveats: the average and pooled were added after the test window; Jul–Nov was scored after the data arrived; the station-level p-values are optimistic, because the 50 stations share monthly shocks.
   - Weekday-count test (after the fact: designed once the March and June misses were seen; nothing deployed changed): SARIMA fitted on trips per working weekday (Mon–Fri minus federal holidays) and scaled back cuts March 6.90% → 5.16% and June 6.84% → 4.10%, the two months with one more weekday than in 2025, but January and May, with one fewer, get worse (2.40% → 6.16%, 2.90% → 7.88%), so Jan–Jun WAPE rises 4.21% → 4.83% (worse at 34 of 50 stations, Wilcoxon p = 0.006), and it is worse in all three backtest windows too. See `docs/weekday_adjustment.json` (`uv run python scripts/weekday_adjustment.py`).
-- **SARIMA is best on the test window.** It beats Prophet at 46, persistence at
+- **SARIMA is the lowest single method on the test window.** It beats Prophet at 46, persistence at
   48 and seasonal naive at 48 of 50 stations. Against Prophet, a two-sided
   Wilcoxon signed-rank test with the station as the unit (n = 50) gives
   p = 3.0e-13; the row-level test (n = 300 dependent station-months) gives
@@ -191,7 +192,7 @@ monthly trips 2022–25, Embarcadero against Pittsburg Center;
   window; the interval calibration methods were revised after looking at it,
   so treat the coverage column with care. SARIMA's own band is over-wide; the
   site and the API narrow it by a width factor k = 0.75 chosen by a rule committed before
-  the check, and validated once on Jan–Jun 2026 (83.7% coverage, target 75–85%).
+  the check, and checked out of sample on Jan–Jun 2026 (83.7%, target 75–85%) and Jul–Nov 2026 (85.2%, horizons 1–5, k not refit).
   Reproduce with `uv run python scripts/calibrate_sarima_2026.py`.
 
 Full detail — calibration methods, Chronos caveats, the largest misses, and
@@ -379,7 +380,7 @@ uv run python scripts/growth_flag_check.py   # docs/growth_flag_check.json: flag
 uv run python scripts/ensemble_check.py   # docs/ensemble_check.json (after-the-fact, equal weights, nothing tuned): (SARIMA + pooled) / 2 has test WAPE 3.12% vs SARIMA 3.21%, better at 29 of 50 stations, Wilcoxon p = 0.072
 (cd forecasts/frozen && shasum -a 256 -c bart_2026H1_sarima.json.sha256)       # verify the frozen Jan–Jun 2026 forecast: "OK" (run this before any rerun)
 uv run python scripts/freeze_forecast.py --created-at 2026-12-09T05:52:20Z   # rebuilds forecasts/frozen/ (overwrites both files; do not commit a rerun)
-uv run python scripts/score_frozen_2026.py   # score it against BART's 2026 workbooks (download by hand into data/raw/bart/; hashes in data/MANIFEST.md), or data/actuals_2026.csv without them -> docs/frozen_2026_score.json: WAPE 4.21%, seasonal naive 12.56%
+uv run python scripts/score_frozen_2026.py   # score it against BART's 2026 workbooks (download through a web browser into data/raw/bart/; hashes in data/MANIFEST.md), or data/actuals_2026.csv without them -> docs/frozen_2026_score.json: WAPE 4.21%, seasonal naive 12.56%
 ```
 
 The covariate experiment reads the enriched store, so run `Processing/feature_engineering.py`

@@ -4,8 +4,9 @@ Live: **https://transit-api-308878596074.us-west2.run.app** (Swagger UI at
 [`/docs`](https://transit-api-308878596074.us-west2.run.app/docs)).
 Code: `machine_learning_files/api.py`.
 
-The API serves **SARIMA airline (0,1,1)(0,1,1,12)**, the leaderboard's best
-model. Each `/forecast` fits it for the requested station on demand, with the
+The API serves **SARIMA airline (0,1,1)(0,1,1,12)**, the lowest single method
+on the leaderboard's test window (the SARIMA–pooled average, added after the
+fact, scored 3.12% against its 3.21%). Each `/forecast` fits it for the requested station on demand, with the
 same functions `benchmarks.py` scores (`fit_station` / `predict_station` in
 `models/baselines/arima.py`).
 
@@ -46,7 +47,8 @@ same functions `benchmarks.py` scores (`fit_station` / `predict_station` in
   factor, k = 0.75, the same band the website publishes:
   `p10 = p50 - k (p50 - p10_raw)`, `p90 = p50 + k (p90_raw - p50)`. k was fitted
   on the 2024-H2, 2025-H1 and 2025-H2 backtests and held 83.7% of Jan–Jun 2026
-  actuals ([sarima-calibration-2026.md](sarima-calibration-2026.md)). It is set in
+  actuals ([sarima-calibration-2026.md](sarima-calibration-2026.md)) and 85.2% of
+  Jul–Nov 2026 (scored after the data arrived, k not refit; `docs/score_2026_h2.json`). It is set in
   `configs/model.yaml` (`interval_scale.SARIMA`); `tests/test_api.py` checks it
   against `docs/sarima_calibration_2026.json`.
 - `p10_raw`/`p90_raw` are SARIMA's own band, which covered 96.7% of the Jul–Dec

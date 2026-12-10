@@ -109,7 +109,7 @@ applying them to 2024 would leak.
 Point accuracy is sound; interval calibration is less settled. Seasonal naive's
 and Chronos-1's P10–P90 bands landed in 75–85% on the holdout; Prophet's and
 SARIMA's did not, and that is a single six-month window. SARIMA's band was later
-narrowed by one width factor and checked once on Jan–Jun 2026 (below).
+narrowed by one width factor and checked on Jan–Jun 2026 and Jul–Nov 2026 (below).
 
 - **Seasonal naive:** its band is fit to recent errors, a weighted conformal
   quantile over forecasts from every month since December 2023, wider above P50
@@ -130,8 +130,9 @@ narrowed by one width factor and checked once on Jan–Jun 2026 (below).
   committed before it was run ([sarima-calibration-2026.md](sarima-calibration-2026.md)),
   narrows it around P50 by one width factor, k = 0.75, fitted on the three
   backtest windows pooled. It covers 93.7% on the test window (in-sample: that
-  window is one of the three) and 83.7% on the frozen Jan–Jun 2026 forecast,
-  inside 75–85%. The site and, since 2026-12-09, the API publish this narrowed
+  window is one of the three), 83.7% on the frozen Jan–Jun 2026 forecast,
+  inside 75–85%, and 85.2% on Jul–Nov 2026 (scored after the data arrived,
+  k not refit, horizons 1–5; [score_2026_h2.json](score_2026_h2.json)). The site and, since 2026-12-09, the API publish this narrowed
   band; the API also returns the own band as `p10_raw`/`p90_raw`, and every
   response's `interval` says which band `p10`/`p90` is.
 - Calibration never touches the point forecast: WAPE and MAE are identical with

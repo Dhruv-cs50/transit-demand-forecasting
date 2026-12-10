@@ -123,8 +123,9 @@ shasum -a 256 "Ridership Report 2019.zip" "BART Ridership 2022.zip" \
 
 ### 2026 workbooks (scoring and the live API)
 
-Eleven loose workbooks, Jan–Nov 2026, downloaded by hand from
-<https://www.bart.gov/about/reports/ridership> on **2026-12-09**, after the
+Eleven loose workbooks, Jan–Nov 2026, downloaded through a web browser from
+<https://www.bart.gov/about/reports/ridership> on **2026-12-09** (by Claude, at my
+request; bart.gov blocks scripted downloads with HTTP 403), after the
 Jan–Jun 2026 forecast was frozen. Keep them in `data/raw/bart/` (gitignored).
 They are used for two things:
 
