@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
-<link rel="stylesheet" href="assistant.css?v=1"/>
+<link rel="stylesheet" href="assistant.css?v=2"/>
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -48,7 +48,7 @@ html, body { height: 100%; overflow: hidden; font-family: var(--sans); backgroun
 /* layout — absolute so Leaflet/GMaps gets exact pixel size */
 #mapWrap {
   position: fixed;
-  top: 48px; left: 0; bottom: 0; right: 340px;
+  top: 48px; left: 0; bottom: 0; right: 360px;
 }
 #map { position: absolute; inset: 0; }
 .map-note {
@@ -60,13 +60,16 @@ html, body { height: 100%; overflow: hidden; font-family: var(--sans); backgroun
 .map-note[hidden] { display: none; }
 .map-down { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; color: var(--sub); font-size: 13px; }
 .stn-dot { border-radius: 50%; box-sizing: border-box; box-shadow: 0 1px 4px rgba(0,0,0,.35); cursor: pointer; }
+/* route start / end marker on the Leaflet fallback map (Google draws its own) */
+.route-pin { width: 26px; height: 26px; border-radius: 50%; border: 3px solid #fff; color: #fff;
+  font: 700 13px/20px var(--sans); text-align: center; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
 
 .sidebar {
   position: fixed;
-  top: 48px; right: 0; bottom: 0; width: 340px;
+  top: 48px; right: 0; bottom: 0; width: 360px;
   background: var(--surface); border-left: 1px solid var(--line);
   overflow-y: auto; overflow-x: hidden;
-  padding: 16px; display: flex; flex-direction: column; gap: 14px;
+  padding: 16px 18px; display: flex; flex-direction: column; gap: 12px;
 }
 
 @media (max-width: 700px) {
@@ -149,9 +152,13 @@ hr.sep { border: none; border-top: 1px solid var(--line); }
 .sidebar [hidden] { display: none; }
 
 /* legend */
-.legend { display: flex; align-items: center; gap: 8px; }
-.legend-bar { flex: 1; height: 8px; border-radius: 4px; background: linear-gradient(to right, #2f8f5b, #d4a64a, #ee6c4d); }
+.legend { display: flex; align-items: center; gap: 6px; max-width: 200px; }
+.legend-bar { flex: 1; height: 6px; border-radius: 3px; background: linear-gradient(to right, #2f8f5b, #d4a64a, #ee6c4d); }
 .legend-lbl { font-size: 10px; color: var(--faint); white-space: nowrap; }
+/* the long data note sits behind a one-line "About these numbers" toggle */
+.more { margin-top: 6px; }
+.more summary { font-size: 11px; color: var(--sub); cursor: pointer; }
+.more .hint { margin-top: 4px; }
 </style>
 </head>
 <body>
@@ -253,7 +260,7 @@ hr.sep { border: none; border-top: 1px solid var(--line); }
     <div class="cf-target" id="cfTarget">—</div>
     <button class="cf-btn" id="cfBtn" type="button">Forecast on Cloud Run</button>
     <div class="cf-out" id="cfOut" aria-live="polite"></div>
-    <div class="hint">Calls the SARIMA model deployed on Google Cloud Run. The forecast is monthly: the hour, day, weather and event controls above are illustrative and do not change it.</div>
+    <div class="hint">Calls the SARIMA model deployed on Google Cloud Run. The forecast is monthly: the hour, day, weather and event controls above are illustrative and do not change it. Its P10/P90 is the same band as the project page: SARIMA's own band narrowed by the width factor k = 0.75, with the unnarrowed values in p10_raw/p90_raw.</div>
   </div>
 
   <hr class="sep"/>
@@ -270,11 +277,13 @@ hr.sep { border: none; border-top: 1px solid var(--line); }
       <div class="legend-bar"></div>
       <span class="legend-lbl">High</span>
     </div>
+    <details class="more"><summary>About these numbers</summary>
     <div class="hint" id="dataNote">Built-in illustrative station levels are shown. The hour-of-day curve, day-of-week, weather and event multipliers and all VTA levels are illustrative, not modeled. The load index is a unitless relative level, not a rider count.</div>
+    </details>
   </div>
 
 </aside>
-<script src="assistant.js?v=4"></script>
+<script src="assistant.js?v=5"></script>
 
 <script>
 /* ── Station data ─────────────────────────────────────────────── */
@@ -478,8 +487,9 @@ function calcHeat(stations) {
    off, timeout) we swap in Leaflet + OpenStreetMap tiles. Both expose the same
    small interface so redraw() and the controls do not care which one is live:
      clear()                      remove all lines and markers
-     line(pts, color)             pts = [[lat,lng],…]
+     line(pts, color, o)          pts = [[lat,lng],…]; o (optional) = { weight, opacity, z }
      dot(s, v, col, hot, html, onPick)  station marker + click popup; onPick runs on click
+     pin(p, label, color, title)  route start/end marker: a filled circle with a letter
      view(sys)                    recentre for BART / VTA
      setDark(bool)                restyle for dark mode                      */
 const CENTER = { bart: [37.76, -122.27, 10], vta: [37.35, -121.92, 11] };
@@ -526,10 +536,18 @@ function googleRenderer() {
       polylines.forEach(p => p.setMap(null));
       markers = []; polylines = [];
     },
-    line(pts, color) {
+    line(pts, color, o = {}) {
       polylines.push(new google.maps.Polyline({
         path: pts.map(p => ({ lat: p[0], lng: p[1] })), map,
-        strokeColor: color, strokeOpacity: 0.8, strokeWeight: 4,
+        strokeColor: color, strokeOpacity: o.opacity ?? 0.8, strokeWeight: o.weight ?? 4, zIndex: o.z ?? 1,
+      }));
+    },
+    pin(p, label, color, title) {
+      markers.push(new google.maps.Marker({
+        position: { lat: p[0], lng: p[1] }, map, title, zIndex: 2000,
+        label: { text: label, color: '#ffffff', fontWeight: '700', fontSize: '13px' },
+        icon: { path: google.maps.SymbolPath.CIRCLE, scale: 12, fillColor: color, fillOpacity: 1,
+                strokeColor: '#ffffff', strokeWeight: 3 },
       }));
     },
     dot(s, v, col, hot, html, onPick) {
@@ -570,7 +588,14 @@ function leafletRenderer() {
   const r = {
     name: 'leaflet', map,
     clear() { lines.clearLayers(); dots.clearLayers(); },
-    line(pts, color) { L.polyline(pts, { color, weight: 4, opacity: 0.8 }).addTo(lines); },
+    line(pts, color, o = {}) { L.polyline(pts, { color, weight: o.weight ?? 4, opacity: o.opacity ?? 0.8 }).addTo(lines); },
+    pin(p, label, color, title) {
+      const icon = L.divIcon({
+        className: '', iconSize: [26, 26], iconAnchor: [13, 13],
+        html: `<div class="route-pin" style="background:${color}">${label}</div>`,
+      });
+      L.marker(p, { icon, title, zIndexOffset: 2000 }).addTo(dots);
+    },
     dot(s, v, col, hot, html, onPick) {
       const sz = Math.round((8 + v * 10) * 2);
       const icon = L.divIcon({
@@ -696,21 +721,38 @@ function initMap() {
 }
 
 /* ── Route assistant ─────────────────────────────────────────── */
-/* onRoute keeps the path so redraw() repaints it, and fits the existing map to it. */
-const ROUTE = { path: null, color: '#ee6c4d' };
+/* assistant.js calls this with { option, path } when a route is shown or picked,
+   and with null when the route is cleared (a new question or "Clear route").
+   ROUTE keeps the path so redraw() repaints it. While a route is on the map the
+   station circles are hidden and the network lines are faded, so the route is the
+   one bold thing on screen. Clearing brings them back and recentres the map. */
+const ROUTE = { path: null, color: '#ee6c4d' };   /* the site's accent colour */
 function showAssistantRoute(r) {
+  const had = !!ROUTE.path;
   ROUTE.path = r && r.path && r.path.length > 1 ? r.path : null;
+  document.documentElement.classList.toggle('has-route', !!ROUTE.path);
   redraw();
-  if (!R || !ROUTE.path) return;
+  if (!R) return;
+  if (!ROUTE.path) { if (had) R.view(S.sys); return; }   /* cleared: back to the network view */
   try {
     if (R.name === 'google') {
       const b = new google.maps.LatLngBounds();
       ROUTE.path.forEach(p => b.extend({ lat: p[0], lng: p[1] }));
-      R.map.fitBounds(b, 40);
+      R.map.fitBounds(b, 60);
     } else if (R.name === 'leaflet') {
-      R.map.fitBounds(ROUTE.path, { padding: [40, 40] });
+      R.map.fitBounds(ROUTE.path, { padding: [60, 60] });
     }
   } catch (e) { /* fitting is cosmetic */ }
+}
+
+/* Draws the route: a wide white casing under a bold accent line (so it stands out
+   on top of the coloured BART lines), plus A (start) and B (end) markers. */
+function drawRoute() {
+  const p = ROUTE.path, first = p[0], last = p[p.length - 1];
+  R.line(p, '#ffffff', { weight: 11, opacity: 1, z: 10 });
+  R.line(p, ROUTE.color, { weight: 6, opacity: 1, z: 11 });
+  R.pin(first, 'A', ROUTE.color, 'Start');
+  R.pin(last, 'B', '#14151a', 'End');
 }
 
 /* ── Draw ────────────────────────────────────────────────────── */
@@ -724,13 +766,14 @@ function redraw() {
   /* lines */
   const byId={};
   stations.forEach(s => { byId[s.id]=s; });
+  const routeOn = !!(ROUTE.path && ROUTE.path.length > 1);
   if (R) lines.forEach(ln => {
     const path = ln.ids.map(id=>byId[id]).filter(Boolean).map(s=>[s.lat,s.lng]);
     if (path.length < 2) return;
-    R.line(path, ln.c);
+    R.line(path, ln.c, { opacity: routeOn ? 0.3 : 0.8 });   /* faded while a route is shown */
   });
   /* the route assistant's chosen option, drawn over the network lines */
-  if (R && ROUTE.path && ROUTE.path.length > 1) R.line(ROUTE.path, ROUTE.color);
+  if (R && routeOn) drawRoute();
 
   /* markers */
   /* Ties in heat (several stations clamp at the 2.4 ceiling) are broken by the
@@ -746,7 +789,8 @@ function redraw() {
   });
   const top3 = new Set(ranked.slice(0,3).map(r=>r.s.id));
 
-  if (R) stations.forEach((s,i) => {
+  /* station circles: hidden while a route is shown, back when it is cleared */
+  if (R && !routeOn) stations.forEach((s,i) => {
     const v    = heat[i];
     const col  = heatColor(v);
     const hot  = top3.has(s.id);

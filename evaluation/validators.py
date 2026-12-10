@@ -42,7 +42,6 @@ from enum import Enum
 from pathlib import Path
 from typing import List
 
-import numpy as np
 import pandas as pd
 
 log = logging.getLogger(__name__)
@@ -384,7 +383,7 @@ def check_event_coverage(df: pd.DataFrame) -> List[ValidationResult]:
                 results.append(ValidationResult(
                     check="event_proximity_score",
                     severity=Severity.INFO,
-                    message=f"Event proximity scores look healthy on game days",
+                    message="Event proximity scores look healthy on game days",
                 ))
 
     results.append(ValidationResult(

@@ -4,7 +4,7 @@ This runbook documents how to rebuild the project data, models, validation outpu
 
 ## Prerequisites
 
-Python 3.14.0 and the pinned environment from the README's Setup section:
+Python 3.14.0 and the pinned environment from the README's [Quick start](../README.md#quick-start) section:
 
 ```bash
 python3.14 -m venv ~/.venvs/tdf-py314
@@ -20,11 +20,9 @@ Review `configs/sources.yaml` before running ingestion. Replace placeholder keys
 
 | Source | Script | Notes |
 | --- | --- | --- |
-| BART OD ridership | `machine_learning_files/bart_od_from_xlsx.py` | Current primary target source. bart.gov answers automated requests with HTTP 403, so the Ridership workbooks are downloaded by hand (see `data/MANIFEST.md`); this script converts them into `data/raw/transit/bart/`. `fetch_bart_od.py` exists but cannot download them. |
-| 511 SF Bay transit | `machine_learning_files/fetch_511_transit.py` | Requires a 511 API key. Used for future higher-frequency expansion. |
+| BART OD ridership | `machine_learning_files/bart_od_from_xlsx.py` | Current primary target source. bart.gov answers automated requests with HTTP 403, so the Ridership workbooks are downloaded by hand (see `data/MANIFEST.md`); this script converts them into `data/raw/transit/bart/`. `legacy/fetch_bart_od.py` was meant to but cannot download them. |
 | Open-Meteo weather | `machine_learning_files/fetch_weather_openmeteo.py` | No API key required. Uses station coordinates from `configs/sources.yaml`. |
-| NHL and Ticketmaster events | `machine_learning_files/fetch_events.py` | NHL API is public; Ticketmaster requires an API key. |
-| Caltrans PeMS roads | `models/baselines/fetch_pems_roads.py` | PeMS often requires authenticated manual download. |
+| NHL schedule (Sharks home games) | `machine_learning_files/fetch_events.py` | NHL API is public. Its Ticketmaster branch needs a key the project does not have, so no other events are fetched. |
 
 The cloud job fetches Open-Meteo weather and the Sharks schedule itself (see [Cloud ingest job](#cloud-ingest-job)); the commands below are the local path.
 
@@ -125,8 +123,7 @@ Expected outputs:
   `n` (and `n_expected`). Otherwise the export refuses it: an error is logged,
   nothing is published (the export stages every file and moves them into
   `website/data/` only if all succeed, so the previous set stays in place),
-  and the export **exits 1**, so `scripts/run_pipeline.sh` stops before its
-  deploy message.
+  and the export **exits 1**, so a calling script with `set -e` stops there.
 - `website/data/model_comparison.json` — one entry per model from
   `evaluation/outputs/benchmark_leaderboard.csv`.
 
@@ -138,14 +135,19 @@ the averaging window or a non-finite average.
 ### 7. Deploy website
 
 ```bash
-gcloud app deploy website/app.yaml --quiet
+firebase deploy --only hosting
 ```
 
-The live site (https://cs-163-final-project-tra-f1136.wl.r.appspot.com) is served
-by App Engine Standard, configured via `website/app.yaml` — not Firebase
-Hosting. `firebase deploy --only hosting` will succeed without error but
-publishes to an unused Firebase Hosting site, leaving the real production URL
-unchanged.
+The live site is Firebase Hosting (https://cs-163-final-project-tra-f1136.web.app),
+configured in `firebase.json`, which serves the `website/` folder. An older copy of
+the site on App Engine Standard
+(https://cs-163-final-project-tra-f1136.wl.r.appspot.com, `website/app.yaml`) was
+stopped on 2026-12-09: it served an out-of-date build (raw band, no k = 0.75). The app was
+disabled (serving status `USER_DISABLED`), so the address returns 404; its ten versions and
+files were kept. Its versions use automatic scaling, which `gcloud app versions stop` refuses.
+Rollback, which re-serves the old copy:
+`curl -X PATCH -H "Authorization: Bearer $(gcloud auth print-access-token)" -H "Content-Type: application/json" "https://appengine.googleapis.com/v1/apps/cs-163-final-project-tra-f1136?updateMask=servingStatus" -d '{"servingStatus":"SERVING"}'`
+(or Console: App Engine > Settings > Enable application).
 
 ## Cloud ingest job
 
@@ -191,8 +193,8 @@ Exit codes: `0` published or unchanged; `1` the build or the gate failed; `2` a 
 ### What this does and does not change
 
 - The API's SARIMA reads only `ridership`. Weather and Sharks data the job fetches cannot change a forecast. A new BART
-  workbook can: it adds months, so the store's last month (`/health` `store_last_month`, 2025-12-01 on 2026-10-28) moves
-  and the default forecast starts the month after it.
+  workbook can: it adds months, so the store's last month (`/health` `store_last_month`: 2025-12-01 until 2026-12-09,
+  2026-11-01 since) moves and the default forecast starts the month after it.
 - **BART is manual.** bart.gov answers automated requests with HTTP 403. Download the workbook in a browser, upload it,
   and run the job (or wait for the 03:15 run). The API picks the new store up within `STORE_TTL_SECONDS` (600) or on its next cold start:
 
@@ -202,7 +204,12 @@ gcloud run jobs execute transit-ingest --region us-west2 --wait
 ```
 
   The gate rejects a store with a month later than the last closed month.
-  No 2026 workbook has been uploaded yet, so this path has not run in the cloud (story S9-13).
+  This path ran on **2026-12-09** (story S9-13 / R6-LIVE): the eleven Jan–Nov 2026 workbooks (sha256s in
+  `data/MANIFEST.md`) were uploaded to `raw/bart/` and the job was run by hand (execution `transit-ingest-cltlr`).
+  All 10 gate checks passed (SARIMA backtest 3.21%) and it published run `20261209T214347Z-708184`: 3,550 rows,
+  50 stations, 2019-01 to 2026-11, store sha256 `30f64f85…`. Its 2019–2025 rows equal the previous served store
+  in every column. The serving store now runs through **Nov 2026**, so the API's default forecast is
+  **Dec 2026 – May 2027**; `as_of` 2025-06-30 and 2025-12-31 return the same values as before the upload.
 - The leaderboard, `benchmarks.py`, `export_website_data.py` and the website read the committed
   `data/processed/feature_store.parquet` (through `feature_store_enriched.parquet`, which `feature_engineering.py` builds from it). Only the API reads the cloud store.
 
@@ -216,21 +223,17 @@ gcloud run jobs execute transit-ingest --region us-west2 --wait
 | What the pointer says | `gcloud storage cat gs://…-transit-data/processed/serving.json` |
 | Why a run did not publish | `gcloud storage cat gs://…-transit-data/processed/runs/<run_id>/gate.json` |
 | Check everything | `API_URL=<API> scripts/smoke_cloud.sh` (read-only; 7 checks) |
-| Roll back | Run directories are write-once and the bucket keeps noncurrent object versions for 30 days, so an earlier `processed/serving.json` can be restored (design §6). Not rehearsed |
+| Roll back | Run directories are write-once and the bucket keeps noncurrent object versions for 30 days, so an earlier `processed/serving.json` can be restored (design §6). Pause the scheduler first (`gcloud scheduler jobs pause transit-ingest-daily --location us-west2`): the old pointer's `input_fingerprint` no longer matches `raw/**`, so the next 03:15 run would republish. Then copy the earlier generation over the pointer, e.g. `gcloud storage cp "gs://…-transit-data/processed/serving.json#1796642184388606" gs://…-transit-data/processed/serving.json` (the pre-2026 pointer, run `20261207T111518Z-4f013d`). Rehearsed on 2026-12-09 against a `file://` copy of the bucket, not on the live bucket |
 | Test without GCP | `python -m machine_learning_files.cloud_ingest --bucket file:///<dir> --dry-run` |
 
 A failed gate never publishes. If the API cannot read or verify the cloud store it logs a warning and serves
 the store baked into its image, and `/health` then reports `store_source: "baked"`.
 
-## One-command Pipeline
+## Reproducing the published results
 
-After setup, the full scripted path is:
-
-```bash
-bash scripts/run_pipeline.sh
-```
-
-This script runs `.venv311/bin/python` if that file exists and `python3` from `PATH` otherwise, so activate the Prerequisites venv first (a leftover `.venv311/` takes precedence over it). It assumes the required raw data/API credentials are available.
+The commands that rebuild the leaderboard and `website/data/*.json` from the committed feature
+store are in the root README's [Quick start](../README.md#quick-start). (`scripts/run_pipeline.sh`,
+an older one-command script that could not reproduce the table, was removed in December 2026.)
 
 ## Feature Store Schema
 
@@ -254,7 +257,7 @@ Common optional columns include:
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| `No BART OD files found` | Raw BART parquet files are missing. | bart.gov blocks automated downloads (HTTP 403): download the Ridership workbooks by hand and run `python machine_learning_files/bart_od_from_xlsx.py --zips <zips>` (see `data/MANIFEST.md`). `bart_od_from_csv.py` output is rejected by `merge_pipeline.py`. |
+| `No BART OD files found` | Raw BART parquet files are missing. | bart.gov blocks automated downloads (HTTP 403): download the Ridership workbooks by hand and run `python machine_learning_files/bart_od_from_xlsx.py --zips <zips>` (see `data/MANIFEST.md`). `legacy/bart_od_from_csv.py` output is rejected by `merge_pipeline.py`. |
 | `Feature store not found` | Merge pipeline has not run. | Run `python machine_learning_files/merge_pipeline.py`. |
 | `feature_store_enriched.parquet` missing | Feature engineering has not run. | Run `python Processing/feature_engineering.py`. |
 | Validation flags missing windows | Split cadence or source coverage changed. | Confirm `configs/model.yaml` frequency and inspect source coverage by station. |

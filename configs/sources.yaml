@@ -50,7 +50,7 @@ pems:
   base_url: "https://pems.dot.ca.gov"
   district: 4                          # District 4 = Bay Area
   data_type: "station_5min"            # 5-minute aggregated sensor data
-  # PeMS requires a manual browser session for download; see fetch_pems_roads.py
+  # PeMS requires a manual browser session for download; see legacy/fetch_pems_roads.py (retired)
 
 # --- Weather: Open-Meteo (no key required) ---
 weather:

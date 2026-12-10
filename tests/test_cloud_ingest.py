@@ -428,7 +428,6 @@ class DownNHL:
 
 class OkNHL:
     def get_schedule(self, team, start, end):
-        d = dt.date(2026, 2, 3)
         ts = pd.Timestamp("2026-02-03 19:00", tz="America/Los_Angeles")
         return pd.DataFrame([{"game_id": 1, "timestamp_start": ts, "timestamp_end": ts, "event_name": "x",
                               "event_type": "NHL Hockey", "venue": "sap_center", "is_sharks_game": True,

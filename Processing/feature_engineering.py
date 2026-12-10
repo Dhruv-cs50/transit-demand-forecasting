@@ -1,18 +1,29 @@
 """
 Processing/feature_engineering.py
 ───────────────────────────────────
-Transforms the raw merged dataset into a rich, model-ready feature matrix.
+Adds model-ready columns to the monthly feature store built by
+machine_learning_files/merge_pipeline.py and writes
+data/processed/feature_store_enriched.parquet (plus the train/val/test splits).
 
-Every function here encodes domain knowledge about Bay Area transit behaviour:
-  - HOW rain affects ridership (nonlinear — light drizzle barely matters)
-  - WHEN Sharks games drive Diridon/VTA spikes (2–3 hrs before tip-off)
-  - WHICH time windows are peak commute vs dead hours
-  - HOW far in advance a scheduled event is "visible" to the model
+The store has one row per station per month. For it this module adds:
+  - calendar columns (month, quarter, year, holiday, sin/cos encodings; the
+    hour and weekday columns are computed too but are constant on monthly rows,
+    because every timestamp is midnight on the 1st)
+  - weather flags (rain, rain intensity, very hot or cold, windy, discomfort)
+  - Sharks-game and event columns for the month
+  - station columns (hub station, capacity tier, distance from Diridon)
+  - lag and rolling columns that count calendar months (1, 2, 3, 6, 12)
 
-The output of this file feeds directly into Chronos-2 as:
-  - Past covariates  : things we know happened (historical weather, past games)
-  - Future covariates: things we already know will happen (forecast, schedule)
-  - Static features  : things that never change per station (mode, location)
+Who reads the enriched store: the benchmark (models/baselines/benchmarks.py)
+and the window backtests feed it to SARIMA, Prophet, seasonal naive and
+Chronos-1. The leaderboard's SARIMA, Prophet and Chronos-1 use only the
+ridership column; the extra columns are read by the covariate experiment
+(models/baselines/covariate_experiment.py) and by diagnostics.
+
+Some functions also have sub-daily branches (peak hours, rain onset,
+hour-scale event windows, hourly lags) from the project's hourly beginnings.
+They switch on only for data finer than monthly, so they never run on the
+monthly store.
 
 Usage:
     from Processing.feature_engineering import build_features
@@ -353,7 +364,7 @@ def add_event_features(
     # America/Los_Angeles; silently flipping it tz-aware here (whenever real
     # event data is present, i.e. almost always in production) broke any
     # later merge against a still-tz-naive frame on "timestamp" -- e.g.
-    # Processing/ablation.py's run_ablation(), which is not wrapped in a
+    # legacy/ablation.py's run_ablation() (then Processing/ablation.py), which is not wrapped in a
     # try/except -- with "You are trying to merge on datetime64[us] and
     # datetime64[us, America/Los_Angeles] columns". A tz-aware copy
     # (ts_for_calc, below) is used for this function's own delta math
@@ -591,8 +602,8 @@ def add_lag_features(
     data against its min_periods. A station with two rows in one calendar
     month raises ValueError. The sub-monthly lags shift by rows.
 
-    These help the baseline models (Prophet, ARIMA) and can also be
-    used as additional context features alongside Chronos-2.
+    The leaderboard's models do not read these columns (they use ridership
+    only); they are available to the covariate experiment and diagnostics.
     """
     if target_col not in df.columns or "station_id" not in df.columns:
         return df
@@ -648,7 +659,7 @@ def build_features(
         add_lags  : whether to compute lag features (skip for inference-only pipelines)
 
     Returns:
-        Enriched DataFrame ready to pass into Chronos-2 or baseline models.
+        Enriched DataFrame, written by main() to feature_store_enriched.parquet.
     """
     n_input = len(df)
     n_input_cols = len(df.columns)
@@ -681,8 +692,6 @@ def build_features(
 # ── Standalone script ──────────────────────────────────────────────────────────
 
 def main():
-    import yaml
-
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -743,12 +752,11 @@ def main():
 
     # Regenerate data/processed/splits/{train,val,test}.parquet from the
     # enriched store. merge_pipeline.py's own main() writes these splits
-    # from the raw, pre-enrichment feature store; without redoing that here,
-    # finetune.py's load_train_val() (which reads splits/train.parquet and
-    # splits/val.parquet) would permanently train on data missing every
-    # column this module adds — including is_sharks_game_window — even
-    # though predict.py's Predictor.get_feature_store() serves inference
-    # from this enriched store.
+    # from the raw, pre-enrichment feature store; redoing it here gives the
+    # splits every column this module adds (including is_sharks_game_window).
+    # Readers of the splits: scripts/export_website_data.py reads
+    # splits/val.parquet, and evaluation/metrics.py's command line reads
+    # splits/test.parquet and splits/train.parquet by default.
     from machine_learning_files.merge_pipeline import load_configs, make_splits
 
     _, model_cfg = load_configs()
@@ -762,11 +770,11 @@ def main():
 
     # Print feature summary
     print(f"\n{'─'*60}")
-    print(f"Feature Engineering Summary")
+    print("Feature Engineering Summary")
     print(f"{'─'*60}")
     print(f"Input rows      : {len(df):,}")
     print(f"Output columns  : {len(df_enriched.columns)}")
-    print(f"\nFeature groups:")
+    print("\nFeature groups:")
     groups = {
         "Time":    [c for c in df_enriched.columns if any(x in c for x in ["hour", "day", "week", "month", "peak", "weekend", "holiday", "sin", "cos"])],
         "Weather": [c for c in df_enriched.columns if any(x in c for x in ["precip", "rain", "temp", "wind", "weather", "discomfort"])],

@@ -1,0 +1,708 @@
+{
+  "api": "https://transit-assistant-308878596074.us-west2.run.app",
+  "started_at": "2026-12-09T05:08:03.400523+00:00",
+  "requests": 8,
+  "warmup": {
+    "outcome": "no_routes",
+    "status": 200,
+    "first_options_s": 2.642048917012289,
+    "done_s": 2.642087999964133,
+    "server_latency_ms": {
+      "extract": 2180,
+      "routing": 216,
+      "context": 0,
+      "explain": 0,
+      "total": 2397
+    }
+  },
+  "questions": [
+    {
+      "id": "mv-sap-caltrain",
+      "message": "Mountain View Caltrain to SAP Center tomorrow at 6 pm",
+      "kind": "route",
+      "outcome": "options",
+      "status": 200,
+      "first_options_s": 3.8354767080163583,
+      "done_s": 5.553951000038069,
+      "end_s": 5.553951000038069,
+      "agencies": [
+        "Caltrain"
+      ],
+      "kinds": [
+        "options",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "caveats",
+        "done"
+      ],
+      "replaced": false,
+      "server_latency_ms": {
+        "extract": 3483,
+        "routing": 234,
+        "context": 154,
+        "explain": 1642,
+        "total": 5513
+      },
+      "caveats": {
+        "missing": [],
+        "notes": []
+      },
+      "question": null,
+      "scope_reason": null,
+      "scope_text": null,
+      "malformed_lines": 0,
+      "text": "Option 1 departs at 6:04 PM and arrives at 6:29 PM, taking 25 min. This trip uses the Caltrain Express line with 10 min of walking and no transfers. Option 2 departs at 6:22 PM and arrives at 6:51 PM, taking 29 min. It uses the Caltrain Local Weekday line with 10 min of walking and no transfers. Option 3 departs at 6:37 PM and arrives at 7:07 PM, taking 30 min. This trip uses the Caltrain Limited line with 10 min of walking and no transfers. An alert for Caltrain indicates the northbound elevator at San Mateo Station is out of service due to a technical issue. No details were unavailable.",
+      "attribution": "Routes by Google",
+      "requested_at": "2026-12-09T05:08:06.043713+00:00",
+      "suspended_s": 0.0,
+      "suspect_sleep": false,
+      "option_summary": [
+        {
+          "depart": "6:04 PM",
+          "arrive": "6:29 PM",
+          "minutes": 25,
+          "agencies": [
+            "Caltrain"
+          ],
+          "lines": [
+            "Caltrain Express"
+          ],
+          "to_stop": "San Jose Diridon"
+        },
+        {
+          "depart": "6:22 PM",
+          "arrive": "6:51 PM",
+          "minutes": 29,
+          "agencies": [
+            "Caltrain"
+          ],
+          "lines": [
+            "Caltrain Local Weekday"
+          ],
+          "to_stop": "San Jose Diridon"
+        },
+        {
+          "depart": "6:37 PM",
+          "arrive": "7:07 PM",
+          "minutes": 30,
+          "agencies": [
+            "Caltrain"
+          ],
+          "lines": [
+            "Caltrain Limited"
+          ],
+          "to_stop": "San Jose Diridon"
+        }
+      ],
+      "checks": {
+        "options": {
+          "ok": true,
+          "detail": "options"
+        },
+        "done": {
+          "ok": true,
+          "detail": "done"
+        },
+        "agencies": {
+          "ok": true,
+          "detail": [
+            "Caltrain"
+          ],
+          "expected": [
+            "Caltrain"
+          ]
+        },
+        "text_times": {
+          "ok": true,
+          "detail": [],
+          "status": "pass",
+          "sentences": []
+        }
+      },
+      "ok": true
+    },
+    {
+      "id": "powell-12th-st-oakland",
+      "message": "Powell St BART to 12th St Oakland City Center BART tomorrow at 9 am",
+      "kind": "route",
+      "outcome": "options",
+      "status": 200,
+      "first_options_s": 2.0986044590245,
+      "done_s": 4.109618375019636,
+      "end_s": 4.109618375019636,
+      "agencies": [
+        "BART"
+      ],
+      "kinds": [
+        "options",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "caveats",
+        "done"
+      ],
+      "replaced": false,
+      "server_latency_ms": {
+        "extract": 1534,
+        "routing": 501,
+        "context": 44,
+        "explain": 1976,
+        "total": 4056
+      },
+      "caveats": {
+        "missing": [],
+        "notes": []
+      },
+      "question": null,
+      "scope_reason": null,
+      "scope_text": null,
+      "malformed_lines": 0,
+      "text": "Option 1 departs at 9:04 AM and arrives at 9:22 AM, taking 18 min. This trip uses the BART Red-N line toward Richmond with 0 transfers and 3 min of walking. Option 2 departs at 9:07 AM and arrives at 9:26 AM, taking 19 min. It uses the BART Yellow-N line toward Pittsburg / Bay Point with 0 transfers and 3 min of walking. Option 3 departs at 9:01 AM and arrives at 9:33 AM, taking 32 min. This route involves 1 transfer from the BART Blue-N line to the BART Orange-N line and includes 5 min of walking. A BART.gov Alert is active. Powell St. and 12th St. Oakland City Center station figures provide monthly context, not live crowding. No tools were missing.",
+      "attribution": "Routes by Google",
+      "requested_at": "2026-12-09T05:08:11.607595+00:00",
+      "suspended_s": 0.005,
+      "suspect_sleep": false,
+      "option_summary": [
+        {
+          "depart": "9:04 AM",
+          "arrive": "9:22 AM",
+          "minutes": 18,
+          "agencies": [
+            "BART"
+          ],
+          "lines": [
+            "BART Red-N"
+          ],
+          "to_stop": "12th St / Oakland"
+        },
+        {
+          "depart": "9:07 AM",
+          "arrive": "9:26 AM",
+          "minutes": 19,
+          "agencies": [
+            "BART"
+          ],
+          "lines": [
+            "BART Yellow-N"
+          ],
+          "to_stop": "12th St / Oakland"
+        },
+        {
+          "depart": "9:01 AM",
+          "arrive": "9:33 AM",
+          "minutes": 32,
+          "agencies": [
+            "BART"
+          ],
+          "lines": [
+            "BART Blue-N",
+            "BART Orange-N"
+          ],
+          "to_stop": "12th St / Oakland"
+        }
+      ],
+      "checks": {
+        "options": {
+          "ok": true,
+          "detail": "options"
+        },
+        "done": {
+          "ok": true,
+          "detail": "done"
+        },
+        "agencies": {
+          "ok": true,
+          "detail": [
+            "BART"
+          ],
+          "expected": [
+            "BART"
+          ]
+        },
+        "text_times": {
+          "ok": true,
+          "detail": [],
+          "status": "pass",
+          "sentences": []
+        },
+        "dest_stop": {
+          "ok": true,
+          "detail": [
+            "12th St / Oakland",
+            "12th St / Oakland",
+            "12th St / Oakland"
+          ],
+          "contains": [
+            "12th st"
+          ],
+          "excludes": [
+            "west oakland"
+          ]
+        }
+      },
+      "ok": true
+    },
+    {
+      "id": "winchester-santa-teresa-vta",
+      "message": "Winchester to Santa Teresa on VTA light rail tomorrow at 9 am",
+      "kind": "route",
+      "outcome": "options",
+      "status": 200,
+      "first_options_s": 2.008368832990527,
+      "done_s": 4.515592749987263,
+      "end_s": 4.515592749987263,
+      "agencies": [
+        "BART",
+        "VTA",
+        "other"
+      ],
+      "kinds": [
+        "options",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "caveats",
+        "done"
+      ],
+      "replaced": false,
+      "server_latency_ms": {
+        "extract": 1563,
+        "routing": 327,
+        "context": 46,
+        "explain": 2539,
+        "total": 4475
+      },
+      "caveats": {
+        "missing": [],
+        "notes": []
+      },
+      "question": null,
+      "scope_reason": null,
+      "scope_text": null,
+      "malformed_lines": 0,
+      "text": "Option 1 departs at 9:12 AM and arrives at 11:51 AM, taking 159 min with 3 transfers and 15 min of walking. It uses the Shell/Pow line to MacArthur, BART Orange-S to Berryessa / North San Jose, VTA Rapid 500, and the VTA Blue Line. Option 2 departs at 9:11 AM and arrives at 11:51 AM, taking 160 min with 3 transfers and 14 min of walking. This route uses the 57 line to MacArthur before connecting to the same BART and VTA lines. Option 3 departs at 9:06 AM and arrives at 11:51 AM, taking 165 min with 3 transfers and 14 min of walking. It uses the 36 line to West Oakland and BART Green-N. VTA alerts note temporary bus stop closures. MacArthur station shows 105063 typical monthly context, not live crowding.",
+      "attribution": "Routes by Google",
+      "requested_at": "2026-12-09T05:08:15.727157+00:00",
+      "suspended_s": 0.007,
+      "suspect_sleep": false,
+      "option_summary": [
+        {
+          "depart": "9:12 AM",
+          "arrive": "11:51 AM",
+          "minutes": 159,
+          "agencies": [
+            "other",
+            "BART",
+            "VTA"
+          ],
+          "lines": [
+            "Shell/Pow",
+            "BART Orange-S",
+            "VTA Rapid 500",
+            "VTA Blue Line"
+          ],
+          "to_stop": "Santa Teresa"
+        },
+        {
+          "depart": "9:11 AM",
+          "arrive": "11:51 AM",
+          "minutes": 160,
+          "agencies": [
+            "other",
+            "BART",
+            "VTA"
+          ],
+          "lines": [
+            "57",
+            "BART Orange-S",
+            "VTA Rapid 500",
+            "VTA Blue Line"
+          ],
+          "to_stop": "Santa Teresa"
+        },
+        {
+          "depart": "9:06 AM",
+          "arrive": "11:51 AM",
+          "minutes": 165,
+          "agencies": [
+            "other",
+            "BART",
+            "VTA"
+          ],
+          "lines": [
+            "36",
+            "BART Green-N",
+            "VTA Rapid 500",
+            "VTA Blue Line"
+          ],
+          "to_stop": "Santa Teresa"
+        }
+      ],
+      "checks": {
+        "options": {
+          "ok": true,
+          "detail": "options"
+        },
+        "done": {
+          "ok": true,
+          "detail": "done"
+        },
+        "agencies": {
+          "ok": true,
+          "detail": [
+            "BART",
+            "VTA",
+            "other"
+          ],
+          "expected": [
+            "VTA"
+          ]
+        },
+        "text_times": {
+          "ok": true,
+          "detail": [],
+          "status": "pass",
+          "sentences": []
+        }
+      },
+      "ok": true
+    },
+    {
+      "id": "relative-time-berkeley-sfo",
+      "message": "Berkeley BART to SFO in 30 minutes",
+      "kind": "route",
+      "outcome": "options",
+      "status": 200,
+      "first_options_s": 3.0818054580013268,
+      "done_s": 5.351672082964797,
+      "end_s": 5.351672082964797,
+      "agencies": [
+        "BART",
+        "other"
+      ],
+      "kinds": [
+        "options",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "text",
+        "caveats",
+        "done"
+      ],
+      "replaced": false,
+      "server_latency_ms": {
+        "extract": 2633,
+        "routing": 395,
+        "context": 151,
+        "explain": 2058,
+        "total": 5237
+      },
+      "caveats": {
+        "missing": [],
+        "notes": []
+      },
+      "question": null,
+      "scope_reason": null,
+      "scope_text": null,
+      "malformed_lines": 0,
+      "text": "Option 1 departs at 9:57 PM and arrives at 10:56 PM, taking 59 min. It uses the BART Orange-S line from Downtown Berkeley to MacArthur, followed by a 2 min walk to catch the BART Yellow-S line to San Francisco International Airport. Option 2 also takes 59 min, departing at 10:17 PM and arriving at 11:16 PM. This trip follows the same route with the Orange-S line to MacArthur, a 2 min walk, and the Yellow-S line to the airport. Option 3 departs at 9:51 PM and arrives at 11:16 PM, taking 85 min. It involves a 1 min walk to the 51B bus, a 4 min walk at Rockridge, and the BART Yellow-S line. A BART.gov Alert is active. Station figures provide monthly context, not live crowding.",
+      "attribution": "Routes by Google",
+      "requested_at": "2026-12-09T05:08:20.252671+00:00",
+      "suspended_s": 0.006,
+      "suspect_sleep": false,
+      "option_summary": [
+        {
+          "depart": "9:57 PM",
+          "arrive": "10:56 PM",
+          "minutes": 59,
+          "agencies": [
+            "BART"
+          ],
+          "lines": [
+            "BART Orange-S",
+            "BART Yellow-S"
+          ],
+          "to_stop": "San Francisco International Airport"
+        },
+        {
+          "depart": "10:17 PM",
+          "arrive": "11:16 PM",
+          "minutes": 59,
+          "agencies": [
+            "BART"
+          ],
+          "lines": [
+            "BART Orange-S",
+            "BART Yellow-S"
+          ],
+          "to_stop": "San Francisco International Airport"
+        },
+        {
+          "depart": "9:51 PM",
+          "arrive": "11:16 PM",
+          "minutes": 85,
+          "agencies": [
+            "other",
+            "BART"
+          ],
+          "lines": [
+            "51B",
+            "BART Yellow-S"
+          ],
+          "to_stop": "San Francisco International Airport"
+        }
+      ],
+      "checks": {
+        "options": {
+          "ok": true,
+          "detail": "options"
+        },
+        "done": {
+          "ok": true,
+          "detail": "done"
+        },
+        "agencies": {
+          "ok": true,
+          "detail": [
+            "BART",
+            "other"
+          ],
+          "expected": []
+        },
+        "text_times": {
+          "ok": true,
+          "detail": [],
+          "status": "pass",
+          "sentences": []
+        },
+        "depart_offset": {
+          "ok": true,
+          "detail": 49.6,
+          "window": [
+            25,
+            120
+          ]
+        }
+      },
+      "ok": true
+    },
+    {
+      "id": "out-of-area-la-san-diego",
+      "message": "Los Angeles to San Diego tomorrow morning",
+      "kind": "scope",
+      "outcome": "scope",
+      "status": 200,
+      "first_options_s": null,
+      "done_s": 1.3449933329829946,
+      "end_s": 1.3449933329829946,
+      "agencies": [],
+      "kinds": [
+        "scope",
+        "done"
+      ],
+      "replaced": false,
+      "server_latency_ms": {
+        "extract": 1304,
+        "routing": 0,
+        "context": 0,
+        "explain": 0,
+        "total": 1304
+      },
+      "caveats": {
+        "missing": [],
+        "notes": []
+      },
+      "question": null,
+      "scope_reason": "out_of_area",
+      "scope_text": "Sorry, San Diego is beyond the area I know. I plan BART, VTA and Caltrain trips within the San Francisco Bay Area — try something like \"Mountain View Caltrain to SAP Center at 6 PM\".",
+      "malformed_lines": 0,
+      "text": "",
+      "attribution": null,
+      "requested_at": "2026-12-09T05:08:25.615099+00:00",
+      "suspended_s": 0.001,
+      "suspect_sleep": false,
+      "option_summary": [],
+      "checks": {
+        "scope": {
+          "ok": true,
+          "detail": "scope",
+          "reason": "out_of_area",
+          "expected": "out_of_area"
+        },
+        "done": {
+          "ok": true,
+          "detail": "done"
+        }
+      },
+      "ok": true
+    },
+    {
+      "id": "other-mode-driving",
+      "message": "What's the fastest way to drive from Palo Alto to San Jose?",
+      "kind": "scope",
+      "outcome": "scope",
+      "status": 200,
+      "first_options_s": null,
+      "done_s": 1.5048303329967894,
+      "end_s": 1.5048303329967894,
+      "agencies": [],
+      "kinds": [
+        "scope",
+        "done"
+      ],
+      "replaced": false,
+      "server_latency_ms": {
+        "extract": 1455,
+        "routing": 0,
+        "context": 0,
+        "explain": 0,
+        "total": 1455
+      },
+      "caveats": {
+        "missing": [],
+        "notes": []
+      },
+      "question": null,
+      "scope_reason": "other_mode",
+      "scope_text": "I only plan public-transit trips on BART, VTA and Caltrain, so I can't help with that one. Want a transit route instead? Try \"Mountain View Caltrain to SAP Center at 6 PM\".",
+      "malformed_lines": 0,
+      "text": "",
+      "attribution": null,
+      "requested_at": "2026-12-09T05:08:26.962620+00:00",
+      "suspended_s": 0.001,
+      "suspect_sleep": false,
+      "option_summary": [],
+      "checks": {
+        "scope": {
+          "ok": true,
+          "detail": "scope",
+          "reason": "other_mode",
+          "expected": "other_mode"
+        },
+        "done": {
+          "ok": true,
+          "detail": "done"
+        }
+      },
+      "ok": true
+    },
+    {
+      "id": "nonsense",
+      "message": "asdf qwerty purple monkey dishwasher",
+      "kind": "scope",
+      "outcome": "scope",
+      "status": 200,
+      "first_options_s": null,
+      "done_s": 1.1752902079606429,
+      "end_s": 1.1752902079606429,
+      "agencies": [],
+      "kinds": [
+        "scope",
+        "done"
+      ],
+      "replaced": false,
+      "server_latency_ms": {
+        "extract": 1136,
+        "routing": 0,
+        "context": 0,
+        "explain": 0,
+        "total": 1136
+      },
+      "caveats": {
+        "missing": [],
+        "notes": []
+      },
+      "question": null,
+      "scope_reason": "off_topic",
+      "scope_text": "Hmm, I can't help with that, but I can find you a BART, VTA or Caltrain route around the Bay. Try \"Mountain View Caltrain to SAP Center at 6 PM\".",
+      "malformed_lines": 0,
+      "text": "",
+      "attribution": null,
+      "requested_at": "2026-12-09T05:08:28.469823+00:00",
+      "suspended_s": 0.001,
+      "suspect_sleep": false,
+      "option_summary": [],
+      "checks": {
+        "scope": {
+          "ok": true,
+          "detail": "scope",
+          "reason": "off_topic",
+          "expected": "off_topic"
+        },
+        "done": {
+          "ok": true,
+          "detail": "done"
+        }
+      },
+      "ok": true
+    }
+  ],
+  "skipped": [],
+  "rate_limited": false,
+  "aggregate": {
+    "first_options": {
+      "n": 4,
+      "p50": 2.5902049585129134,
+      "p95": 3.7224260205141038,
+      "target": {
+        "p50": 2.0,
+        "p95": 3.5
+      },
+      "ok": {
+        "p50": false,
+        "p95": false
+      }
+    },
+    "done": {
+      "n": 4,
+      "p50": 4.93363241647603,
+      "p95": 5.523609162477078,
+      "target": {
+        "p50": 4.0,
+        "p95": 7.0
+      },
+      "ok": {
+        "p50": false,
+        "p95": true
+      }
+    },
+    "ok": false
+  },
+  "targets": {
+    "first_options": {
+      "p50": 2.0,
+      "p95": 3.5
+    },
+    "done": {
+      "p50": 4.0,
+      "p95": 7.0
+    }
+  },
+  "validator": "options only: the stream carries no digest, so alert and event figures are 'unverifiable'",
+  "checks_ok": true,
+  "latency_ok": false,
+  "ok": false
+}

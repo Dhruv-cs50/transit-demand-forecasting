@@ -14,6 +14,7 @@ Run from the repository root:
 from __future__ import annotations
 
 import copy
+import json
 import os
 from pathlib import Path
 
@@ -22,6 +23,7 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
+from evaluation import sarima_width_factor as swf
 from evaluation.calibration import apply_conformal, fit_conformal, load_calibrator, save_calibrator
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -65,7 +67,21 @@ def test_known_station_gets_six_monthly_forecasts_after_the_last_store_month(cli
         assert row["p10"] < row["p50"] < row["p90"]
 
 
-def test_as_of_backtest_reproduces_the_published_sarima_wape(client):
+@pytest.fixture(scope="module")
+def backtest(client) -> dict:
+    """{station: /forecast response body} for every station at as_of 2025-06-30
+    (val_end), the forecasts the leaderboard and the website's
+    forecasts_sarima.json hold. Fitted once for the tests that read them."""
+    store = pd.read_parquet(REPO_ROOT / "data/processed/feature_store.parquet")
+    out = {}
+    for station in sorted(store["station_id"].unique()):
+        r = _forecast(client, station_id=station, horizon_hours=6, as_of="2025-06-30")
+        assert r.status_code == 200, (station, r.text)
+        out[station] = r.json()
+    return out
+
+
+def test_as_of_backtest_reproduces_the_published_sarima_wape(backtest):
     # The leaderboard scores SARIMA trained through val_end (2025-06-30) on the
     # Jul-Dec 2025 holdout: 3.21% WAPE over 300 station-months.
     store = pd.read_parquet(REPO_ROOT / "data/processed/feature_store.parquet")
@@ -74,10 +90,8 @@ def test_as_of_backtest_reproduces_the_published_sarima_wape(client):
 
     abs_err = total = 0.0
     n = 0
-    for station in sorted(store["station_id"].unique()):
-        r = _forecast(client, station_id=station, horizon_hours=6, as_of="2025-06-30")
-        assert r.status_code == 200, (station, r.text)
-        for row in r.json()["forecasts"]:
+    for station, body in backtest.items():
+        for row in body["forecasts"]:
             actual = actuals[(station, pd.Timestamp(row["timestamp"]))]
             abs_err += abs(actual - row["p50"])
             total += abs(actual)
@@ -212,34 +226,53 @@ def test_health_before_the_store_loads_says_so_without_loading_it(client, monkey
 
 
 # ── Which P10/P90 band is served ───────────────────────────────────────────────
-# configs/model.yaml leaves SARIMA's band raw (calibration.models.SARIMA:
-# method none). The tests below check that the response says so, that the raw
-# band is served as SARIMA produces it, and -- with the config patched to name
-# a method -- that the saved calibrator's band is served instead, or a 503.
+# configs/model.yaml leaves SARIMA's conformal calibration off
+# (calibration.models.SARIMA: method none), so serve_band gives SARIMA's own
+# band, and interval_scale.SARIMA narrows it by the width factor k that
+# docs/sarima_calibration_2026.json validated, as the website does. The tests
+# below check the label, that p10_raw/p90_raw are SARIMA's own band and p10/p90
+# that band narrowed by k, that the backtest equals the website's
+# forecasts_sarima.json, and -- with the config patched to name a conformal
+# method -- that the saved calibrator's band is served instead (no k), or a 503.
 
-SARIMA_RAW_LABEL = "raw: no method passed validation"
+# The website's Interval_method for SARIMA's band, built from the result file.
+WIDTH_FACTOR = swf.load()
+assert WIDTH_FACTOR is not None, "docs/sarima_calibration_2026.json is missing or did not pass"
+
+
+def test_config_width_factor_is_the_validated_one(client):
+    import machine_learning_files.api as api
+
+    result = json.loads((REPO_ROOT / "docs/sarima_calibration_2026.json").read_text())
+    assert result["pass"] is True
+    entry = api._get_config()["interval_scale"]["SARIMA"]
+    assert entry["k"] == result["k"] == WIDTH_FACTOR["k"] == 0.75
+    assert entry["label"] == WIDTH_FACTOR["label"]
+    # The leaderboard still scores and labels SARIMA's own band.
+    assert api._get_config()["calibration"]["models"]["SARIMA"]["method"] == "none"
 
 
 def test_health_labels_the_served_band(client):
-    assert client.get("/health").json()["interval"] == SARIMA_RAW_LABEL
+    assert client.get("/health").json()["interval"] == WIDTH_FACTOR["label"]
 
 
-def test_response_names_the_model_and_labels_sarimas_own_band(client):
+def test_response_names_the_model_and_labels_the_narrowed_band(client):
     r = _forecast(client, station_id="EM", horizon_hours=6)
     assert r.status_code == 200, r.text
     body = r.json()
     assert list(body) == ["station_id", "horizon_hours", "generated_at", "model", "interval", "forecasts", "warnings"]
+    assert list(body["forecasts"][0]) == ["timestamp", "p10", "p50", "p90", "p10_raw", "p90_raw"]
     assert body["model"] == "SARIMA(0, 1, 1)x(0, 1, 1, 12)"
     interval = body["interval"]
-    assert interval["calibrated"] is False
-    assert interval["method"] == "none"
+    assert interval["calibrated"] is True
+    assert interval["method"] == "width_factor"
     assert interval["nominal_level"] == 0.8
-    assert interval["label"] == SARIMA_RAW_LABEL
-    assert "not calibrated" in interval["description"]
-    assert "80% interval" not in interval["description"]
+    assert interval["label"] == WIDTH_FACTOR["label"]
+    assert "k = 0.75" in interval["description"]
+    assert "not calibrated" not in interval["description"]
 
 
-def test_raw_band_is_served_as_sarima_produces_it(client):
+def test_band_is_sarimas_own_narrowed_by_k(client):
     import machine_learning_files.api as api
     from models.baselines.arima import fit_station, predict_station
 
@@ -252,8 +285,35 @@ def test_raw_band_is_served_as_sarima_produces_it(client):
     direct = predict_station(fit, last_ts, 6, freq)
 
     rows = _forecast(client, station_id="EM", horizon_hours=6).json()["forecasts"]
-    for col in ("p10", "p50", "p90"):
-        assert [row[col] for row in rows] == direct[col].tolist(), col
+    assert [row["p50"] for row in rows] == direct["p50"].tolist()
+    assert [row["p10_raw"] for row in rows] == direct["p10"].tolist()
+    assert [row["p90_raw"] for row in rows] == direct["p90"].tolist()
+    k = WIDTH_FACTOR["k"]
+    for row, d in zip(rows, direct.itertuples()):
+        assert row["p10"] == pytest.approx(d.p50 - k * (d.p50 - d.p10), rel=1e-12)
+        assert row["p90"] == pytest.approx(d.p50 + k * (d.p90 - d.p50), rel=1e-12)
+        assert d.p10 < row["p10"] < row["p50"] < row["p90"] < d.p90
+
+
+def test_backtest_equals_the_websites_sarima_forecasts(backtest):
+    # website/data/forecasts_sarima.json holds benchmarks.py's SARIMA forecasts
+    # from val_end, rounded to whole riders, with p10/p90 narrowed by k from the
+    # rounded raw band. The API's unrounded values agree to within two riders:
+    # up to 0.5 from that rounding plus small fit differences between machines
+    # (largest differences measured: 0.98 on macOS arm64, 1.03 on a GitHub
+    # Actions runner).
+    site = {(r["station_id"], r["month"]): r
+            for r in json.loads((REPO_ROOT / "website/data/forecasts_sarima.json").read_text())}
+    assert {r["interval_method"] for r in site.values()} == {WIDTH_FACTOR["label"]}
+    n = 0
+    for station, body in backtest.items():
+        assert body["interval"]["label"] == WIDTH_FACTOR["label"]
+        for row in body["forecasts"]:
+            want = site[(station, pd.Timestamp(row["timestamp"]).strftime("%Y-%m"))]
+            for col in ("p10", "p50", "p90", "p10_raw", "p90_raw"):
+                assert abs(row[col] - want[col]) <= 2.0, (station, row["timestamp"], col, row[col], want[col])
+            n += 1
+    assert n == len(site) == 300
 
 
 def _calibrate_sarima_in_config(monkeypatch, calibrator_dir: Path) -> None:
@@ -283,7 +343,10 @@ def _synthetic_calibrator() -> dict:
 def test_configured_calibration_rebuilds_p10_p90_and_keeps_p50(client, monkeypatch, tmp_path):
     raw = _forecast(client, station_id="EM", horizon_hours=6)
     assert raw.status_code == 200, raw.text
-    raw_rows = pd.DataFrame(raw.json()["forecasts"]).assign(station_id="EM")
+    # SARIMA's own band, as serve_band receives it (before any width factor).
+    raw_rows = (pd.DataFrame(raw.json()["forecasts"])
+                .assign(station_id="EM", p10=lambda d: d["p10_raw"], p90=lambda d: d["p90_raw"])
+                .drop(columns=["p10_raw", "p90_raw"]))
 
     import machine_learning_files.api as api
 
@@ -304,6 +367,9 @@ def test_configured_calibration_rebuilds_p10_p90_and_keeps_p50(client, monkeypat
     assert got["p50"].tolist() == raw_rows["p50"].tolist()
     assert got["p10"].tolist() == [max(0.0, v) for v in expected["p10"]]
     assert got["p90"].tolist() == [max(0.0, v) for v in expected["p90"]]
+    # The width factor is for SARIMA's own band only; the raw bounds still ride along.
+    assert got["p10_raw"].tolist() == raw_rows["p10"].tolist()
+    assert got["p90_raw"].tolist() == raw_rows["p90"].tolist()
     # Not vacuous: the served band is the calibrator's, not SARIMA's own.
     assert got["p10"].tolist() != raw_rows["p10"].tolist()
     assert got["p90"].tolist() != raw_rows["p90"].tolist()
@@ -315,6 +381,7 @@ def test_configured_calibration_rebuilds_p10_p90_and_keeps_p50(client, monkeypat
     assert interval["nominal_level"] == 0.8
     assert interval["label"] == "split-conformal relative/pooled, fit on validation"
     assert body["model"] == "SARIMA(0, 1, 1)x(0, 1, 1, 12)"
+    assert client.get("/health").json()["interval"] == interval["label"]
 
 
 def test_configured_calibration_without_a_saved_calibrator_is_503(client, monkeypatch, tmp_path):
@@ -348,7 +415,7 @@ def test_non_finite_quantile_is_null_and_flagged_not_a_500(client, monkeypatch, 
     body = r.json()
     rows = body["forecasts"]
     assert len(rows) == 6
-    assert rows[2]["p90"] is None
+    assert rows[2]["p90"] is None and rows[2]["p90_raw"] is None
     assert rows[2]["p10"] is not None and rows[2]["p50"] is not None
     assert all(row["p90"] is not None for i, row in enumerate(rows) if i != 2)
     assert body["warnings"] == [

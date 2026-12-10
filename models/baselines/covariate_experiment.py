@@ -17,6 +17,11 @@ and compared with the SARIMA control on the same window by a
 station-clustered paired t-test (the decision) and the row-level
 Diebold-Mariano test (reported only).
 
+The clustered test works in riders, so the big stations dominate it. A second,
+post-hoc check (added 2026-12-09, after the result; reported only, never used
+for the verdict) repeats the comparison on each station's own WAPE, so every
+station counts the same: a paired t-test and a Wilcoxon signed-rank test.
+
 Writes evaluation/outputs/covariate_experiment.csv,
 evaluation/outputs/covariate_experiment_stations.csv and the per-arm forecasts
 under evaluation/outputs/covariate_experiment/. It never writes the
@@ -85,9 +90,12 @@ COMPARISON_COLUMNS = [
     "clustered_mean_d", "clustered_t", "clustered_p",
     "stations_arm_better", "stations_control_better", "dm_p",
 ]
+# Post-hoc relative-error check (station_relative_test). Appended after
+# "verdict" so the original columns keep their order and values.
+RELATIVE_COLUMNS = ["relative_mean_d_pp", "relative_t_p", "relative_wilcoxon_p"]
 TABLE_COLUMNS = (
     ["window", "cutoff", "eval_start", "eval_end", "model", "covariates", "status"]
-    + METRIC_COLUMNS + COMPARISON_COLUMNS + ["verdict"]
+    + METRIC_COLUMNS + COMPARISON_COLUMNS + ["verdict"] + RELATIVE_COLUMNS
 )
 STATION_COLUMNS = ["window", "model", "station_id", "mae_control", "mae_arm", "d"]
 
@@ -367,6 +375,56 @@ def station_clustered_test(
     }
 
 
+def station_relative_test(
+    actuals: pd.DataFrame,
+    preds_control: pd.DataFrame,
+    preds_arm: pd.DataFrame,
+) -> dict:
+    """
+    The same comparison on relative errors, so a small station counts as much
+    as a big one. Post-hoc; reported only, not part of the decision rule.
+
+    For each station s, over its months:
+        WAPE_s = 100 * sum |y - max(p50, 0)| / sum y      (one per model)
+        d_s    = WAPE_s(control) - WAPE_s(arm)             (percentage points)
+    d_s > 0 means the arm was better at that station.
+
+    Two tests on the 50 paired station WAPEs:
+      - paired t-test (same as a one-sample t-test of d_s against 0);
+      - Wilcoxon signed-rank test, which uses only the ranks of d_s, so one
+        station with a huge difference cannot dominate it.
+
+    Pairing checks are the same as station_clustered_test (raises ValueError).
+    """
+    from scipy import stats
+
+    m = _paired(actuals, preds_control, preds_arm)
+    y = m["ridership"].to_numpy(dtype=float)
+    e_control = np.abs(y - np.maximum(m["p50_control"].to_numpy(dtype=float), 0))
+    e_arm = np.abs(y - np.maximum(m["p50_arm"].to_numpy(dtype=float), 0))
+    sums = (
+        m.assign(e_control=e_control, e_arm=e_arm)
+        .groupby("station_id", sort=True)[["e_control", "e_arm", "ridership"]]
+        .sum()
+    )
+    wape_control = 100 * sums["e_control"] / sums["ridership"]
+    wape_arm = 100 * sums["e_arm"] / sums["ridership"]
+    d = (wape_control - wape_arm).to_numpy(dtype=float)
+
+    t_p = float(stats.ttest_rel(wape_control, wape_arm).pvalue)
+    # Wilcoxon drops stations whose two WAPEs are exactly equal; with no
+    # nonzero difference at all there is nothing to rank.
+    wilcoxon_p = float(stats.wilcoxon(d).pvalue) if np.any(d != 0) else np.nan
+    return {
+        "n_stations": int(len(d)),
+        "mean_d_pp": float(d.mean()),
+        "t_p": t_p,
+        "wilcoxon_p": wilcoxon_p,
+        "wape_control": wape_control,
+        "wape_arm": wape_arm,
+    }
+
+
 # ── Decision rule ──────────────────────────────────────────────────────────────
 
 def _finite(x) -> float | None:
@@ -427,6 +485,15 @@ def format_console(table: pd.DataFrame) -> str:
     out.append("")
     out.append("  Coverage = each model's own raw 80% band. Decision: test WAPE below control, clustered p < 0.05")
     out.append("  with mean_d > 0, and validation WAPE below control. DM p is reported, not used to decide.")
+    out.append("")
+    out.append("  Post-hoc check on each station's own WAPE (every station weighs the same; not used to decide):")
+    out.append(f"  {'window':<11}{'model':<46}{'mean d (pp)':>12}{'t-test p':>10}{'Wilcoxon p':>12}")
+    for _, r in table.iterrows():
+        if pd.notna(r["relative_mean_d_pp"]):
+            out.append(
+                f"  {r['window']:<11}{r['model']:<46}{num(r['relative_mean_d_pp'], '+.3f'):>12}"
+                f"{num(r['relative_t_p'], '.4f'):>10}{num(r['relative_wilcoxon_p'], '.4f'):>12}"
+            )
     return "\n".join(out)
 
 
@@ -470,6 +537,14 @@ def run_experiment(df: pd.DataFrame, cfg: dict, eval_dir: Path = benchmarks.EVAL
                     stations_control_better=ct["stations_control_better"],
                 )
                 station_frames.append(ct["per_station"].assign(window=window_name, model=label))
+                # Post-hoc relative-error check; same pairing, so it cannot
+                # fail here when the clustered test did not.
+                rel = station_relative_test(window.evaluation, control, preds[label])
+                row.update(
+                    relative_mean_d_pp=rel["mean_d_pp"],
+                    relative_t_p=rel["t_p"],
+                    relative_wilcoxon_p=rel["wilcoxon_p"],
+                )
             dm = benchmarks.diebold_mariano_test(
                 window.evaluation, control, preds[label], model_a=CONTROL, model_b=label
             )

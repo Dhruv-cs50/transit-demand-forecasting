@@ -1,0 +1,78 @@
+{
+  "kind": "cold-start probe (one request)",
+  "api": "https://transit-assistant-308878596074.us-west2.run.app",
+  "started_at_utc": "2026-12-09T05:07:46.263267+00:00",
+  "message": "Fremont BART to Embarcadero BART tomorrow at 10 am",
+  "idle_before": "No request from this session before the probe; the last known requests (about 3, from other sessions) were in the hour before dispatch at about 04:35 UTC, so the service had been idle about 30 minutes. Not confirmed from Cloud Run logs (gcloud auth unavailable).",
+  "http_status": 200,
+  "response_headers": {
+    "content-type": "application/x-ndjson"
+  },
+  "first_byte_s": 8.939,
+  "first_options_s": 8.939,
+  "done_s": 11.915,
+  "end_s": 11.93,
+  "wall_minus_timer_s": -0.0,
+  "events": [
+    {
+      "t_s": 8.939,
+      "type": "options",
+      "n_options": 3,
+      "agencies": [
+        "BART"
+      ]
+    },
+    {
+      "t_s": 11.017,
+      "type": "text"
+    },
+    {
+      "t_s": 11.135,
+      "type": "text"
+    },
+    {
+      "t_s": 11.26,
+      "type": "text"
+    },
+    {
+      "t_s": 11.372,
+      "type": "text"
+    },
+    {
+      "t_s": 11.542,
+      "type": "text"
+    },
+    {
+      "t_s": 11.634,
+      "type": "text"
+    },
+    {
+      "t_s": 11.634,
+      "type": "text"
+    },
+    {
+      "t_s": 11.785,
+      "type": "text"
+    },
+    {
+      "t_s": 11.915,
+      "type": "text"
+    },
+    {
+      "t_s": 11.915,
+      "type": "caveats"
+    },
+    {
+      "t_s": 11.915,
+      "type": "done",
+      "latency_ms": {
+        "extract": 1378,
+        "routing": 396,
+        "context": 240,
+        "explain": 2842,
+        "total": 4857
+      }
+    }
+  ],
+  "method": "httpx streaming POST /chat from a laptop; time.perf_counter from send; one request"
+}

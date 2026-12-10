@@ -12,6 +12,9 @@ feature store (`data/processed/feature_store.parquet`) and writes the plots the 
 | `outputs/figures/s*.png` | The eight figures that script wrote (`s1` to `s5`). |
 | `data/vta_clean.csv` | The cleaned VTA table that script wrote. |
 
+The figures and the CSV are in the GitHub repository but not in the submission ZIP
+(`.gitattributes` leaves `outputs/` and `data/` out of `git archive`): nothing current reads them.
+
 ## Why its target differs
 
 The script analyses a different quantity from the project's forecasting target:
@@ -20,8 +23,9 @@ The script analyses a different quantity from the project's forecasting target:
   with self-loops (origin equal to destination) dropped. The feature store's target is monthly
   Network Total Trips per station.
 - It reads raw BART `.xlsx` workbooks from `transit_eda/data/bart/<year>/`, which are not in git,
-  so it cannot be run from a clean checkout. It also reads the two raw VTA CSVs in
-  `transit_eda/data/vta/`.
+  so it cannot be run from a clean checkout. It also read the two raw VTA CSVs in
+  `transit_eda/data/vta/`, which were removed from the snapshot on 2026-12-08 (see
+  `data/README.md`).
 - Its figures predate the 2022-2025 feature store, so they do not describe the data the models
   were trained on.
 
@@ -31,10 +35,10 @@ It is not expected to run from a clean checkout. If you have the raw workbooks, 
 `python transit_eda/legacy/eda_complete.py`. Figures and CSVs are written under this folder
 only. It no longer touches `transit_eda/data/bart_clean.csv`.
 
-## What stayed where it was
+## The CSVs that stayed in `transit_eda/data/`
 
-`transit_eda/data/bart_clean.csv` was originally written by this script, but it stays put: it is
-the input of the fallback loader `machine_learning_files/bart_od_from_csv.py` and is listed in
-`data/MANIFEST.md`. `transit_eda/data/bart_combined.csv`, `vta_yearly_clean.csv` and the raw VTA
-CSVs under `transit_eda/data/vta/` were not moved either: the script does not write the first two,
-and the raw VTA files are its inputs rather than its outputs.
+`transit_eda/data/bart_clean.csv` was originally written by this script and was later read by
+the fallback loader `bart_od_from_csv.py`. `bart_combined.csv`, `vta_yearly_clean.csv` and the raw
+VTA CSVs stayed beside it. On 2026-12-08 nothing current read any of them: they were removed from
+the snapshot and the loader moved to `legacy/`. `data/README.md` lists them and how to recover
+them from Git history.

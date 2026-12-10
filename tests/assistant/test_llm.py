@@ -20,7 +20,7 @@ from assistant import llm, prompts
 from assistant.answer import build_digest
 from assistant.config import DISPLAY_TZ, Settings
 from assistant.llm import Gemini
-from assistant.types import Context, Event, FollowUp, OutOfScope, TripQuery
+from assistant.types import Event, FollowUp, OutOfScope, TripQuery
 
 # Fixtures and builders shared with the answer tests (pytest puts this directory on sys.path).
 from test_answer import (  # noqa: E402

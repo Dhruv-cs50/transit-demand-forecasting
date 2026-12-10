@@ -109,6 +109,12 @@ jobs:
       - name: pytest API tests
         run: python -m pytest tests/test_api.py tests/test_api_serving_store.py tests/test_ingest_gate.py -q
 
+      # test_cloud_ingest's api_accepts test loads a store the ingest job
+      # published through api.py; it skips without fastapi, so it only runs
+      # here. Its own step: `-k` applies to every path on a pytest command line.
+      - name: pytest cloud ingest -> API handoff
+        run: python -m pytest tests/test_cloud_ingest.py -k api_accepts -q
+
   assistant:
     name: Route assistant tests (Python 3.11, assistant/requirements*.txt)
     runs-on: ubuntu-latest

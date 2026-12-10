@@ -24,7 +24,7 @@ cloud, and `/health` names it.
 
 Dropped: BigQuery (no query need; a fabricated BigQuery claim is in the repo's history), Cloud
 Functions, Pub/Sub, cloud feature engineering (the API never reads the enriched store),
-`models/baselines/scheduler.py` (runs Chronos), the root `Dockerfile` (torch/chronos), the
+`models/baselines/scheduler.py` (runs Chronos; now `legacy/scheduler.py`), the root `Dockerfile` (torch/chronos), the
 `weather_forecast_*` files. Eventarc → Workflows upload trigger is a stretch (S9-14).
 
 Layout: `raw/bart/*.zip|*.xlsx` (manual), `raw/weather/weather_all_stations_<start>_<end>.parquet`,
