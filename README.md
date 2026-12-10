@@ -257,7 +257,8 @@ Infrastructure, deploy commands, the gate, and the bucket layout:
 ## Website and demos
 
 A static React site in `website/` (no build step), served by Firebase Hosting. (An older copy
-is still on App Engine; it is not updated, so use the Firebase address.) It reads JSON exported from the benchmark run, so every number on the
+on App Engine was stopped on 2026-12-09, with its versions kept; use the Firebase address,
+https://cs-163-final-project-tra-f1136.web.app. Rollback: `docs/DATA_PIPELINE.md`.) It reads JSON exported from the benchmark run, so every number on the
 page comes from the data.
 
 - **Results page:** the leaderboard, every model's forecasts with their bands

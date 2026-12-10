@@ -140,9 +140,14 @@ firebase deploy --only hosting
 
 The live site is Firebase Hosting (https://cs-163-final-project-tra-f1136.web.app),
 configured in `firebase.json`, which serves the `website/` folder. An older copy of
-the site is still on App Engine Standard
-(https://cs-163-final-project-tra-f1136.wl.r.appspot.com, `website/app.yaml`); it is
-no longer deployed, so it is not updated.
+the site on App Engine Standard
+(https://cs-163-final-project-tra-f1136.wl.r.appspot.com, `website/app.yaml`) was
+stopped on 2026-12-09: it served an out-of-date build (raw band, no k = 0.75). The app was
+disabled (serving status `USER_DISABLED`), so the address returns 404; its ten versions and
+files were kept. Its versions use automatic scaling, which `gcloud app versions stop` refuses.
+Rollback, which re-serves the old copy:
+`curl -X PATCH -H "Authorization: Bearer $(gcloud auth print-access-token)" -H "Content-Type: application/json" "https://appengine.googleapis.com/v1/apps/cs-163-final-project-tra-f1136?updateMask=servingStatus" -d '{"servingStatus":"SERVING"}'`
+(or Console: App Engine > Settings > Enable application).
 
 ## Cloud ingest job
 

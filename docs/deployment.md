@@ -8,7 +8,7 @@ diagram: [README § Architecture](../README.md#architecture).
 
 | Component | GCP service | Details |
 | --- | --- | --- |
-| Website | Firebase Hosting (the live site) | Static files from `website/`, configured in `firebase.json`. An older copy is still on App Engine Standard (`python312`, `website/app.yaml`); it is no longer deployed, so it is not updated |
+| Website | Firebase Hosting (the live site) | Static files from `website/`, configured in `firebase.json`. An older copy on App Engine Standard (`python312`, `website/app.yaml`) was stopped on 2026-12-09: app disabled, versions kept, rollback in [DATA_PIPELINE.md](DATA_PIPELINE.md) |
 | Forecast API | Cloud Run service `transit-api` (us-west2) | FastAPI container; gen2, `--cpu-boost`; service account `transit-api` (`roles/storage.objectViewer` on the bucket only); the bucket is mounted read-only at `/mnt/store` with `SERVING_STORE_DIR=/mnt/store` |
 | Data bucket | Cloud Storage `gs://cs-163-final-project-tra-f1136-transit-data` (us-west1) | Versioning on, public access prevented, uniform access, noncurrent versions deleted after 30 days |
 | Ingest job | Cloud Run Job `transit-ingest` (us-west2) | Fetch → rebuild → gate → publish. 1 CPU, 2 GiB, 15 min timeout, no retries; service account `transit-ingest` (`roles/storage.objectUser` on the bucket only) |
@@ -184,7 +184,7 @@ gcloud run deploy transit-api --image $REPO/transit-api@$DIGEST --region $R \
   --allow-unauthenticated --port 8080
 
 # Website (from a clean checkout): Firebase Hosting is the live site.
-# App Engine (gcloud app deploy website/app.yaml) holds an older copy and is no longer deployed.
+# App Engine (gcloud app deploy website/app.yaml) held an older copy; the app was disabled on 2026-12-09.
 firebase deploy --only hosting
 ```
 
