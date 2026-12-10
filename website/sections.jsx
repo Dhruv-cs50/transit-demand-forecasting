@@ -97,8 +97,8 @@ const Hero = () => {
           six months ahead, built to support service planning decisions. Seven methods are compared
           on the same test window. Four are on this site: SARIMA, Prophet, a seasonal‑naïve baseline
           and Chronos‑1 (chronos-t5-small), a pretrained time‑series foundation model run zero‑shot;
-          the report adds a pooled regression, ETS and persistence. On a clean Jan–Jun 2026 test,
-          SARIMA's {CLEAN_2026.sarima} WAPE is the lowest of the five single methods scored, but tied
+          the report adds a pooled regression, ETS and persistence. On a clean test, SARIMA
+          ({CLEAN_2026.sarima} WAPE) is the lowest single method on Jan–Jun 2026, but tied
           with the pooled regression ({CLEAN_2026.pooled}, p = {CLEAN_2026.p}). None of the ranked
           models uses weather or event data.
         </p>
@@ -231,7 +231,7 @@ const Method = () => {
       ],
       details:'The weather and game data reach December 2025, the test window included. That weather is observed, so for the test window it is hindsight, not a forecast.' },
     { ic: <I.brain />, n:'03', t:'Modeling', tools:['Chronos-1','Prophet','SARIMA','Seasonal naive'],
-      head: hs ? `${shortModel(hs.best.model)} has the lowest WAPE of the ${lowestOfSeven(hs) ? 'seven methods compared' : 'four site models'}: ${fmtPct(hs.best.WAPE_pct)} on the ${holdoutLabel(hs)}. At station level it ties the report's pooled regression, and on Jan–Jun 2026 its ${CLEAN_2026.sarima} is the lowest of five single methods but still tied with pooled (${CLEAN_2026.pooled}, p = ${CLEAN_2026.p}).` : 'Seven methods compared on one test window.',
+      head: hs ? `${shortModel(hs.best.model)} has the lowest WAPE of the ${lowestOfSeven(hs) ? 'seven methods compared' : 'four site models'}: ${fmtPct(hs.best.WAPE_pct)} on the ${holdoutLabel(hs)}. At station level it ties the report's pooled regression, and with ${CLEAN_2026.sarima} it is the lowest single method on Jan–Jun 2026, but still tied with pooled (${CLEAN_2026.pooled}, p = ${CLEAN_2026.p}).` : 'Seven methods compared on one test window.',
       bullets:[
         'Chronos-1 (amazon/chronos-t5-small), applied zero-shot.',
         'SARIMA, Prophet and a seasonal-naive baseline.',
@@ -677,10 +677,12 @@ const lowestOfSeven = hs => !!hs && [REPORT_BASELINES.pooled.wape['2025-H2'], RE
 
 /* The clean test on Jan–Jun 2026 (docs/alternatives_2026_score.json): the frozen
    SARIMA forecast against the other single methods run on it (pooled, ETS,
-   Prophet, seasonal naive; Chronos-1 was not run on 2026). SARIMA has the
-   lowest WAPE of those five, but the pooled regression is a statistical tie
-   (Wilcoxon, 29 of 50 stations, p = 0.1117). The SARIMA + pooled average
-   (4.10%) is not a single method, so "of the five single methods". */
+   Prophet, seasonal naive, and persistence in docs/persistence_2026h1.json;
+   Chronos-1 was not run on 2026). SARIMA has the lowest WAPE of those six,
+   but the pooled regression is a statistical tie (Wilcoxon, 29 of 50
+   stations, p = 0.1117). The SARIMA + pooled average (4.10%) is not a single
+   method, hence "single method"; and the claim is only made "on Jan–Jun
+   2026": pooled was lower on Jul–Nov 2026 (H2_2026 below). */
 const CLEAN_2026 = { sarima: '4.21%', pooled: '4.43%', sarimaBetter: 29, p: '0.11' };
 
 /* Jul–Nov 2026 from a June 2026 origin (docs/score_2026_h2.json), scored after
@@ -722,7 +724,7 @@ const Benchmarks = () => {
     + (hs ? ` ${shortModel(hs.best.model)} reaches ${fmtPct(hs.best.WAPE_pct)} WAPE${hs.prophet && hs.prophet !== hs.best ? `, ahead of Prophet at ${fmtPct(hs.prophet.WAPE_pct)}` : ''}.` : '')
     + ` The report also scores a pooled regression (${REPORT_BASELINES.pooled.test.wape} WAPE) and ETS (${REPORT_BASELINES.ets.test.wape}), both added in December; at station level SARIMA and the pooled model are a statistical tie (SARIMA better at ${REPORT_BASELINES.pooled.test.sarimaBetter} of 50 stations, p = ${REPORT_BASELINES.pooled.test.p}).`
     + ` Weighted by trips, the gap favours SARIMA on the test window only: ${POOLED_GAP.test.pp} points (95% CI ${POOLED_GAP.test.ci}), not on Jan–Jun 2025 (${POOLED_GAP.h1_2025.pp}, ${POOLED_GAP.h1_2025.ci}).`
-    + ` On the clean Jan–Jun 2026 test, SARIMA's ${CLEAN_2026.sarima} WAPE is the lowest of the five single methods scored, but still tied with the pooled model (${CLEAN_2026.pooled}, SARIMA better at ${CLEAN_2026.sarimaBetter} of 50 stations, p = ${CLEAN_2026.p}).`
+    + ` On the clean test, SARIMA (${CLEAN_2026.sarima} WAPE) is the lowest single method on Jan–Jun 2026, but still tied with the pooled model (${CLEAN_2026.pooled}, SARIMA better at ${CLEAN_2026.sarimaBetter} of 50 stations, p = ${CLEAN_2026.p}).`
     + ` On Jul–Nov 2026, scored after the data arrived, SARIMA had ${H2_2026.sarima} and the pooled model ${H2_2026.pooled} (a tie, p = ${H2_2026.pooledP}); their average had ${H2_2026.average}, better than SARIMA (p = ${H2_2026.averageP}), so the average is the lead candidate for the next frozen test.`;
   // Chronos recommendation: figures from the comparison; the ranking claims are
   // kept only while the numbers still say so.

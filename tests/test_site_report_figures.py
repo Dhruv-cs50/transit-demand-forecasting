@@ -30,9 +30,13 @@ def test_clean_2026_matches_alternatives_score():
     assert _num(m.group(2)) == res["Pooled"]["wape_pct"]
     assert int(m.group(3)) == res["Pooled"]["wilcoxon_sarima_vs_this"]["sarima_better"]
     assert m.group(4) == f"{res['Pooled']['wilcoxon_sarima_vs_this']['p_value']:.2f}"
-    # "lowest of the five single methods": SARIMA beats every other single method on 2026.
+    # "lowest single method on Jan-Jun 2026": SARIMA beats every other single method scored there,
+    # persistence (docs/persistence_2026h1.json) included.
     singles = ["Pooled", "ETS", "Prophet", "SeasonalNaive"]
     assert all(res["SARIMA"]["wape_pct"] < res[s]["wape_pct"] for s in singles)
+    persistence = _doc("persistence_2026h1.json")["results"]
+    assert persistence["SARIMA"]["wape_pct"] == res["SARIMA"]["wape_pct"]
+    assert res["SARIMA"]["wape_pct"] < persistence["Persistence"]["wape_pct"]
 
 
 def test_pooled_gap_matches_bootstrap_ci():
@@ -72,11 +76,11 @@ def test_h2_2026_matches_score_2026_h2():
     assert res["Ensemble"]["wape_pct"] < res["SARIMA"]["wape_pct"] and average_p < 0.05
 
 
-def test_lowest_of_five_is_always_jan_jun_2026():
-    # SARIMA is the lowest of the five single methods on Jan-Jun 2026 only (pooled was lower on
-    # Jul-Nov 2026), so every sentence that says so must name Jan-Jun 2026.
-    hits = [m.start() for m in re.finditer(r"lowest of (the )?five single methods", JSX)]
-    assert hits, "no 'lowest of the five single methods' sentence found"
-    for i in hits:
-        sentence_start = max(JSX.rfind(". ", 0, i), JSX.rfind("`", 0, i), JSX.rfind(">", 0, i))
-        assert "Jan–Jun 2026" in JSX[sentence_start:i], JSX[sentence_start:i + 40]
+def test_lowest_single_method_is_always_jan_jun_2026():
+    # SARIMA is the lowest single method on Jan-Jun 2026 only (pooled was lower on Jul-Nov 2026),
+    # and six single methods were scored there (persistence too), so the site says "lowest single
+    # method on Jan-Jun 2026" and never "of the five".
+    assert not re.search(r"lowest of (the )?five", JSX)
+    claims = re.findall(r"lowest single method(.{0,16})", JSX)
+    assert claims, "no 'lowest single method' sentence found"
+    assert all(c.startswith(" on Jan–Jun 2026") for c in claims), claims
