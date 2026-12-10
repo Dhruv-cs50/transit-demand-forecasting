@@ -55,8 +55,8 @@ Verified on 2026-12-08 (20:50 PST; 2026-12-09 04:50 UTC), from a laptop with no 
   raw band ("no method passed validation").
 - Both website hosts (Firebase and App Engine) served all 13 `website/data/*.json` files
   byte-identical to branch `final/pa5` as it was at that time. Only Firebase Hosting has been
-  deployed since; App Engine keeps that older copy and is not updated, so the Firebase address
-  is the one to use.
+  deployed since. The App Engine app was disabled on 2026-12-09 (its address now returns 404;
+  see the table above), so the Firebase address is the one to use.
 - Not re-checked that day: the deployed image digest and `scripts/smoke_cloud.sh`, which both
   need gcloud. The last full smoke run is the 2026-10-28 one below.
 
