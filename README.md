@@ -29,7 +29,7 @@ Reproduce the results the report relies on:
 
 ```bash
 uv sync
-uv run pytest -q                               # 813 passed, 2 skipped (80 subtests)
+uv run pytest -q                               # 815 passed, 2 skipped (80 subtests)
 uv run python scripts/eda_claims.py            # docs/exploration/: claim table, summary, figures
 uv run python scripts/baseline_experiment.py   # experiments/E001-baseline-rule/: 10.75% vs 7.41% WAPE (--record also logs to experiments/records.csv)
 uv run python scripts/significance.py          # docs/significance.json: Wilcoxon tests, per-origin baselines; SARIMA vs Prophet, station level: p = 3.0e-13
@@ -170,7 +170,7 @@ monthly trips 2022–25, Embarcadero against Pittsburg Center;
 
   ¹ Prophet's Fourier order and SARIMA's airline order were both chosen by
   looking at Jul–Dec 2024, so it is not a clean holdout. SARIMA has the lowest
-  WAPE on both untuned windows; Prophet edges it on the tuned one. On Jan–Jun
+  WAPE of the models in this table on both untuned windows; Prophet edges it on the tuned one. On Jan–Jun
   2025 SARIMA (4.27%) beats Prophet (4.58%) at only 25 of 50 stations.
 
   ² The last observed month carried forward, computed from the actuals by
@@ -398,7 +398,7 @@ covariate table compared with `docs/covariate_experiment.csv`).
 Tests:
 
 ```bash
-uv run pytest -q   # pipeline, models, ingest, export: 813 passed, 2 skipped (80 subtests)
+uv run pytest -q   # pipeline, models, ingest, export: 815 passed, 2 skipped (80 subtests)
 ```
 
 This skips the API and route-assistant suites, which need their own Python 3.11 environments.

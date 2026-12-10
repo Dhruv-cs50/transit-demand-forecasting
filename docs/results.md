@@ -99,7 +99,7 @@ which are committed for the test window only.
 
 Jul–Dec 2024 is not a clean holdout: Prophet's `yearly_fourier_order` and
 SARIMA's airline order were both selected by inspecting it
-(`configs/model.yaml`). On the two untuned windows SARIMA has the lowest WAPE;
+(`configs/model.yaml`). On the two untuned windows SARIMA has the lowest WAPE of the models in this table;
 on the tuned window Prophet is a point lower. Coverage here uses each model's
 own uncalibrated band, because the calibrators are fit on data to Jun 2025 and
 applying them to 2024 would leak.
