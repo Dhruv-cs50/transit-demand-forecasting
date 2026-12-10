@@ -4,8 +4,7 @@
 #   - the legacy EDA script's old figures and CSV: only that script and its own README name them;
 #     the script and README stay, because data/README.md links to them;
 #   - one design plan that no document links to.
-# Kept on purpose, because something cites them: updates/ (docs/results.md: "the audit trail"),
-# the other docs/superpowers/ files (the report and docs/assistant.md) and
+# Kept on purpose, because something cites them: the other docs/superpowers/ files (the report and docs/assistant.md) and
 # docs/commit-id-map.tsv (the final record).
 transit_eda/legacy/outputs/ export-ignore
 transit_eda/legacy/data/ export-ignore

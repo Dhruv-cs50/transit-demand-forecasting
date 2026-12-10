@@ -43,7 +43,7 @@ Every output can be rebuilt with the command in its row (all are also run by
 [docs/results.md](docs/results.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
 [docs/deployment.md](docs/deployment.md). The `.json` and `.csv` files are results written by
 the scripts above; nobody edits them by hand. Not needed to run anything (project history only):
-`updates/`, `docs/superpowers/`, `docs/sprint-board.md`, `docs/sprint-1-plan.md`,
+`docs/superpowers/`, `docs/sprint-board.md`, `docs/sprint-1-plan.md`,
 `docs/sprint3-triage-rulings.jsonl`, `docs/review-2026-10-28.md`, `docs/site-claims-audit.md`,
 `docs/commit-id-map.tsv`, `legacy/` and `transit_eda/legacy/`.
 
@@ -540,7 +540,6 @@ transit_eda/             EDA notebook and its two Sharks-schedule files in event
 legacy/                  retired modules nothing imports or runs (see legacy/README.md)
 tests/                   pytest suite (tests/assistant runs on Python 3.11)
 docs/                    results, deployment, API, design and audit documents
-updates/                 dated progress notes, June–October 2026
 ```
 
 ### Names that mislead
