@@ -12,9 +12,6 @@ feature store (`data/processed/feature_store.parquet`) and writes the plots the 
 | `outputs/figures/s*.png` | The eight figures that script wrote (`s1` to `s5`). |
 | `data/vta_clean.csv` | The cleaned VTA table that script wrote. |
 
-The figures and the CSV are in the GitHub repository but not in the submission ZIP
-(`.gitattributes` leaves `outputs/` and `data/` out of `git archive`): nothing current reads them.
-
 ## Why its target differs
 
 The script analyses a different quantity from the project's forecasting target:

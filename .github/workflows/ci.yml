@@ -1,8 +1,8 @@
 name: CI
 
 # Fast checks on every push and pull request. These do NOT rerun the benchmark
-# or the export: the S7-13 gate (docs/sprint-board.md) is where the published
-# numbers are reproduced and compared byte for byte.
+# or the export: scripts/reproduce_all.sh is where the published numbers are
+# reproduced and checked against docs/outputs.sha256.
 
 on:
   push:
