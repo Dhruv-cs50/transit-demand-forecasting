@@ -25,8 +25,7 @@ evaluation/outputs/
 
 # Claude / agent internals
 .agents/
-.claude/*
-!.claude/agents/
+.claude/
 skills-lock.json
 
 # Redundant / scratch directories

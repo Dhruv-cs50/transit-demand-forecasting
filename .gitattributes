@@ -5,7 +5,7 @@
 #     the script and README stay, because data/README.md links to them;
 #   - one design plan that no document links to.
 # Kept on purpose, because something cites them: updates/ (docs/results.md: "the audit trail"),
-# the other docs/superpowers/ files (the report and docs/assistant.md), .claude/agents/ and
+# the other docs/superpowers/ files (the report and docs/assistant.md) and
 # docs/commit-id-map.tsv (the final record).
 transit_eda/legacy/outputs/ export-ignore
 transit_eda/legacy/data/ export-ignore
