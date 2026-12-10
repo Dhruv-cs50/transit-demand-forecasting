@@ -77,6 +77,9 @@ run uv run python scripts/growth_flag_check.py
 # has no workbooks). weekday_adjustment.py refits SARIMA on 50 stations (about 20 s).
 run uv run python scripts/score_frozen_2026.py
 run uv run python scripts/score_2026_alternatives.py
+# Jul-Nov 2026 from a June 2026 origin, persistence on Jan-Jun 2026, the growth flag at Dec 2025
+# (about 20 s; reads the two files above).
+run uv run python scripts/score_2026_h2.py
 run uv run python scripts/calibrate_sarima_2026.py
 run uv run python scripts/weekday_adjustment.py
 # These three only read the files written above, so they run last.

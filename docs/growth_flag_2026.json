@@ -1,0 +1,478 @@
+{
+  "command": "uv run python scripts/score_2026_h2.py",
+  "error_source": "per-station SARIMA WAPE of the frozen forecast, docs/frozen_2026_score.json by_station",
+  "flagged": {
+    "MB": {
+      "change_pp": 14.87,
+      "flagged": true,
+      "h1_2026_sarima_wape_pct": 4.83,
+      "h1_2026_wape_rank_of_50": 11,
+      "rank_by_abs_z_of_50": 2,
+      "z": 2.32
+    },
+    "PC": {
+      "change_pp": -16.9,
+      "flagged": true,
+      "h1_2026_sarima_wape_pct": 2.98,
+      "h1_2026_wape_rank_of_50": 41,
+      "rank_by_abs_z_of_50": 1,
+      "z": -3.65
+    }
+  },
+  "generated_by": "scripts/score_2026_h2.py",
+  "h1_2026_worst_5": [
+    {
+      "change_pp": -0.46,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 13.16,
+      "h1_2026_wape_rank_of_50": 1,
+      "rank_by_abs_z_of_50": 26,
+      "station_id": "SO",
+      "z": -0.56
+    },
+    {
+      "change_pp": 3.35,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 11.18,
+      "h1_2026_wape_rank_of_50": 2,
+      "rank_by_abs_z_of_50": 41,
+      "station_id": "ML",
+      "z": 0.15
+    },
+    {
+      "change_pp": 3.07,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 10.47,
+      "h1_2026_wape_rank_of_50": 3,
+      "rank_by_abs_z_of_50": 43,
+      "station_id": "OA",
+      "z": 0.1
+    },
+    {
+      "change_pp": -1.17,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 9.85,
+      "h1_2026_wape_rank_of_50": 4,
+      "rank_by_abs_z_of_50": 23,
+      "station_id": "CL",
+      "z": -0.69
+    },
+    {
+      "change_pp": 1.31,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 9.36,
+      "h1_2026_wape_rank_of_50": 5,
+      "rank_by_abs_z_of_50": 38,
+      "station_id": "BE",
+      "z": -0.23
+    }
+  ],
+  "label": "applied on Dec 9, after the Jan-Jun 2026 errors were known; the rule is scripts/growth_flag_check.py's, unchanged, and uses data through Dec 2025 only",
+  "mean_change_pp": 2.523,
+  "origin": "2025-12",
+  "rule": "scripts/growth_flag_check.py growth_change and flag_stations: change = mean YoY growth over the 3 months ending the origin (Oct-Dec 2025) minus mean YoY growth over the 12 months before (Oct 2024 - Sep 2025), in percentage points; flag when |change - mean change| > 2 SD across the 50 stations",
+  "sd_change_pp": 5.316,
+  "stations": {
+    "12": {
+      "change_pp": 4.0,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.32,
+      "h1_2026_wape_rank_of_50": 28,
+      "rank_by_abs_z_of_50": 36,
+      "z": 0.28
+    },
+    "16": {
+      "change_pp": 4.77,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.42,
+      "h1_2026_wape_rank_of_50": 24,
+      "rank_by_abs_z_of_50": 28,
+      "z": 0.42
+    },
+    "19": {
+      "change_pp": 8.32,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.11,
+      "h1_2026_wape_rank_of_50": 36,
+      "rank_by_abs_z_of_50": 11,
+      "z": 1.09
+    },
+    "24": {
+      "change_pp": 3.67,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.04,
+      "h1_2026_wape_rank_of_50": 38,
+      "rank_by_abs_z_of_50": 39,
+      "z": 0.22
+    },
+    "AN": {
+      "change_pp": -2.8,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.47,
+      "h1_2026_wape_rank_of_50": 23,
+      "rank_by_abs_z_of_50": 13,
+      "z": -1.0
+    },
+    "AS": {
+      "change_pp": 8.13,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 2.57,
+      "h1_2026_wape_rank_of_50": 49,
+      "rank_by_abs_z_of_50": 12,
+      "z": 1.05
+    },
+    "BE": {
+      "change_pp": 1.31,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 9.36,
+      "h1_2026_wape_rank_of_50": 5,
+      "rank_by_abs_z_of_50": 38,
+      "z": -0.23
+    },
+    "BF": {
+      "change_pp": 0.57,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.05,
+      "h1_2026_wape_rank_of_50": 37,
+      "rank_by_abs_z_of_50": 33,
+      "z": -0.37
+    },
+    "BK": {
+      "change_pp": 11.76,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 2.14,
+      "h1_2026_wape_rank_of_50": 50,
+      "rank_by_abs_z_of_50": 3,
+      "z": 1.74
+    },
+    "BP": {
+      "change_pp": -1.07,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 2.86,
+      "h1_2026_wape_rank_of_50": 44,
+      "rank_by_abs_z_of_50": 24,
+      "z": -0.68
+    },
+    "CC": {
+      "change_pp": 7.08,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.14,
+      "h1_2026_wape_rank_of_50": 35,
+      "rank_by_abs_z_of_50": 18,
+      "z": 0.86
+    },
+    "CL": {
+      "change_pp": -1.17,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 9.85,
+      "h1_2026_wape_rank_of_50": 4,
+      "rank_by_abs_z_of_50": 23,
+      "z": -0.69
+    },
+    "CM": {
+      "change_pp": 0.57,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 5.99,
+      "h1_2026_wape_rank_of_50": 7,
+      "rank_by_abs_z_of_50": 32,
+      "z": -0.37
+    },
+    "CN": {
+      "change_pp": -2.19,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.27,
+      "h1_2026_wape_rank_of_50": 31,
+      "rank_by_abs_z_of_50": 17,
+      "z": -0.89
+    },
+    "CV": {
+      "change_pp": 2.53,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 2.99,
+      "h1_2026_wape_rank_of_50": 40,
+      "rank_by_abs_z_of_50": 50,
+      "z": 0.0
+    },
+    "DC": {
+      "change_pp": -2.36,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 4.05,
+      "h1_2026_wape_rank_of_50": 19,
+      "rank_by_abs_z_of_50": 15,
+      "z": -0.92
+    },
+    "ED": {
+      "change_pp": 2.92,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.87,
+      "h1_2026_wape_rank_of_50": 21,
+      "rank_by_abs_z_of_50": 46,
+      "z": 0.07
+    },
+    "EM": {
+      "change_pp": 4.59,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.42,
+      "h1_2026_wape_rank_of_50": 24,
+      "rank_by_abs_z_of_50": 31,
+      "z": 0.39
+    },
+    "EN": {
+      "change_pp": 2.9,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 2.71,
+      "h1_2026_wape_rank_of_50": 48,
+      "rank_by_abs_z_of_50": 47,
+      "z": 0.07
+    },
+    "EP": {
+      "change_pp": 8.5,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.0,
+      "h1_2026_wape_rank_of_50": 39,
+      "rank_by_abs_z_of_50": 10,
+      "z": 1.12
+    },
+    "FM": {
+      "change_pp": 1.27,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 4.49,
+      "h1_2026_wape_rank_of_50": 14,
+      "rank_by_abs_z_of_50": 37,
+      "z": -0.24
+    },
+    "FV": {
+      "change_pp": -6.16,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.99,
+      "h1_2026_wape_rank_of_50": 20,
+      "rank_by_abs_z_of_50": 4,
+      "z": -1.63
+    },
+    "GP": {
+      "change_pp": 4.68,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.2,
+      "h1_2026_wape_rank_of_50": 33,
+      "rank_by_abs_z_of_50": 29,
+      "z": 0.41
+    },
+    "HY": {
+      "change_pp": -5.05,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.54,
+      "h1_2026_wape_rank_of_50": 22,
+      "rank_by_abs_z_of_50": 7,
+      "z": -1.42
+    },
+    "LF": {
+      "change_pp": 5.19,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.27,
+      "h1_2026_wape_rank_of_50": 31,
+      "rank_by_abs_z_of_50": 27,
+      "z": 0.5
+    },
+    "LM": {
+      "change_pp": 4.21,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 4.82,
+      "h1_2026_wape_rank_of_50": 12,
+      "rank_by_abs_z_of_50": 35,
+      "z": 0.32
+    },
+    "MA": {
+      "change_pp": 6.7,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.3,
+      "h1_2026_wape_rank_of_50": 30,
+      "rank_by_abs_z_of_50": 22,
+      "z": 0.78
+    },
+    "MB": {
+      "change_pp": 14.87,
+      "flagged": true,
+      "h1_2026_sarima_wape_pct": 4.83,
+      "h1_2026_wape_rank_of_50": 11,
+      "rank_by_abs_z_of_50": 2,
+      "z": 2.32
+    },
+    "ML": {
+      "change_pp": 3.35,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 11.18,
+      "h1_2026_wape_rank_of_50": 2,
+      "rank_by_abs_z_of_50": 41,
+      "z": 0.15
+    },
+    "MT": {
+      "change_pp": 9.58,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 4.29,
+      "h1_2026_wape_rank_of_50": 16,
+      "rank_by_abs_z_of_50": 9,
+      "z": 1.33
+    },
+    "NB": {
+      "change_pp": 6.95,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.17,
+      "h1_2026_wape_rank_of_50": 34,
+      "rank_by_abs_z_of_50": 19,
+      "z": 0.83
+    },
+    "NC": {
+      "change_pp": -5.44,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 4.35,
+      "h1_2026_wape_rank_of_50": 15,
+      "rank_by_abs_z_of_50": 5,
+      "z": -1.5
+    },
+    "OA": {
+      "change_pp": 3.07,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 10.47,
+      "h1_2026_wape_rank_of_50": 3,
+      "rank_by_abs_z_of_50": 43,
+      "z": 0.1
+    },
+    "OR": {
+      "change_pp": 7.55,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 2.84,
+      "h1_2026_wape_rank_of_50": 45,
+      "rank_by_abs_z_of_50": 14,
+      "z": 0.95
+    },
+    "OW": {
+      "change_pp": 6.77,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.4,
+      "h1_2026_wape_rank_of_50": 26,
+      "rank_by_abs_z_of_50": 21,
+      "z": 0.8
+    },
+    "PC": {
+      "change_pp": -16.9,
+      "flagged": true,
+      "h1_2026_sarima_wape_pct": 2.98,
+      "h1_2026_wape_rank_of_50": 41,
+      "rank_by_abs_z_of_50": 1,
+      "z": -3.65
+    },
+    "PH": {
+      "change_pp": 0.44,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.33,
+      "h1_2026_wape_rank_of_50": 27,
+      "rank_by_abs_z_of_50": 30,
+      "z": -0.39
+    },
+    "PL": {
+      "change_pp": 4.25,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 5.74,
+      "h1_2026_wape_rank_of_50": 8,
+      "rank_by_abs_z_of_50": 34,
+      "z": 0.32
+    },
+    "RM": {
+      "change_pp": -5.35,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 2.73,
+      "h1_2026_wape_rank_of_50": 47,
+      "rank_by_abs_z_of_50": 6,
+      "z": -1.48
+    },
+    "RR": {
+      "change_pp": 7.26,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 2.96,
+      "h1_2026_wape_rank_of_50": 42,
+      "rank_by_abs_z_of_50": 16,
+      "z": 0.89
+    },
+    "SB": {
+      "change_pp": 6.81,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 3.32,
+      "h1_2026_wape_rank_of_50": 28,
+      "rank_by_abs_z_of_50": 20,
+      "z": 0.81
+    },
+    "SH": {
+      "change_pp": -4.54,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 4.16,
+      "h1_2026_wape_rank_of_50": 17,
+      "rank_by_abs_z_of_50": 8,
+      "z": -1.33
+    },
+    "SL": {
+      "change_pp": -0.81,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 7.04,
+      "h1_2026_wape_rank_of_50": 6,
+      "rank_by_abs_z_of_50": 25,
+      "z": -0.63
+    },
+    "SO": {
+      "change_pp": -0.46,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 13.16,
+      "h1_2026_wape_rank_of_50": 1,
+      "rank_by_abs_z_of_50": 26,
+      "z": -0.56
+    },
+    "SS": {
+      "change_pp": 2.69,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 5.09,
+      "h1_2026_wape_rank_of_50": 10,
+      "rank_by_abs_z_of_50": 49,
+      "z": 0.03
+    },
+    "UC": {
+      "change_pp": 1.87,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 4.53,
+      "h1_2026_wape_rank_of_50": 13,
+      "rank_by_abs_z_of_50": 42,
+      "z": -0.12
+    },
+    "WC": {
+      "change_pp": 3.58,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 2.92,
+      "h1_2026_wape_rank_of_50": 43,
+      "rank_by_abs_z_of_50": 40,
+      "z": 0.2
+    },
+    "WD": {
+      "change_pp": 2.95,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 4.11,
+      "h1_2026_wape_rank_of_50": 18,
+      "rank_by_abs_z_of_50": 45,
+      "z": 0.08
+    },
+    "WP": {
+      "change_pp": 2.02,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 2.83,
+      "h1_2026_wape_rank_of_50": 46,
+      "rank_by_abs_z_of_50": 44,
+      "z": -0.09
+    },
+    "WS": {
+      "change_pp": 2.79,
+      "flagged": false,
+      "h1_2026_sarima_wape_pct": 5.27,
+      "h1_2026_wape_rank_of_50": 9,
+      "rank_by_abs_z_of_50": 48,
+      "z": 0.05
+    }
+  },
+  "worst_5_caught_by_flag": []
+}
