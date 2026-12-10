@@ -291,3 +291,26 @@ end-to-end times (network, TLS and server together). Comparing medians (0.19 s a
 0.11 s for `/health`), the refit adds about 0.08 s when the service is warm. The service was already warm: the first call was the slowest
 but nowhere near a cold start, so no cold start was observed. A cold start adds the container
 start and the statsmodels import; the site allows 45 s for it.
+
+### Design tradeoff: daily ingest job vs monthly manual rebuild
+
+The Cloud Run Job runs every day (03:15 Pacific), gated and monitored: it rebuilds the feature
+store, checks it before publishing, and moves the serving pointer last. The reason is to exercise
+that gated, monitored path now, because it will matter once inputs change daily (for example
+station crowding). The cost is more moving parts than SARIMA needs today: SARIMA reads monthly
+ridership only, BART publishes a month at a time and its workbooks are uploaded by hand, so most
+daily runs find no new input and exit as no-ops. A monthly manual rebuild (after uploading the new
+workbook, rebuild and publish the store by hand) would suffice today.
+
+### Design tradeoff: one Python environment vs a pinned serving image
+
+The benchmark and every script run in one environment, Python 3.14 with pandas 3.0.6 and
+statsmodels 0.15.0 (`pyproject.toml`, `requirements-lock.txt`). The API does not: its Docker image
+(`Dockerfile.api`) runs Python 3.11 with pandas 2.2.0 and statsmodels 0.14.4. The reason is a
+stable, small serving image whose pins do not move when the research environment is upgraded. The
+cost is that the same SARIMA fit can come out slightly differently in the two environments: the
+served P50 (and P10/P90) can differ from the site's forecast by up to 2 riders (the largest
+difference measured is 1.03). `tests/test_api.py`
+(`test_backtest_equals_the_websites_sarima_forecasts`) enforces that bound; see
+[api.md](api.md). One environment for both would remove the drift but tie the serving image to
+every research upgrade.

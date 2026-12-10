@@ -683,6 +683,13 @@ const lowestOfSeven = hs => !!hs && [REPORT_BASELINES.pooled.wape['2025-H2'], RE
    (4.10%) is not a single method, so "of the five single methods". */
 const CLEAN_2026 = { sarima: '4.21%', pooled: '4.43%', sarimaBetter: 29, p: '0.11' };
 
+/* Jul–Nov 2026 from a June 2026 origin (docs/score_2026_h2.json), scored after
+   the data arrived, so not a frozen test. SARIMA and pooled are a tie
+   (p = 0.191); the SARIMA + pooled average beats SARIMA (p = 0.0008156), which
+   makes it the lead candidate for the next frozen test. SARIMA stays the
+   deployed model: it was frozen before 2026 and is the only one with a band. */
+const H2_2026 = { sarima: '3.21%', pooled: '2.73%', pooledP: '0.19', average: '2.52%', averageP: '0.0008' };
+
 /* Trip-weighted WAPE gap, SARIMA minus pooled, in points, with its 95% station
    bootstrap interval (docs/wape_difference_ci.json). Negative = SARIMA better.
    The interval excludes zero on the test window only, not on Jan–Jun 2025. */
@@ -715,7 +722,8 @@ const Benchmarks = () => {
     + (hs ? ` ${shortModel(hs.best.model)} reaches ${fmtPct(hs.best.WAPE_pct)} WAPE${hs.prophet && hs.prophet !== hs.best ? `, ahead of Prophet at ${fmtPct(hs.prophet.WAPE_pct)}` : ''}.` : '')
     + ` The report also scores a pooled regression (${REPORT_BASELINES.pooled.test.wape} WAPE) and ETS (${REPORT_BASELINES.ets.test.wape}), both added in December; at station level SARIMA and the pooled model are a statistical tie (SARIMA better at ${REPORT_BASELINES.pooled.test.sarimaBetter} of 50 stations, p = ${REPORT_BASELINES.pooled.test.p}).`
     + ` Weighted by trips, the gap favours SARIMA on the test window only: ${POOLED_GAP.test.pp} points (95% CI ${POOLED_GAP.test.ci}), not on Jan–Jun 2025 (${POOLED_GAP.h1_2025.pp}, ${POOLED_GAP.h1_2025.ci}).`
-    + ` On the clean Jan–Jun 2026 test, SARIMA's ${CLEAN_2026.sarima} WAPE is the lowest of the five single methods scored, but still tied with the pooled model (${CLEAN_2026.pooled}, SARIMA better at ${CLEAN_2026.sarimaBetter} of 50 stations, p = ${CLEAN_2026.p}).`;
+    + ` On the clean Jan–Jun 2026 test, SARIMA's ${CLEAN_2026.sarima} WAPE is the lowest of the five single methods scored, but still tied with the pooled model (${CLEAN_2026.pooled}, SARIMA better at ${CLEAN_2026.sarimaBetter} of 50 stations, p = ${CLEAN_2026.p}).`
+    + ` On Jul–Nov 2026, scored after the data arrived, SARIMA had ${H2_2026.sarima} and the pooled model ${H2_2026.pooled} (a tie, p = ${H2_2026.pooledP}); their average had ${H2_2026.average}, better than SARIMA (p = ${H2_2026.averageP}), so the average is the lead candidate for the next frozen test.`;
   // Chronos recommendation: figures from the comparison; the ranking claims are
   // kept only while the numbers still say so.
   const chr = hs && hs.chronos;
@@ -726,8 +734,6 @@ const Benchmarks = () => {
   const chronosRec = chr
     ? `Zero-shot Chronos-1 (chronos-t5-small) scores ${fmtPct(chr.WAPE_pct)} WAPE here${chrRank.length ? ` — ${chrRank.join(', ')}` : ''}. It also runs univariate, since the pipeline cannot pass covariates to this checkpoint. Fixing that, then fine-tuning per station cluster, is the path worth testing.`
     : 'Zero-shot Chronos-1 (chronos-t5-small) runs univariate, since the pipeline cannot pass covariates to this checkpoint. Fixing that, then fine-tuning per station cluster, is the path worth testing.';
-
-  const fmtN = n => n >= 1e6 ? (n/1e6).toFixed(2)+'M' : n >= 1e3 ? (n/1e3).toFixed(0)+'k' : String(Math.round(n));
 
   const MODEL_LABELS = {
     'SARIMA': 'SARIMA airline (0,1,1)(0,1,1,12)',
@@ -743,7 +749,8 @@ const Benchmarks = () => {
       m: MODEL_LABELS[r.model] || r.model,
       wape: r.WAPE_pct != null ? r.WAPE_pct.toFixed(1)+'%' : '—',
       mape: r.MAPE_pct != null ? r.MAPE_pct.toFixed(1)+'%' : '—',
-      mae:  r.MAE  != null ? fmtN(r.MAE) : '—',
+      // fmtK (one decimal, '5.5k'), as in every other MAE on the page.
+      mae:  r.MAE  != null ? fmtK(r.MAE) : '—',
       relW: r.WAPE_pct,
       best: r.WAPE_pct != null && r.WAPE_pct === bestWAPE,
       k: modelKey(r.model), raw: r,

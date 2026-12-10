@@ -229,8 +229,9 @@ def prophet_mcmc_forecast(store: pd.DataFrame, cfg: dict, origin: pd.Timestamp,
 
     np.random.seed does not reach Stan's sampler, so the Stan seed is passed
     to fit() and from there to cmdstanpy."""
-    import prophet
+    # prophet_baseline first: importing it silences prophet.plot's "Importing plotly failed".
     from models.baselines import prophet_baseline
+    import prophet
 
     seed = int(cfg.get("prophet", {}).get("seed", 42))
     diagnostics = []

@@ -30,6 +30,10 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 log = logging.getLogger("prophet_baseline")
+# prophet.plot logs "[ERROR] Importing plotly failed" on import. Plotly is not installed because
+# nothing here draws Prophet's interactive plots, so the message is noise that reads like a
+# failure. Set before prophet is imported (it is imported lazily in fit_station).
+logging.getLogger("prophet.plot").setLevel(logging.CRITICAL)
 
 PROCESSED_DIR = Path("data/processed")
 OUTPUT_DIR    = Path("models/baselines/outputs/prophet")

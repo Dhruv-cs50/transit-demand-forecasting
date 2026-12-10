@@ -52,3 +52,31 @@ def test_persistence_test_wape_matches_significance():
     assert m, "PERSISTENCE_TEST_WAPE not found in sections.jsx"
     row = next(r for r in _doc("significance.json")["baselines_by_origin"] if r["window"] == "2025-H2")
     assert float(m.group(1)) == row["persistence_wape_pct"]
+
+
+def test_h2_2026_matches_score_2026_h2():
+    m = re.search(r"const H2_2026 = \{ sarima: '([^']+)', pooled: '([^']+)', pooledP: '([^']+)', "
+                  r"average: '([^']+)', averageP: '([^']+)' \};", JSX)
+    assert m, "H2_2026 not found in sections.jsx"
+    res = _doc("score_2026_h2.json")["results"]
+    pooled_p = res["Pooled"]["wilcoxon_sarima_vs_this"]["p_value"]
+    average_p = res["Ensemble"]["wilcoxon_sarima_vs_this"]["p_value"]
+    assert _num(m.group(1)) == res["SARIMA"]["wape_pct"]
+    assert _num(m.group(2)) == res["Pooled"]["wape_pct"]
+    assert m.group(3) == f"{pooled_p:.2f}"
+    assert _num(m.group(4)) == res["Ensemble"]["wape_pct"]
+    assert m.group(5) == f"{average_p:.1g}"
+    # The words around the numbers: "a tie" (pooled p >= 0.05) and the average "better than
+    # SARIMA" (lower WAPE, p < 0.05).
+    assert pooled_p >= 0.05
+    assert res["Ensemble"]["wape_pct"] < res["SARIMA"]["wape_pct"] and average_p < 0.05
+
+
+def test_lowest_of_five_is_always_jan_jun_2026():
+    # SARIMA is the lowest of the five single methods on Jan-Jun 2026 only (pooled was lower on
+    # Jul-Nov 2026), so every sentence that says so must name Jan-Jun 2026.
+    hits = [m.start() for m in re.finditer(r"lowest of (the )?five single methods", JSX)]
+    assert hits, "no 'lowest of the five single methods' sentence found"
+    for i in hits:
+        sentence_start = max(JSX.rfind(". ", 0, i), JSX.rfind("`", 0, i), JSX.rfind(">", 0, i))
+        assert "Jan–Jun 2026" in JSX[sentence_start:i], JSX[sentence_start:i + 40]
