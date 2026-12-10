@@ -5,7 +5,7 @@ Center tonight") for BART, VTA and Caltrain. One `POST /chat` runs Gemini call 1
 (question to origin, destination, time), one Google Routes call, four context
 tools (alerts, weather, events, station context), then Gemini call 2 (a short
 explanation, checked sentence by sentence). The reply streams as NDJSON. Code:
-[`assistant/`](../assistant/). Design: [the plan](superpowers/plans/2026-11-04-route-assistant.md).
+[`assistant/`](../assistant/).
 
 It is a separate Cloud Run service. It shares nothing with `transit-api`, the
 ingest job, App Engine or Firebase, and none of them need to change to run it.

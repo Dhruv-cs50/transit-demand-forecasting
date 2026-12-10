@@ -186,6 +186,6 @@ that was hand-entered, never computed) are superseded. At the time,
 `benchmarks.py` could not execute at all (it failed on import), so no
 leaderboard existed and the website export silently scored a different split.
 The AutoGluon/AutoETS code, which never produced a result, was removed in
-Sprint 8. The audit trail is in [sprint-board.md](sprint-board.md) and in the dated
-progress notes of `updates/`, which are in the git history (commit `214788f`) but
-were removed from the final snapshot.
+Sprint 8. The audit trail (the sprint board, `docs/sprint-board.md`, and the dated progress
+notes, `updates/`) is in the git history but was removed from the final snapshot;
+both are present at commit `222b701`.

@@ -43,9 +43,12 @@ Every output can be rebuilt with the command in its row (all are also run by
 [docs/results.md](docs/results.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
 [docs/deployment.md](docs/deployment.md). The `.json` and `.csv` files are results written by
 the scripts above; nobody edits them by hand. Not needed to run anything (project history only):
-`docs/superpowers/`, `docs/sprint-board.md`, `docs/sprint-1-plan.md`,
-`docs/sprint3-triage-rulings.jsonl`, `docs/review-2026-10-28.md`, `docs/site-claims-audit.md`,
+`docs/sprint-1-plan.md`, `docs/review-2026-10-28.md`, `docs/site-claims-audit.md`,
 `docs/commit-id-map.tsv`, `legacy/` and `transit_eda/legacy/`.
+The sprint board (`docs/sprint-board.md`), the design plans (`docs/superpowers/`) and the
+dated progress notes (`updates/`) were removed from the final snapshot. Some documents still
+cite the sprint board, with the commit where a rule was fixed before it was tested; all three
+are in the git history at commit `222b701`.
 
 ## CS 163 final submission (Fall 2026, Team 15)
 
@@ -570,7 +573,6 @@ history, deployed services and older documents still match.
 | [docs/cloud-ingestion-design.md](docs/cloud-ingestion-design.md) | Design of the cloud ingest job |
 | [docs/review-2026-10-28.md](docs/review-2026-10-28.md) | Whole-project review and its findings |
 | [docs/site-claims-audit.md](docs/site-claims-audit.md) | Every website claim traced to data |
-| [docs/sprint-board.md](docs/sprint-board.md) | Delivery log |
 
 ## Limitations
 
