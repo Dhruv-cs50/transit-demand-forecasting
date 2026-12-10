@@ -689,7 +689,8 @@ const CLEAN_2026 = { sarima: '4.21%', pooled: '4.43%', sarimaBetter: 29, p: '0.1
    the data arrived, so not a frozen test. SARIMA and pooled are a tie
    (p = 0.191); the SARIMA + pooled average beats SARIMA (p = 0.0008156), which
    makes it the lead candidate for the next frozen test. SARIMA stays the
-   deployed model: it was frozen before 2026 and is the only one with a band. */
+   deployed model: it is the only method frozen before 2026 and, unlike the
+   pooled model and the average, it has a P10–P90 band. */
 const H2_2026 = { sarima: '3.21%', pooled: '2.73%', pooledP: '0.19', average: '2.52%', averageP: '0.0008' };
 
 /* Trip-weighted WAPE gap, SARIMA minus pooled, in points, with its 95% station

@@ -2,7 +2,7 @@
 
 `bart_2026H1_sarima.json` is the deployed API's default forecast (`POST /forecast`, no `as_of`) as it was until 2026-12-09, written to a file. The API does not read this file: it refits SARIMA on every request. `scripts/freeze_forecast.py` built the file by calling the API's own forecast function, so while the API's store ends in Dec 2025 a request returns the same values as this file (which rounds them to 2 decimals).
 SARIMA (0,1,1)(0,1,1,12) fitted per station on Jan 2022 to Dec 2025, P10/P50/P90 for Jan to Jun 2026, all 50 stations.
-It was frozen on 2026-12-09 from data through Dec 2025, before the 2026 workbooks entered the project (BART had published them). The P10/P90 band is SARIMA's own band and is **not calibrated** (`metadata.interval`).
+It was frozen on December 8 (Pacific; 05:52 UTC December 9) from data through Dec 2025, before the 2026 workbooks entered the project (BART had published them). The P10/P90 band is SARIMA's own band and is **not calibrated** (`metadata.interval`).
 `metadata` records the commit of the forecast code, the feature store's sha256, and the Python and statsmodels versions.
 
 Verify the hash: `cd forecasts/frozen && shasum -a 256 -c bart_2026H1_sarima.json.sha256` (or `sha256sum -c`).
