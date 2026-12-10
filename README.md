@@ -45,10 +45,6 @@ Every output can be rebuilt with the command in its row (all are also run by
 the scripts above; nobody edits them by hand. Not needed to run anything (project history only):
 `docs/sprint-1-plan.md`, `docs/review-2026-10-28.md`, `docs/site-claims-audit.md`,
 `docs/commit-id-map.tsv`, `legacy/` and `transit_eda/legacy/`.
-The sprint board (`docs/sprint-board.md`), the design plans (`docs/superpowers/`) and the
-dated progress notes (`updates/`) were removed from the final snapshot. Some documents still
-cite the sprint board, with the commit where a rule was fixed before it was tested; all three
-are in the git history at commit `222b701`.
 
 ## CS 163 final submission (Fall 2026, Team 15)
 
