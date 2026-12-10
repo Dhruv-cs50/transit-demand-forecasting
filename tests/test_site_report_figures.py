@@ -94,3 +94,23 @@ def test_every_mae_on_the_page_uses_the_same_rounding():
     prophet = next(r for r in json.loads((ROOT / "website" / "data" / "model_comparison.json")
                    .read_text(encoding="utf-8")) if r["model"] == "Prophet")
     assert f"{prophet['MAE'] / 1000:.1f}k" == "5.5k"
+
+
+def test_band_h2_2026_matches_score_2026_h2():
+    # The site's second out-of-sample band check (Jul-Nov 2026, k = 0.75 not refit) is typed as a
+    # constant because the API /health label carries only the Jan-Jun 2026 figure.
+    m = re.search(r"const BAND_H2_2026_COV = '([0-9.]+)';", JSX)
+    assert m, "BAND_H2_2026_COV not found in sections.jsx"
+    band = _doc("score_2026_h2.json")["sarima_band"]["width_factor"]
+    assert float(m.group(1)) == band["coverage_pct"]
+    assert band["k"] == 0.75
+    # The band text no longer calls the 2026 check "one window".
+    assert "one window" not in JSX
+
+
+def test_coliseum_h2_2026_matches_score_2026_h2():
+    m = re.search(r"const COLISEUM_H2_2026 = '([0-9.]+)%';", JSX)
+    assert m, "COLISEUM_H2_2026 not found in sections.jsx"
+    worst = {r["station_id"]: r for r in _doc("score_2026_h2.json")["sarima_worst_5_stations"]}
+    assert "CL" in worst, "Coliseum is no longer among the five worst Jul-Nov 2026 stations"
+    assert m.group(1) == f"{worst['CL']['sarima_wape_pct']:.1f}"
