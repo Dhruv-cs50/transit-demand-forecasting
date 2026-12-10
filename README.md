@@ -29,7 +29,7 @@ Reproduce the results the report relies on:
 
 ```bash
 uv sync
-uv run pytest -q                               # 806 passed, 2 skipped (80 subtests)
+uv run pytest -q                               # 813 passed, 2 skipped (80 subtests)
 uv run python scripts/eda_claims.py            # docs/exploration/: claim table, summary, figures
 uv run python scripts/baseline_experiment.py   # experiments/E001-baseline-rule/: 10.75% vs 7.41% WAPE (--record also logs to experiments/records.csv)
 uv run python scripts/significance.py          # docs/significance.json: Wilcoxon tests, per-origin baselines; SARIMA vs Prophet, station level: p = 3.0e-13
@@ -50,11 +50,30 @@ ZIP. One file is allowed the known SARIMA refit difference explained below:
 every value that moved and accepts a number only if it moved by at most 1 trip (everything else in
 the file must be identical). It exits 0 when every other output is byte-identical and that file is
 within 1 trip, and 1 otherwise; then it keeps the temporary copy and prints its path, so the
-difference can be inspected. On 2026-12-09, on a laptop, each run from a fresh `git archive` of
-commit `465badc` (no `.git`, no 2026 workbooks, so the 2026 scripts read `data/actuals_2026.csv`):
-the fast set took 2 min 35 s and every output was byte-identical. `--full` took 7 min 31 s: every
-other output was byte-identical, and in `forecasts_sarima.json` 14 values moved by 1 trip, so it
-exited 0.
+difference can be inspected.
+
+**Reproduce check.** The copy is taken from the tree as it is, so on its own it would also pass on
+an edited tree. The last step therefore checks the outputs against `docs/outputs.sha256`, a
+committed `shasum -a 256` manifest of the 25 tracked files the fast set writes (the `docs/` JSON
+and CSV results, `docs/exploration/`, `experiments/E001-baseline-rule/` and
+`docs/covariate_experiment.csv`), with `shasum -a 256 -c`. It is checked in both modes; it leaves
+out `forecasts_sarima.json`, which the fast set does not write and `--full` may move by 1 trip.
+`tests/test_outputs_manifest.py` fails if a listed file is missing or no longer matches. When an
+output changes on purpose, rerun the script that writes it, commit the new output, and regenerate
+the manifest from its own path list (written to a temporary file first, because redirecting
+straight into `docs/outputs.sha256` would empty the list before it is read):
+
+```bash
+tmp=$(mktemp) && shasum -a 256 $(awk '{print $2}' docs/outputs.sha256) > "$tmp" && mv "$tmp" docs/outputs.sha256
+```
+
+Add a path to the list by hand if a new script writes a new tracked output.
+
+Timings, on a laptop, each run from a fresh `git archive` (no `.git`, no 2026 workbooks, so the
+2026 scripts read `data/actuals_2026.csv`): on 2026-12-09, commit `30861da`, the fast set took
+3 min 13 s, every output was byte-identical and the manifest check passed. `--full` was last timed
+on commit `465badc` (2026-12-09): 7 min 31 s; every other output was byte-identical, and in
+`forecasts_sarima.json` 14 values moved by 1 trip, so it exited 0.
 
 `uv run pytest` runs the main suite on Python 3.14. It skips `tests/test_api.py` and
 `tests/assistant/` (`tests/conftest.py`), because the API and route-assistant tests need their
@@ -126,7 +145,8 @@ monthly trips 2022–25, Embarcadero against Pittsburg Center;
   `score_2026_alternatives.py`, `calibrate_sarima_2026.py` and `weekday_adjustment.py` read the
   2026 actuals the same way, so they also run from the ZIP, which has no workbooks.
   - After the fact (run Dec 9 after the 2026 workbooks entered the project, data through Dec 2025 only, no settings chosen on 2026; only SARIMA was frozen in advance), the other models on the same months: pooled 4.43% (SARIMA better at 29/50 stations, Wilcoxon p = 0.11), ETS 5.04% (31/50, p = 0.057), Prophet 6.41% (42/50, p = 1.4e-8); the SARIMA+pooled average, 4.10%, beats SARIMA at 36/50 (p = 0.12, not significant). See `docs/alternatives_2026_score.json` (`uv run python scripts/score_2026_alternatives.py`).
-  - Three more checks, scored after the data arrived (Dec 9); not frozen in advance; settings unchanged from the Dec 2025 configuration. **Jul–Nov 2026** from a June 2026 origin (every method refit on data through Jun 2026; 250 station-months): SARIMA 3.21% (bias +1.8%), pooled 2.73% (SARIMA better at 20/50 stations, Wilcoxon p = 0.19), ETS 4.06% (37/50, p = 0.0005), Prophet 5.02% (43/50, p = 4.6e-7), persistence 7.02% (47/50), seasonal naive 12.74% (49/50); the SARIMA+pooled average, 2.52%, beats SARIMA at 33/50 (p = 0.0008). SARIMA's band covers 93.2% raw and 85.2% with k = 0.75 (not refit); its worst station is Milpitas (18.9%). **Persistence on Jan–Jun 2026** (Dec 2025 carried forward): 14.07%, SARIMA better at 49/50 (p = 5.3e-15). **Growth flag at the Dec 2025 origin** (`growth_flag_check.py`'s rule, unchanged): flags Millbrae (MB) and Pittsburg Center (PC), 11th and 41st of 50 by Jan–Jun 2026 SARIMA WAPE, so it misses the three worst (SO, ML, OA). See `docs/score_2026_h2.json`, `docs/persistence_2026h1.json` and `docs/growth_flag_2026.json` (`uv run python scripts/score_2026_h2.py`, about 20 s).
+  - Three more checks, scored after the data arrived (Dec 9); not frozen in advance; settings unchanged from the Dec 2025 configuration. **Jul–Nov 2026** from a June 2026 origin (every method refit on data through Jun 2026; 250 station-months): SARIMA 3.21% (bias +1.8%), pooled 2.73% (SARIMA better at 20/50 stations, Wilcoxon p = 0.19), ETS 4.06% (37/50, p = 0.0005), Prophet 5.02% (43/50, p = 4.6e-7), persistence 7.02% (47/50), seasonal naive 12.74% (49/50); the SARIMA+pooled average, 2.52%, beats SARIMA at 33/50 (p = 0.0008). SARIMA's band covers 93.2% raw and 85.2% with k = 0.75 (not refit); its worst station is Milpitas (18.9%); Milpitas was second-worst on Jan–Jun 2026 and worst on Jul–Nov. **Persistence on Jan–Jun 2026** (Dec 2025 carried forward): 14.07%, SARIMA better at 49/50 (p = 5.3e-15). **Growth flag at the Dec 2025 origin** (`growth_flag_check.py`'s rule, unchanged): flags Millbrae (MB) and Pittsburg Center (PC), 11th and 41st of 50 by Jan–Jun 2026 SARIMA WAPE, so it misses the three worst (SO, ML, OA). See `docs/score_2026_h2.json`, `docs/persistence_2026h1.json` and `docs/growth_flag_2026.json` (`uv run python scripts/score_2026_h2.py`, about 20 s).
+  - **What 2026 changes.** SARIMA is the lowest single method on Jan–Jun 2026 (six scored, persistence included), and only there: on Jul–Nov 2026 pooled was lower (a tie, p = 0.19). SARIMA stays the recommended and deployed model because it is the only method frozen before the 2026 data and the only one with a P10–P90 band, not because it is the best point forecast: the SARIMA+pooled average was lower on every window from Jul 2025 on (3.12% vs 3.21% on the test window, p = 0.07; 4.10% vs 4.21% on Jan–Jun 2026, p = 0.12; 2.52% vs 3.21% on Jul–Nov 2026, p = 0.0008). The average is the lead candidate for the next frozen test, where both are frozen and scored once. Caveats: the average and pooled were added after the test window; Jul–Nov was scored after the data arrived; the station-level p-values are optimistic, because the 50 stations share monthly shocks.
   - Weekday-count test (after the fact: designed once the March and June misses were seen; nothing deployed changed): SARIMA fitted on trips per working weekday (Mon–Fri minus federal holidays) and scaled back cuts March 6.90% → 5.16% and June 6.84% → 4.10%, the two months with one more weekday than in 2025, but January and May, with one fewer, get worse (2.40% → 6.16%, 2.90% → 7.88%), so Jan–Jun WAPE rises 4.21% → 4.83% (worse at 34 of 50 stations, Wilcoxon p = 0.006), and it is worse in all three backtest windows too. See `docs/weekday_adjustment.json` (`uv run python scripts/weekday_adjustment.py`).
 - **SARIMA is best on the test window.** It beats Prophet at 46, persistence at
   48 and seasonal naive at 48 of 50 stations. Against Prophet, a two-sided
@@ -377,7 +397,7 @@ covariate table compared with `docs/covariate_experiment.csv`).
 Tests:
 
 ```bash
-uv run pytest -q   # pipeline, models, ingest, export: 806 passed, 2 skipped (80 subtests)
+uv run pytest -q   # pipeline, models, ingest, export: 813 passed, 2 skipped (80 subtests)
 ```
 
 This skips the API and route-assistant suites, which need their own Python 3.11 environments.
