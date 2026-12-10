@@ -16,6 +16,37 @@ Google Cloud.
 
 ---
 
+## Project map
+
+Each part of the project, the question it answers, where its code is and where its output goes.
+Every output can be rebuilt with the command in its row (all are also run by
+`bash scripts/reproduce_all.sh`).
+
+| Part | Question | Code | Output |
+| --- | --- | --- | --- |
+| Data | How many trips enter each BART station each month? | `machine_learning_files/bart_od_from_xlsx.py`, `merge_pipeline.py`, `fetch_weather_openmeteo.py`, `fetch_events.py` | `data/processed/feature_store.parquet` (hashes in `data/MANIFEST.md`) |
+| EDA | What does the data look like, and what does that decide? | `scripts/eda_claims.py`; `transit_eda/notebooks/eda_complete.ipynb` | `docs/exploration/`; `website/data/eda_plots/` |
+| Simple-rule baseline (E001) | Which simple rule is the bar to beat? | `scripts/baseline_experiment.py` | `experiments/E001-baseline-rule/` |
+| Main benchmark | Which model forecasts best, from three starting months? | `models/baselines/benchmarks.py` (SARIMA, Prophet, seasonal naive), `models/chronos2/` (Chronos-1), `scripts/export_website_data.py` | `website/data/*.json` (leaderboard, forecasts) |
+| Added models | Do ETS, a pooled model or an average do better? | `scripts/ets_baseline.py`, `pooled_baseline.py`, `ensemble_check.py` | `docs/ets_baseline.json`, `pooled_baseline.json`, `ensemble_check.json` |
+| Significance | Are the differences real? | `scripts/significance.py`, `wape_difference_ci.py` | `docs/significance.json`, `wape_difference_ci.json` |
+| Weather and Sharks | Do outside events help? | `Processing/feature_engineering.py`, `models/baselines/covariate_experiment.py` | `docs/covariate-experiment.md`, `docs/covariate_experiment.csv` |
+| Forecast ranges | Are the P10–P90 ranges the right width? | `evaluation/`, `scripts/band_scaling.py`, `calibrate_sarima_2026.py` | `docs/band_scaling.json`, `sarima_calibration_2026.json`; `docs/interval-calibration.md` |
+| Clean 2026 test | How does a forecast frozen in advance do? | `scripts/freeze_forecast.py`, `score_frozen_2026.py`, `score_2026_alternatives.py`, `score_2026_h2.py`, `weekday_adjustment.py`, `growth_flag_check.py` | `forecasts/frozen/`; `docs/frozen_2026_score.json` and the other `docs/*2026*.json` |
+| Forecast API | Serve a forecast for any station | `machine_learning_files/api.py`, `Dockerfile.api` | Cloud Run `transit-api`; [docs/api.md](docs/api.md) |
+| Cloud ingest | Keep the API's data current, safely | `machine_learning_files/cloud_ingest.py`, `ingest_gate.py`, `Dockerfile.ingest` | Cloud Storage bucket; [docs/deployment.md](docs/deployment.md) |
+| Website | Show the results and let a planner use the forecast | `website/`, `firebase.json` | Firebase Hosting |
+| Route assistant | Answer trip questions across BART, VTA and Caltrain | `assistant/`, `eval/` (its live test), `Dockerfile.assistant` | Cloud Run `transit-assistant`; [docs/assistant.md](docs/assistant.md) |
+| Checks | Does everything still work and reproduce? | `tests/`, `scripts/reproduce_all.sh`, `.github/workflows/ci.yml` | CI on every push; `docs/outputs.sha256` |
+
+**How to read `docs/`.** The `.md` files are the documents to read; start with
+[docs/results.md](docs/results.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
+[docs/deployment.md](docs/deployment.md). The `.json` and `.csv` files are results written by
+the scripts above; nobody edits them by hand. Not needed to run anything (project history only):
+`updates/`, `docs/superpowers/`, `docs/sprint-board.md`, `docs/sprint-1-plan.md`,
+`docs/sprint3-triage-rulings.jsonl`, `docs/review-2026-10-28.md`, `docs/site-claims-audit.md`,
+`docs/commit-id-map.tsv`, `legacy/` and `transit_eda/legacy/`.
+
 ## CS 163 final submission (Fall 2026, Team 15)
 
 | | |
