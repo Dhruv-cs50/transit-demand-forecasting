@@ -175,5 +175,5 @@
     }
   },
   "pass": true,
-  "reading": "k = 0.75, fitted on 900 backtest station-months (pooled 80.1%; 2024-H2 64.7%, 2025-H1 82.0%, 2025-H2 93.7%). On Jan-Jun 2026 the scaled band held 83.7% of actuals (95% station bootstrap 78.0-89.0%), against 94.3% for the raw band: PASS against the pre-set 75-85% rule."
+  "reading": "k = 0.75, fitted on 900 backtest station-months (pooled 80.1%; 2024-H2 64.7%, 2025-H1 82.0%, 2025-H2 93.7%). On Jan-Jun 2026 the scaled band held 83.7% of actuals (95% station bootstrap 78.0-89.0%), against 94.3% for the raw band: PASS against the 75-85% target, written down before any narrowed result but after the raw 2026 coverage was known."
 }

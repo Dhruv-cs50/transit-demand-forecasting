@@ -88,7 +88,9 @@ def fit_k(fit_rows: pd.DataFrame) -> float | None:
 
 
 def passes(coverage_pct: float) -> bool:
-    """The pre-set rule: the validation coverage point estimate is inside 75-85% (inclusive)."""
+    """The pass rule: the validation coverage point estimate is inside 75-85% (inclusive). Written
+    down in the plan (f3a7cbd) before any narrowed result, but after the raw 2026 coverage (94.3%)
+    was known (6ab4c01)."""
     return bool(RULE_LOW <= coverage_pct <= RULE_HIGH)
 
 
@@ -220,7 +222,8 @@ def run(backtest_rows: pd.DataFrame, rows_2026: pd.DataFrame, backtest: dict, fr
         f"k = {k:.2f}, fitted on {len(fit_rows)} backtest station-months ({scaled_fit_text(result)}). "
         f"On Jan-Jun 2026 the scaled band held {scaled['coverage_pct']:.1f}% of actuals "
         f"(95% station bootstrap {lo:.1f}-{hi:.1f}%), against {result['validation_2026']['raw']['coverage_pct']:.1f}% "
-        f"for the raw band: {'PASS' if result['pass'] else 'FAIL'} against the pre-set 75-85% rule."
+        f"for the raw band: {'PASS' if result['pass'] else 'FAIL'} against the 75-85% target, written down "
+        f"before any narrowed result but after the raw 2026 coverage was known."
     )
     return result
 
