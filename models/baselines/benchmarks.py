@@ -35,8 +35,8 @@ import yaml
 
 # Run as a script, sys.path[0] is models/baselines/, so sibling top-level
 # packages are not importable and `from evaluation.metrics import ...` raises
-# ModuleNotFoundError before anything executes. run_pipeline.sh invokes this
-# file exactly that way, so step 6 never produced a leaderboard — which is why
+# ModuleNotFoundError before anything executes. The removed run_pipeline.sh
+# invoked this file exactly that way, so step 6 never produced a leaderboard — which is why
 # export_website_data.py kept taking its validation-split fallback.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 

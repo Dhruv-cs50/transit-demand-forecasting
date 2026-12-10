@@ -156,7 +156,7 @@ class RunBenchmarksTestSplitTest(unittest.TestCase):
 
 
 class MakeSplitsTest(unittest.TestCase):
-    """splits/test.parquet (read by Processing/ablation.py and
+    """splits/test.parquet (read by legacy/ablation.py and
     evaluation/metrics.py) is bounded the same way."""
 
     def setUp(self):

@@ -78,9 +78,37 @@ class SarimaExport(unittest.TestCase):
         pd.DataFrame([row]).to_csv(self.leaderboard_path)
         self.preds.to_parquet(self.preds_path)
 
-    def _run(self):
-        with mock.patch.multiple(ewd, SARIMA_PREDS_PATH=self.preds_path, LEADERBOARD_PATH=self.leaderboard_path):
+    def _run(self, width_factor_path=None):
+        # By default no width-factor result exists, so SARIMA's own band is published.
+        wf_path = width_factor_path or Path(self.tmp.name) / "no_width_factor.json"
+        with mock.patch.multiple(ewd, SARIMA_PREDS_PATH=self.preds_path, LEADERBOARD_PATH=self.leaderboard_path,
+                                 SARIMA_WIDTH_FACTOR_PATH=wf_path):
             return ewd.export_sarima_forecasts(self.out, self.actuals)
+
+    def _width_factor_file(self, passed=True):
+        path = Path(self.tmp.name) / "sarima_calibration_2026.json"
+        path.write_text(json.dumps({
+            "k": 0.5, "pass": passed,
+            "fit": {"by_window": [{"window": "2025-H2", "scaled": {"coverage_pct": 61.234}}]},
+            "validation_2026": {"scaled": {"coverage_pct": 80.04}},
+        }))
+        return path
+
+    def test_validated_width_factor_narrows_the_published_band(self):
+        self.assertIsNone(self._run(self._width_factor_file()))
+        recs = json.loads((self.out / "forecasts_sarima.json").read_text())
+        for r in recs:
+            self.assertEqual(r["p10"], round(r["p50"] - 0.5 * (r["p50"] - r["p10_raw"]), 0))
+            self.assertEqual(r["p90"], round(r["p50"] + 0.5 * (r["p90_raw"] - r["p50"]), 0))
+        self.assertEqual({r["interval_method"] for r in recs},
+                         {"width factor k = 0.50 on the model's own band, fitted on 2024-H2 to 2025-H2, "
+                          "validated on Jan-Jun 2026: 80.0%"})
+
+    def test_failed_width_factor_is_not_applied(self):
+        self.assertIsNone(self._run(self._width_factor_file(passed=False)))
+        recs = json.loads((self.out / "forecasts_sarima.json").read_text())
+        self.assertEqual({r["interval_method"] for r in recs}, {LABEL})
+        self.assertTrue(all(r["p10"] == r["p10_raw"] for r in recs))
 
     def assertRefused(self, reason, fragment):
         self.assertIsNotNone(reason)

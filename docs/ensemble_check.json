@@ -1,0 +1,82 @@
+{
+  "generated_by": "scripts/ensemble_check.py",
+  "command": "uv run python scripts/ensemble_check.py",
+  "after_the_fact": true,
+  "note": "After-the-fact check, run once all results were known. Equal weights (0.5 SARIMA + 0.5 pooled) fixed in advance; no weights were tuned and nothing here is on the leaderboard.",
+  "inputs": [
+    "docs/window_forecasts.csv",
+    "docs/pooled_forecasts.csv",
+    "docs/pooled_baseline.json"
+  ],
+  "definitions": {
+    "ensemble": "(SARIMA forecast + pooled regression forecast) / 2, per station-month",
+    "wape": "sum |forecast - actual| / sum actual * 100, pooled over the window's 300 rows",
+    "stations_ensemble_beats_sarima": "stations (of 50) where the ensemble's six-month WAPE is lower than SARIMA's",
+    "wilcoxon_vs_sarima": "two-sided Wilcoxon signed-rank, exact null, one pair per station: SARIMA's six-month WAPE minus the ensemble's (scipy.stats.wilcoxon, as in scripts/significance.py); sarima_better / comparator_better count stations where SARIMA / the ensemble has the lower WAPE"
+  },
+  "by_window": [
+    {
+      "window": "2024-H2",
+      "role": "tuning window: SARIMA's order, Prophet's Fourier order, the ETS configuration and the pooled regression's ridge lambda were chosen on it",
+      "n_rows": 300,
+      "sarima_wape_pct": 6.36,
+      "pooled_wape_pct": 4.81,
+      "ensemble_wape_pct": 5.19,
+      "stations_ensemble_beats_sarima": 43,
+      "stations_sarima_beats_ensemble": 7,
+      "wilcoxon_vs_sarima": {
+        "n": 50,
+        "sarima_better": 7,
+        "comparator_better": 43,
+        "ties": 0,
+        "statistic": 64.0,
+        "p_value": 2.813e-10,
+        "method": "exact"
+      }
+    },
+    {
+      "window": "2025-H1",
+      "role": "untuned",
+      "n_rows": 300,
+      "sarima_wape_pct": 4.27,
+      "pooled_wape_pct": 4.59,
+      "ensemble_wape_pct": 4.0,
+      "stations_ensemble_beats_sarima": 29,
+      "stations_sarima_beats_ensemble": 21,
+      "wilcoxon_vs_sarima": {
+        "n": 50,
+        "sarima_better": 21,
+        "comparator_better": 29,
+        "ties": 0,
+        "statistic": 447.0,
+        "p_value": 0.06633,
+        "method": "exact"
+      }
+    },
+    {
+      "window": "2025-H2",
+      "role": "test window (published holdout)",
+      "n_rows": 300,
+      "sarima_wape_pct": 3.21,
+      "pooled_wape_pct": 4.0,
+      "ensemble_wape_pct": 3.12,
+      "stations_ensemble_beats_sarima": 29,
+      "stations_sarima_beats_ensemble": 21,
+      "wilcoxon_vs_sarima": {
+        "n": 50,
+        "sarima_better": 21,
+        "comparator_better": 29,
+        "ties": 0,
+        "statistic": 451.0,
+        "p_value": 0.07238,
+        "method": "exact"
+      }
+    }
+  ],
+  "caveats": [
+    "Not a pre-registered model: it was tried after SARIMA and the pooled regression had been scored.",
+    "2024-H2 is the window the pooled regression's ridge lambda was tuned on.",
+    "The 50 stations are not independent: they share system-wide shocks (holidays, return-to-office, fare changes), so their WAPE differences are cross-sectionally correlated and the exact p-values, which assume independent stations, overstate the evidence.",
+    "These three tests are not counted in significance.json's Bonferroni correction."
+  ]
+}

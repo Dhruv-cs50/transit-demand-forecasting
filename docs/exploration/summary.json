@@ -1,5 +1,15 @@
 {
   "duplicate_keys": 0,
+  "january_ratio": {
+    "by_year": {
+      "2022": 0.638,
+      "2023": 0.835,
+      "2024": 0.911,
+      "2025": 0.896
+    },
+    "mean": 0.82,
+    "median": 0.866
+  },
   "largest_yoy": [
     {
       "last_year": 11308.0,

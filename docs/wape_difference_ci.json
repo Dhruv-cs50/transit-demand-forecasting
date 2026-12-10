@@ -1,0 +1,183 @@
+{
+  "generated_by": "scripts/wape_difference_ci.py",
+  "command": "uv run python scripts/wape_difference_ci.py",
+  "inputs": [
+    "docs/window_forecasts.csv",
+    "docs/pooled_forecasts.csv"
+  ],
+  "definitions": {
+    "difference_pp": "pooled WAPE of SARIMA minus pooled WAPE of the comparator over the window's 300 station-months, in percentage points; negative = SARIMA better",
+    "ci95_pp": "95% station-cluster bootstrap interval: 2,000 resamples of the 50 stations with replacement (seed 163, scripts/band_scaling.py station_draws), each station's six months kept together, the same draws for every window and comparator; 2.5th to 97.5th percentile of the resampled differences (band_scaling.interval_95)",
+    "interval_excludes_zero": "true when the whole interval is on one side of zero"
+  },
+  "bootstrap": {
+    "resamples": 2000,
+    "seed": 163,
+    "unit": "station (all its months together)"
+  },
+  "relation_to_significance_json": "docs/significance.json's Wilcoxon test uses each station's own WAPE, so every station counts the same. This interval is on the pooled WAPE, where a station counts in proportion to its trips, which is how the headline WAPE is computed. The two can disagree when SARIMA wins many small stations and loses a few large ones, or the reverse.",
+  "not_included": "Jan-Jun 2026: docs/alternatives_2026_score.json keeps only aggregate scores for the other methods, not their per-station-month forecasts, so there is nothing to resample.",
+  "results": [
+    {
+      "window": "2024-H2",
+      "role": "tuning window: SARIMA's order, Prophet's Fourier order, the ETS configuration and the pooled regression's ridge lambda were chosen on it",
+      "comparator": "pooled regression",
+      "sarima_wape_pct": 6.36,
+      "comparator_wape_pct": 4.81,
+      "difference_pp": 1.55,
+      "ci95_pp": [
+        1.08,
+        2.08
+      ],
+      "interval_excludes_zero": true
+    },
+    {
+      "window": "2024-H2",
+      "role": "tuning window: SARIMA's order, Prophet's Fourier order, the ETS configuration and the pooled regression's ridge lambda were chosen on it",
+      "comparator": "ETS",
+      "sarima_wape_pct": 6.36,
+      "comparator_wape_pct": 5.03,
+      "difference_pp": 1.33,
+      "ci95_pp": [
+        0.5,
+        2.14
+      ],
+      "interval_excludes_zero": true
+    },
+    {
+      "window": "2024-H2",
+      "role": "tuning window: SARIMA's order, Prophet's Fourier order, the ETS configuration and the pooled regression's ridge lambda were chosen on it",
+      "comparator": "Prophet",
+      "sarima_wape_pct": 6.36,
+      "comparator_wape_pct": 5.36,
+      "difference_pp": 1.0,
+      "ci95_pp": [
+        0.18,
+        1.9
+      ],
+      "interval_excludes_zero": true
+    },
+    {
+      "window": "2024-H2",
+      "role": "tuning window: SARIMA's order, Prophet's Fourier order, the ETS configuration and the pooled regression's ridge lambda were chosen on it",
+      "comparator": "seasonal naive",
+      "sarima_wape_pct": 6.36,
+      "comparator_wape_pct": 6.62,
+      "difference_pp": -0.26,
+      "ci95_pp": [
+        -1.05,
+        0.53
+      ],
+      "interval_excludes_zero": false
+    },
+    {
+      "window": "2025-H1",
+      "role": "untuned",
+      "comparator": "pooled regression",
+      "sarima_wape_pct": 4.27,
+      "comparator_wape_pct": 4.59,
+      "difference_pp": -0.32,
+      "ci95_pp": [
+        -1.09,
+        0.58
+      ],
+      "interval_excludes_zero": false
+    },
+    {
+      "window": "2025-H1",
+      "role": "untuned",
+      "comparator": "ETS",
+      "sarima_wape_pct": 4.27,
+      "comparator_wape_pct": 5.48,
+      "difference_pp": -1.22,
+      "ci95_pp": [
+        -2.12,
+        -0.2
+      ],
+      "interval_excludes_zero": true
+    },
+    {
+      "window": "2025-H1",
+      "role": "untuned",
+      "comparator": "Prophet",
+      "sarima_wape_pct": 4.27,
+      "comparator_wape_pct": 4.58,
+      "difference_pp": -0.31,
+      "ci95_pp": [
+        -1.09,
+        0.61
+      ],
+      "interval_excludes_zero": false
+    },
+    {
+      "window": "2025-H1",
+      "role": "untuned",
+      "comparator": "seasonal naive",
+      "sarima_wape_pct": 4.27,
+      "comparator_wape_pct": 8.17,
+      "difference_pp": -3.9,
+      "ci95_pp": [
+        -5.07,
+        -2.7
+      ],
+      "interval_excludes_zero": true
+    },
+    {
+      "window": "2025-H2",
+      "role": "test window (published holdout)",
+      "comparator": "pooled regression",
+      "sarima_wape_pct": 3.21,
+      "comparator_wape_pct": 4.0,
+      "difference_pp": -0.79,
+      "ci95_pp": [
+        -1.34,
+        -0.22
+      ],
+      "interval_excludes_zero": true
+    },
+    {
+      "window": "2025-H2",
+      "role": "test window (published holdout)",
+      "comparator": "ETS",
+      "sarima_wape_pct": 3.21,
+      "comparator_wape_pct": 4.06,
+      "difference_pp": -0.85,
+      "ci95_pp": [
+        -1.23,
+        -0.46
+      ],
+      "interval_excludes_zero": true
+    },
+    {
+      "window": "2025-H2",
+      "role": "test window (published holdout)",
+      "comparator": "Prophet",
+      "sarima_wape_pct": 3.21,
+      "comparator_wape_pct": 5.75,
+      "difference_pp": -2.54,
+      "ci95_pp": [
+        -2.95,
+        -2.01
+      ],
+      "interval_excludes_zero": true
+    },
+    {
+      "window": "2025-H2",
+      "role": "test window (published holdout)",
+      "comparator": "seasonal naive",
+      "sarima_wape_pct": 3.21,
+      "comparator_wape_pct": 10.75,
+      "difference_pp": -7.54,
+      "ci95_pp": [
+        -8.67,
+        -6.31
+      ],
+      "interval_excludes_zero": true
+    }
+  ],
+  "caveats": [
+    "Stations are resampled, months are not: a shock that hits every station in the same month (a holiday, a fare change) is shared by all resamples, so the intervals show the least uncertainty there is, not the most.",
+    "2024-H2 is the tuning window (orders, Fourier order, ETS configuration and ridge lambda chosen on it).",
+    "Twelve intervals with no multiple-comparison correction."
+  ]
+}

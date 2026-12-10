@@ -4,9 +4,9 @@
     "MAE": 3086.0,
     "MAPE_pct": 3.4,
     "WAPE_pct": 3.2,
-    "Coverage_pct": 96.7,
+    "Coverage_pct": 93.7,
     "Coverage_raw_pct": 96.7,
-    "Interval_method": "raw: no method passed validation",
+    "Interval_method": "width factor k = 0.75 on the model's own band, fitted on 2024-H2 to 2025-H2, validated on Jan-Jun 2026: 83.7%",
     "n_predictions": 300,
     "source": "benchmark_leaderboard",
     "scored_split": "test"

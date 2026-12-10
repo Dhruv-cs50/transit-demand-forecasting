@@ -23,8 +23,7 @@ Built from the 60 workbooks plus the weather and events archives listed under
 [Covariate archives](#covariate-archives), with the code at the commit that last
 changed this file. A rebuild from the same inputs gives the same bytes in the
 environment that built it: Python 3.14.0, pandas 3.0.6, numpy 2.5.4, pyarrow
-26.0.0. `machine_learning_files/requirements.txt` sets only lower bounds, and
-other library versions can write different bytes, so outside that environment
+26.0.0 (pinned in `uv.lock` and `requirements-lock.txt`). Other library versions can write different bytes, so outside that environment
 compare values (`pandas.testing.assert_frame_equal`), not the hash. Its
 `ridership` column is identical, row for row, to the stores behind the
 published leaderboard; SARIMA trained on it through `val_end` scores the
@@ -122,6 +121,59 @@ shasum -a 256 "Ridership Report 2019.zip" "BART Ridership 2022.zip" \
               "Ridership 2025 (1).zip"
 ```
 
+### 2026 workbooks (scoring and the live API)
+
+Eleven loose workbooks, Jan–Nov 2026, downloaded through a web browser from
+<https://www.bart.gov/about/reports/ridership> on **2026-12-09** (by Claude, at my
+request; bart.gov blocks scripted downloads with HTTP 403), after the
+Jan–Jun 2026 forecast was frozen. Keep them in `data/raw/bart/` (gitignored).
+They are used for two things:
+
+- Jan–Jun score that frozen forecast (`scripts/score_frozen_2026.py`, result in
+  `docs/frozen_2026_score.json`).
+- All eleven were uploaded to the cloud bucket's `raw/bart/` on 2026-12-09 and
+  the ingest job published them (run `20261209T214347Z-708184`), so the **live
+  API's** store runs through 2026-11 (`docs/deployment.md`).
+
+They are **not** in the committed `feature_store.parquet`, so the leaderboard,
+the website charts and every other published number still use data through
+2025-12. `data/actuals_2026.csv` holds their station-month `ridership` (Total
+Trips, the store's target; 550 rows, each with its workbook's sha256), written
+by `uv run python scripts/score_frozen_2026.py --write-actuals-csv`, so the
+2026 scoring runs without the workbooks. Its values equal the live store's
+2026 rows exactly.
+
+| File | Source | Downloaded | SHA-256 |
+|---|---|---|---|
+| `Ridership_202601.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `b19e0ba6749443d7a0446598f1c1cd38d4a11ba1517801bdc8852365b2a8d85b` |
+| `Ridership_202602.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `3c7c624b0428bdb8a356a97aedb913ba77d57e1384b6861e836b69996e78e227` |
+| `Ridership_202603.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `3250b95f05712866f14abe3daf18965ac8ee436525bec28fcd3388c78e3d2f67` |
+| `Ridership_202604.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `2918b043d0a67e22bb758e2fdc62657013d5e64121185795b04de7ae2d8cf5e3` |
+| `Ridership_202605.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `3c4da3eb634da836f766913a3a66631d1a6122e9d3903cd303fffba789abecba` |
+| `Ridership_202606.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `051ff82597c249ceddb860e9be9e2d7bfabffbcdac9641923005f85977913051` |
+| `Ridership_202607.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `378fbd4ae0e3245f4993ccdfdb6f72dae18ca1f1dd8ba24408bc2bfea82c3435` |
+| `Ridership_202608.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `d741b866d19eb26e33501a9bdaa644a291dee9505534fe7c9b0db6b44cbab2eb` |
+| `Ridership_202609.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `f696faf9f8f4d5a6967c118b2c3580796208c4e40756dabc80a3dd2e82b4d465` |
+| `Ridership_202610.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `57653a205872d20dda3aa4784100fb999958aa0cc92d7376c8029c714fcaf2e9` |
+| `Ridership_202611.xlsx` | https://www.bart.gov/about/reports/ridership | 2026-12-09 | `5eebc7439724ca38667d01ee57ae9c756b468bb69f152fa7c8149be48ee0275b` |
+
+Checked on 2026-12-09: same layout as 2024–2025 (sheets `Total Trips`,
+`Average Weekday`, `Average Saturday`, `Average Sunday`; codes on row 4), the
+same 50 station codes, no new or renamed station. Each station's `ridership`
+equals BART's own `Grand Total` row, and the 50 stations sum to the workbook's
+system total. The pipeline code reproduces the committed store's Jul–Dec 2025
+values exactly from the 2025 workbooks. In `Ridership_202605.xlsx` (72 KB
+against about 81 KB for the others) the three `Average` sheets leave some
+origin–destination cells blank; `Total Trips`, the target, is complete (2,500
+cells). The day-type identity ratio for 2026 is 1.000 in March and April and
+1.011–1.048 in the months with a weekday holiday, the same pattern as 2024–2025.
+
+Jul–Nov 2026, checked on 2026-12-09 the same way: the same sheets, header row
+and 50 station codes, no blank `Total Trips` cell, and each station's
+`ridership` equals the `Grand Total` row; each month's 50 stations sum to the
+workbook's system total (Jul 5,490,531; Aug 5,621,355; Sep 5,759,104;
+Oct 6,143,163; Nov 4,963,669).
+
 ## Workbook format
 
 Two vintages, both handled:
@@ -146,13 +198,29 @@ identity rather than assumed from the labels:
 avg_weekday x n_weekdays + avg_sat x n_saturdays + avg_sun x n_sundays  ==  total_trips
 ```
 
-| Vintage | Months | Identity ratio |
-|---|---|---|
-| 2019–2023 | 36 | min 1.0000, median **1.0000** |
-| 2024–2025 | 24 | median 1.0199, max 1.0783 |
+Ratio = left side / right side, summed over all stations, with n_weekdays
+counting every Monday–Friday of the month (holidays included). Rechecked from
+the five archives above on 2026-12-09:
 
-Exact for the older vintage. The small excess in newer months is holidays
-running weekend service on a weekday.
+| Years | Months | Identity ratio |
+|---|---|---|
+| 2019 | 12 | median 1.0276, max 1.0783 (Dec); 1.0000 in the 4 months with no weekday federal holiday |
+| 2022–2023 | 24 | **1.0000 in every month** |
+| 2024–2025 | 24 | median 1.0199, max 1.0664 (Dec 2025); 1.0000 in 5 of the 6 months with no weekday federal holiday (Aug 2025: 1.0009) |
+
+(Taken as one 2019–2023 group: median 1.0000, max 1.0783.)
+
+**Why 2019 and 2024–2025 run high is not explained.** Holidays are one
+possible cause: the excess shows up only in months that contain a weekday
+federal holiday (`pandas` `USFederalHolidayCalendar`), and counting each such
+holiday as a Sunday instead of a weekday brings those months, December aside,
+to between 0.977 and 1.017. But that recount does not reach 1.0000, December
+stays high (1.047, 1.039, 1.044 for 2019, 2024, 2025), and the same recount
+pushes 2022–2023 down to about 0.95–0.98.
+Another possibility is a change in how the workbooks classify day types (which
+days each average covers): the 2022–2023 workbooks behave differently from both
+2019 and 2024–2025. Neither has been confirmed with BART. The forecast target
+does not depend on it: `ridership` comes from `Total Trips`, not the averages.
 
 **`ridership` in the feature store is the `Total Trips` block summed over
 destinations, keyed on the entry station** — i.e. monthly boardings. See
@@ -163,8 +231,9 @@ destinations, keyed on the entry station** — i.e. monthly boardings. See
 
 The store's weather and event columns come from four raw files, also not in
 git. Put them under `data/raw/weather/` and `data/raw/events/` before
-rebuilding. `merge_pipeline.py` reads every `weather_all_stations_*.parquet`
-and `events_*.parquet` there. With any of them missing, the rebuild still runs,
+rebuilding. (Byte-identical copies of the two `events_*.parquet` files are committed in
+`transit_eda/events/` for the EDA notebook; nothing in the pipeline reads that folder.)
+`merge_pipeline.py` reads every `weather_all_stations_*.parquet` and `events_*.parquet` there. With any of them missing, the rebuild still runs,
 but the weather columns and the event columns come out NaN (`<NA>` for the flags)
 for the missing years, and the bytes differ from the committed store. It also reads
 the newest `weather_forecast_*.parquet` (a 7-day-ahead forecast). There is none
@@ -211,10 +280,11 @@ python Processing/feature_engineering.py
 
 Produces 60 monthly parquets → 3,000 station-month rows (60 x 50).
 
-`machine_learning_files/bart_od_from_csv.py` is a fallback that builds months
-from the checked-in `transit_eda/data/bart_clean.csv`. That CSV contains only
-the three `Avg` sheets, so it **cannot** define the `Total Trips` target;
-`load_bart()` raises if any month lacks exactly one Total block.
+`legacy/bart_od_from_csv.py` is a retired fallback that built months from
+`transit_eda/data/bart_clean.csv` (removed from the snapshot on 2026-12-08; see
+`data/README.md`). That CSV contains only the three `Avg` sheets, so it
+**cannot** define the `Total Trips` target; `load_bart()` raises if any month
+lacks exactly one Total block.
 
 ## Other sources
 
@@ -223,4 +293,4 @@ the three `Avg` sheets, so it **cannot** define the `Total Trips` target;
 | Open-Meteo weather | none | `fetch_weather_openmeteo.py`; 7 station locations, hourly; archived 2019–2025 (above) |
 | NHL schedule (Sharks) | none | `fetch_events.py`; home games at SAP Center, archived Sep 2019 → Dec 2025 (above) |
 | Ticketmaster events | free Ticketmaster key | not set, so `fetch_events.py` skips it; no concerts or other venues in the store |
-| 511 SF Bay transit | free 511 key | **not currently used** — `merge_pipeline.py:95` is a placeholder |
+| 511 SF Bay transit | free 511 key | **not used**: `load_transit()` in `merge_pipeline.py` reads BART only, and its docstring marks where 511 data would plug in |

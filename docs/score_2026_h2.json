@@ -1,0 +1,472 @@
+{
+  "actuals": "data/actuals_2026.csv (written from BART's workbooks and checked against their Grand Total row when it was written); Jan-Jun read by score_frozen_2026.load_actuals",
+  "caveats": [
+    "scored after the data arrived (Dec 9); not frozen in advance; settings unchanged from the Dec 2025 configuration",
+    "The Jul-Nov 2026 actuals were in the repository before this script was written, so this is not a frozen test; no setting was chosen on these months.",
+    "One five-month window. Its p-values say nothing about other windows.",
+    "The 50 stations are not independent: they share system-wide shocks (holidays, return-to-office, fare changes), so their WAPE differences are cross-sectionally correlated and the exact p-values, which assume independent stations, overstate the evidence.",
+    "Six tests (SARIMA against each of six methods) with no multiple-comparison correction; a Bonferroni reading would require p < 0.05 / 6 = 0.0083."
+  ],
+  "checks": [
+    "frozen SARIMA file matches its pinned sha256",
+    "committed feature store matches committed_store_sha256 in docs/frozen_2026_score.json",
+    "the SARIMA refit code at the Dec 2025 origin reproduces the frozen P10/P50/P90 within 1.0 trips",
+    "every 2026 month has the store's 50 stations and a system total 0.9-1.4x the same month of 2025",
+    "the models were given training rows ending Jun 2026 and blank Jul-Nov rows",
+    "every method has a forecast for all 250 station-months"
+  ],
+  "command": "uv run python scripts/score_2026_h2.py",
+  "definitions": {
+    "bias_pct": "sum(P50 - actual) / sum(actual) * 100; positive means over-forecast",
+    "stations_sarima_beats": "stations (of 50) where SARIMA's own five-month WAPE is lower than this method's",
+    "wape_pct": "sum |max(P50, 0) - actual| / sum actual * 100 over the 250 station-months",
+    "wilcoxon_sarima_vs_this": "two-sided Wilcoxon signed-rank, exact null, one pair per station: SARIMA's five-month WAPE minus this method's (scripts/significance.py paired_wilcoxon); negative differences mean SARIMA is better"
+  },
+  "ets_fit": {
+    "configuration": "trend=add, seasonal=add",
+    "convergence_warning_stations": [],
+    "fallback_stations": []
+  },
+  "generated_by": "scripts/score_2026_h2.py",
+  "label": "scored after the data arrived (Dec 9); not frozen in advance; settings unchanged from the Dec 2025 configuration",
+  "methods": {
+    "ETS": "scripts/ets_baseline.py forecast_window, trend=add, seasonal=add (chosen on 2024-H2)",
+    "Ensemble": "(SARIMA P50 + Pooled) / 2, scripts/ensemble_check.py average_forecasts",
+    "Persistence": "scripts/window_forecasts.py persistence_forecast: June 2026 carried forward",
+    "Pooled": "scripts/pooled_baseline.py forecast_window, ridge lambda 1 (chosen on 2024-H2)",
+    "Prophet": "models/baselines/prophet_baseline.py run_prophet_all_stations, configs/model.yaml settings",
+    "SARIMA": "refit from the June 2026 origin: models/baselines/arima.py run_arima_all_stations, order (0,1,1)(0,1,1,12), unchanged; the same code reproduces the frozen Jan-Jun 2026 forecast from the Dec 2025 origin (within 1 trip)",
+    "SeasonalNaive": "models/baselines/benchmarks.py seasonal_naive_forecast: the same month of 2025"
+  },
+  "results": {
+    "ETS": {
+      "bias_pct": -0.49,
+      "stations_beating_sarima": 13,
+      "stations_sarima_beats": 37,
+      "wape_pct": 4.06,
+      "wape_pct_by_month": {
+        "2026-07": 4.0,
+        "2026-08": 2.24,
+        "2026-09": 3.0,
+        "2026-10": 4.53,
+        "2026-11": 6.87
+      },
+      "wilcoxon_sarima_vs_this": {
+        "comparator_better": 13,
+        "method": "exact",
+        "n": 50,
+        "p_value": 0.0004692,
+        "sarima_better": 37,
+        "statistic": 285.0,
+        "ties": 0
+      }
+    },
+    "Ensemble": {
+      "bias_pct": 0.12,
+      "stations_beating_sarima": 33,
+      "stations_sarima_beats": 17,
+      "wape_pct": 2.52,
+      "wape_pct_by_month": {
+        "2026-07": 2.05,
+        "2026-08": 1.93,
+        "2026-09": 2.0,
+        "2026-10": 2.64,
+        "2026-11": 4.16
+      },
+      "wilcoxon_sarima_vs_this": {
+        "comparator_better": 33,
+        "method": "exact",
+        "n": 50,
+        "p_value": 0.0008156,
+        "sarima_better": 17,
+        "statistic": 299.0,
+        "ties": 0
+      }
+    },
+    "Persistence": {
+      "bias_pct": -0.98,
+      "stations_beating_sarima": 3,
+      "stations_sarima_beats": 47,
+      "wape_pct": 7.02,
+      "wape_pct_by_month": {
+        "2026-07": 2.92,
+        "2026-08": 3.7,
+        "2026-09": 5.72,
+        "2026-10": 10.0,
+        "2026-11": 13.14
+      },
+      "wilcoxon_sarima_vs_this": {
+        "comparator_better": 3,
+        "method": "exact",
+        "n": 50,
+        "p_value": 1.563e-13,
+        "sarima_better": 47,
+        "statistic": 13.0,
+        "ties": 0
+      }
+    },
+    "Pooled": {
+      "bias_pct": -1.52,
+      "stations_beating_sarima": 30,
+      "stations_sarima_beats": 20,
+      "wape_pct": 2.73,
+      "wape_pct_by_month": {
+        "2026-07": 3.03,
+        "2026-08": 2.53,
+        "2026-09": 1.84,
+        "2026-10": 3.43,
+        "2026-11": 2.83
+      },
+      "wilcoxon_sarima_vs_this": {
+        "comparator_better": 30,
+        "method": "exact",
+        "n": 50,
+        "p_value": 0.191,
+        "sarima_better": 20,
+        "statistic": 501.0,
+        "ties": 0
+      }
+    },
+    "Prophet": {
+      "bias_pct": -3.04,
+      "stations_beating_sarima": 7,
+      "stations_sarima_beats": 43,
+      "wape_pct": 5.02,
+      "wape_pct_by_month": {
+        "2026-07": 4.32,
+        "2026-08": 4.76,
+        "2026-09": 2.46,
+        "2026-10": 8.38,
+        "2026-11": 4.92
+      },
+      "wilcoxon_sarima_vs_this": {
+        "comparator_better": 7,
+        "method": "exact",
+        "n": 50,
+        "p_value": 4.566e-07,
+        "sarima_better": 43,
+        "statistic": 152.0,
+        "ties": 0
+      }
+    },
+    "SARIMA": {
+      "bias_pct": 1.76,
+      "wape_pct": 3.21,
+      "wape_pct_by_month": {
+        "2026-07": 1.96,
+        "2026-08": 2.81,
+        "2026-09": 2.38,
+        "2026-10": 2.94,
+        "2026-11": 6.33
+      }
+    },
+    "SeasonalNaive": {
+      "bias_pct": -12.65,
+      "stations_beating_sarima": 1,
+      "stations_sarima_beats": 49,
+      "wape_pct": 12.74,
+      "wape_pct_by_month": {
+        "2026-07": 14.28,
+        "2026-08": 12.59,
+        "2026-09": 12.45,
+        "2026-10": 13.03,
+        "2026-11": 11.2
+      },
+      "wilcoxon_sarima_vs_this": {
+        "comparator_better": 1,
+        "method": "exact",
+        "n": 50,
+        "p_value": 8.882e-15,
+        "sarima_better": 49,
+        "statistic": 3.0,
+        "ties": 0
+      }
+    }
+  },
+  "sarima_band": {
+    "note": "k = 0.75 is configs/model.yaml interval_scale.SARIMA.k, fitted on the six-month 2024-H2 to 2025-H2 backtests and not refit here; these are horizons 1-5 only. Nominal coverage of a P10-P90 band is 80%.",
+    "raw": {
+      "coverage_pct": 93.2,
+      "coverage_pct_by_month": {
+        "2026-07": 96.0,
+        "2026-08": 92.0,
+        "2026-09": 92.0,
+        "2026-10": 96.0,
+        "2026-11": 90.0
+      },
+      "k": 1.0,
+      "mean_width_pct_of_forecast": 16.88
+    },
+    "width_factor": {
+      "coverage_pct": 85.2,
+      "coverage_pct_by_month": {
+        "2026-07": 88.0,
+        "2026-08": 88.0,
+        "2026-09": 90.0,
+        "2026-10": 88.0,
+        "2026-11": 72.0
+      },
+      "k": 0.75,
+      "mean_width_pct_of_forecast": 12.66
+    }
+  },
+  "sarima_by_station": {
+    "12": {
+      "sarima_wape_pct": 3.96,
+      "station_name": "12th St. Oakland City Center"
+    },
+    "16": {
+      "sarima_wape_pct": 6.49,
+      "station_name": "16th St. Mission"
+    },
+    "19": {
+      "sarima_wape_pct": 3.21,
+      "station_name": "19th St. Oakland"
+    },
+    "24": {
+      "sarima_wape_pct": 3.12,
+      "station_name": "24th St. Mission"
+    },
+    "AN": {
+      "sarima_wape_pct": 6.33,
+      "station_name": "Antioch"
+    },
+    "AS": {
+      "sarima_wape_pct": 1.63,
+      "station_name": "Ashby"
+    },
+    "BE": {
+      "sarima_wape_pct": 3.23,
+      "station_name": "Berryessa/North San Jos\u00e9"
+    },
+    "BF": {
+      "sarima_wape_pct": 2.03,
+      "station_name": "Bay Fair"
+    },
+    "BK": {
+      "sarima_wape_pct": 2.32,
+      "station_name": "Downtown Berkeley"
+    },
+    "BP": {
+      "sarima_wape_pct": 2.38,
+      "station_name": "Balboa Park"
+    },
+    "CC": {
+      "sarima_wape_pct": 2.42,
+      "station_name": "Civic Center/UN Plaza"
+    },
+    "CL": {
+      "sarima_wape_pct": 9.83,
+      "station_name": "Coliseum"
+    },
+    "CM": {
+      "sarima_wape_pct": 3.29,
+      "station_name": "Colma"
+    },
+    "CN": {
+      "sarima_wape_pct": 2.08,
+      "station_name": "Concord"
+    },
+    "CV": {
+      "sarima_wape_pct": 2.2,
+      "station_name": "Castro Valley"
+    },
+    "DC": {
+      "sarima_wape_pct": 2.78,
+      "station_name": "Daly City"
+    },
+    "ED": {
+      "sarima_wape_pct": 3.91,
+      "station_name": "Dublin/Pleasanton"
+    },
+    "EM": {
+      "sarima_wape_pct": 2.91,
+      "station_name": "Embarcadero"
+    },
+    "EN": {
+      "sarima_wape_pct": 1.54,
+      "station_name": "El Cerrito Del Norte"
+    },
+    "EP": {
+      "sarima_wape_pct": 1.66,
+      "station_name": "El Cerrito Plaza"
+    },
+    "FM": {
+      "sarima_wape_pct": 5.99,
+      "station_name": "Fremont"
+    },
+    "FV": {
+      "sarima_wape_pct": 1.72,
+      "station_name": "Fruitvale"
+    },
+    "GP": {
+      "sarima_wape_pct": 2.39,
+      "station_name": "Glen Park"
+    },
+    "HY": {
+      "sarima_wape_pct": 3.1,
+      "station_name": "Hayward"
+    },
+    "LF": {
+      "sarima_wape_pct": 2.59,
+      "station_name": "Lafayette"
+    },
+    "LM": {
+      "sarima_wape_pct": 2.56,
+      "station_name": "Lake Merritt"
+    },
+    "MA": {
+      "sarima_wape_pct": 2.11,
+      "station_name": "MacArthur"
+    },
+    "MB": {
+      "sarima_wape_pct": 3.27,
+      "station_name": "Millbrae"
+    },
+    "ML": {
+      "sarima_wape_pct": 18.94,
+      "station_name": "Milpitas"
+    },
+    "MT": {
+      "sarima_wape_pct": 2.61,
+      "station_name": "Montgomery St."
+    },
+    "NB": {
+      "sarima_wape_pct": 2.35,
+      "station_name": "North Berkeley"
+    },
+    "NC": {
+      "sarima_wape_pct": 8.08,
+      "station_name": "North Concord/Martinez"
+    },
+    "OA": {
+      "sarima_wape_pct": 8.08,
+      "station_name": "Oakland International Airport"
+    },
+    "OR": {
+      "sarima_wape_pct": 3.05,
+      "station_name": "Orinda"
+    },
+    "OW": {
+      "sarima_wape_pct": 6.4,
+      "station_name": "West Oakland"
+    },
+    "PC": {
+      "sarima_wape_pct": 8.59,
+      "station_name": "Pittsburg Center"
+    },
+    "PH": {
+      "sarima_wape_pct": 2.26,
+      "station_name": "Pleasant Hill/Contra Costa Centre"
+    },
+    "PL": {
+      "sarima_wape_pct": 2.91,
+      "station_name": "Powell St."
+    },
+    "RM": {
+      "sarima_wape_pct": 1.23,
+      "station_name": "Richmond"
+    },
+    "RR": {
+      "sarima_wape_pct": 2.42,
+      "station_name": "Rockridge"
+    },
+    "SB": {
+      "sarima_wape_pct": 3.47,
+      "station_name": "San Bruno"
+    },
+    "SH": {
+      "sarima_wape_pct": 2.27,
+      "station_name": "South Hayward"
+    },
+    "SL": {
+      "sarima_wape_pct": 1.59,
+      "station_name": "San Leandro"
+    },
+    "SO": {
+      "sarima_wape_pct": 1.08,
+      "station_name": "SFO"
+    },
+    "SS": {
+      "sarima_wape_pct": 2.86,
+      "station_name": "South San Francisco"
+    },
+    "UC": {
+      "sarima_wape_pct": 3.52,
+      "station_name": "Union City"
+    },
+    "WC": {
+      "sarima_wape_pct": 3.34,
+      "station_name": "Walnut Creek"
+    },
+    "WD": {
+      "sarima_wape_pct": 4.45,
+      "station_name": "West Dublin/Pleasanton"
+    },
+    "WP": {
+      "sarima_wape_pct": 3.23,
+      "station_name": "Pittsburg/Bay Point"
+    },
+    "WS": {
+      "sarima_wape_pct": 3.42,
+      "station_name": "Warm Springs/South Fremont"
+    }
+  },
+  "sarima_worst_5_stations": [
+    {
+      "sarima_wape_pct": 18.94,
+      "station_id": "ML",
+      "station_name": "Milpitas"
+    },
+    {
+      "sarima_wape_pct": 9.83,
+      "station_id": "CL",
+      "station_name": "Coliseum"
+    },
+    {
+      "sarima_wape_pct": 8.59,
+      "station_id": "PC",
+      "station_name": "Pittsburg Center"
+    },
+    {
+      "sarima_wape_pct": 8.08,
+      "station_id": "NC",
+      "station_name": "North Concord/Martinez"
+    },
+    {
+      "sarima_wape_pct": 8.08,
+      "station_id": "OA",
+      "station_name": "Oakland International Airport"
+    }
+  ],
+  "system_total_vs_same_month_2025": {
+    "2026-01": 1.107,
+    "2026-02": 1.126,
+    "2026-03": 1.197,
+    "2026-04": 1.109,
+    "2026-05": 1.122,
+    "2026-06": 1.186,
+    "2026-07": 1.165,
+    "2026-08": 1.142,
+    "2026-09": 1.141,
+    "2026-10": 1.149,
+    "2026-11": 1.126
+  },
+  "window": {
+    "data_used": "the committed feature store (2022-01, data.train_start, to 2025-12) plus BART's Jan-Jun 2026 rows (data/actuals_2026.csv); Jul-Nov 2026 given to the models as blank rows",
+    "first_month": "2026-07",
+    "fit_through": "2026-06-30",
+    "id": "2026-H2",
+    "last_month": "2026-11",
+    "months": [
+      "2026-07",
+      "2026-08",
+      "2026-09",
+      "2026-10",
+      "2026-11"
+    ],
+    "n_rows": 250,
+    "stations": 50,
+    "why_five_months": "BART had published Jul-Nov 2026 by Dec 9; the config's horizon is six months, so SARIMA and Prophet were asked for five steps and pooled and ETS for the five scored months"
+  }
+}

@@ -33,10 +33,13 @@ Sheet semantics, verified not assumed
 Each workbook has four sheets: `Avg Weekday OD`, `Avg Saturday OD`,
 `Avg Sunday OD`, `Total Trips OD`. The first three are average riders on a day
 of that type; the last is the month's actual trip count. BART's own identity
-holds **exactly** on every month checked:
 
     avg_weekday x n_weekdays + avg_sat x n_saturdays + avg_sun x n_sundays
         == total_trips_od          (ratio 1.0000)
+
+holds exactly in every 2022-2023 month; 2019 and 2024-2025 run up to ~8 % high
+in months with a weekday holiday, for a reason not yet explained (see
+data/MANIFEST.md, "Verified sheet semantics").
 
 All four sheets are written through, with `day_type` carrying the sheet name, so
 downstream code can choose its target. `merge_pipeline.load_transit()` keeps

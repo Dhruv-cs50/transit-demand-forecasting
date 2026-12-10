@@ -8,11 +8,12 @@ diagram: [README § Architecture](../README.md#architecture).
 
 | Component | GCP service | Details |
 | --- | --- | --- |
-| Website | App Engine Standard (`python312`) and Firebase Hosting | Static files from `website/`; App Engine handlers in `website/app.yaml`, Firebase in `firebase.json` |
+| Website | Firebase Hosting (the live site) | Static files from `website/`, configured in `firebase.json`. An older copy on App Engine Standard (`python312`, `website/app.yaml`) was stopped on 2026-12-09: app disabled, versions kept, rollback in [DATA_PIPELINE.md](DATA_PIPELINE.md) |
 | Forecast API | Cloud Run service `transit-api` (us-west2) | FastAPI container; gen2, `--cpu-boost`; service account `transit-api` (`roles/storage.objectViewer` on the bucket only); the bucket is mounted read-only at `/mnt/store` with `SERVING_STORE_DIR=/mnt/store` |
 | Data bucket | Cloud Storage `gs://cs-163-final-project-tra-f1136-transit-data` (us-west1) | Versioning on, public access prevented, uniform access, noncurrent versions deleted after 30 days |
 | Ingest job | Cloud Run Job `transit-ingest` (us-west2) | Fetch → rebuild → gate → publish. 1 CPU, 2 GiB, 15 min timeout, no retries; service account `transit-ingest` (`roles/storage.objectUser` on the bucket only) |
 | Scheduler | Cloud Scheduler `transit-ingest-daily` (us-west2) | 03:15 America/Los_Angeles; calls the job's `:run` endpoint as `transit-scheduler` (`roles/run.invoker` on the job only) |
+| Route assistant | Cloud Run service `transit-assistant` (us-west2) | Separate service, own service account and Dockerfile (`Dockerfile.assistant`, built by `cloudbuild.assistant.yaml`); see [assistant.md](assistant.md) |
 | Images | Artifact Registry `us-west2-docker.pkg.dev/<project>/transit-repo` | `transit-api:<commit>` (and `:tag1`), `transit-ingest:<commit>` |
 | Builds | Cloud Build | `cloudbuild.yaml` builds `Dockerfile.api`; `cloudbuild.ingest.yaml` builds `Dockerfile.ingest`; both `linux/amd64`, tagged with the commit. Neither deploys |
 
@@ -24,10 +25,46 @@ BigQuery, Cloud Functions and Pub/Sub are not used.
 model and store: `store_source` (`cloud` or `baked`), `store_run_id`,
 `store_sha256` and `store_last_month`.
 
+Verified on 2026-12-09 (13:50 PST; 21:50 UTC), after the Jan–Nov 2026 BART workbooks were
+published (the store now runs through **Nov 2026**):
+
+- The eleven workbooks were uploaded to `raw/bart/` and `gcloud run jobs execute transit-ingest
+  --region us-west2 --wait` ran (execution `transit-ingest-cltlr`, image `transit-ingest:a156811`).
+  All 10 gate checks passed, including the SARIMA backtest at 3.21%, and the job published run
+  `20261209T214347Z-708184`: 3,550 rows, 50 stations, 2019-01 to 2026-11, store sha256 `30f64f85…`.
+  Every 2026 month equals the workbook's Grand Total; the 2019–2025 rows equal the previous store's.
+- `/health` reports `store_source: "cloud"`, `store_run_id: "20261209T214347Z-708184"`,
+  `store_last_month: "2026-11-01"` (before: run `20261207T111518Z-4f013d`, sha256 `ee7613cb…`,
+  last month 2025-12-01). The API swapped stores within its 600 s TTL; no image or service
+  setting changed.
+- `POST /forecast` with no `as_of` now returns **Dec 2026 – May 2027** for all 50 stations.
+  With `as_of` 2025-06-30 and 2025-12-31, all 50 stations return exactly the values they returned
+  before the upload (1,800 numbers, difference 0). Those agree with the published Jul–Dec 2025
+  forecasts (`docs/window_forecasts.csv`) and the frozen Jan–Jun 2026 file to within 3e-6
+  relative; the 2-decimal files were written on Python 3.14 / statsmodels 0.15, so some last
+  digits differ, as they did before the upload.
+- `scripts/smoke_cloud.sh` passed 7 of 7 checks, including 50 live forecasts at
+  `as_of=2025-06-30` scoring 3.21% WAPE (3.2110) over 300 station-months.
+- With the service warm (min instances 1), 150 sequential `POST /forecast` calls from a laptop
+  took 0.126–0.307 s each, median about 0.15 s.
+
+Verified on 2026-12-08 (20:50 PST; 2026-12-09 04:50 UTC), from a laptop with no gcloud session:
+
+- `/health` reports `store_source: "cloud"`, `store_run_id: "20261207T111518Z-4f013d"`, store
+  sha256 `ee7613cb…`, `store_last_month: "2025-12-01"`, model SARIMA(0,1,1)x(0,1,1,12) with the
+  raw band ("no method passed validation").
+- Both website hosts (Firebase and App Engine) served all 13 `website/data/*.json` files
+  byte-identical to branch `final/pa5` as it was at that time. Only Firebase Hosting has been
+  deployed since. The App Engine app was disabled on 2026-12-09 (its address now returns 404;
+  see the table above), so the Firebase address is the one to use.
+- Not re-checked that day: the deployed image digest and `scripts/smoke_cloud.sh`, which both
+  need gcloud. The last full smoke run is the 2026-10-28 one below.
+
 Verified on 2026-10-28:
 
-- The API runs image `transit-api:a156811` (deployed by digest
-  `sha256:2d23c42f…`) and serves the cloud store published by run
+- The API ran image `transit-api:a156811` (deployed by digest `sha256:2d23c42f…`; the tag is a
+  pre-rewrite commit id, now `fc9457a`, see [commit-id-map.tsv](commit-id-map.tsv)) and served the
+  cloud store published by run
   `20261028T084556Z-5e1329` (store sha256 `f19f6051…`, last month 2025-12).
 - `scripts/smoke_cloud.sh` against the live system passed 7 of 7 checks,
   including 50 live `/forecast` calls at `as_of=2025-06-30` that score 3.21%
@@ -35,7 +72,7 @@ Verified on 2026-10-28:
 - The ingest job's first execution fetched Jan–Sep 2026 weather and Sharks data,
   rebuilt the store, passed all 10 gate checks and published in 1m04s. Two later
   runs logged `unchanged` and exited 0.
-- Both website hosts serve `main`; all six `website/data/*.json` files are
+- Both website hosts served `main`; all six `website/data/*.json` files were
   byte-identical to the repository.
 
 Before 2026-10-28 the live API was a May 2026 image that answered `/forecast`
@@ -94,7 +131,7 @@ keeps the current store.
 
 | Data | Location | Notes |
 | --- | --- | --- |
-| Raw inputs | `raw/bart/`, `raw/weather/`, `raw/events/` | The 20 inputs the committed store was built from (4 BART zips, 12 monthly 2025 workbooks, 2 weather and 2 events archives), checked against sha256s pinned in `configs/ingest.yaml`, plus objects the job fetches (2026 weather and Sharks). BART workbooks are uploaded by hand. Optional `raw/caltrain/awr_monthly.csv` (uploaded by hand after each Caltrain report; checked, never blocks BART) |
+| Raw inputs | `raw/bart/`, `raw/weather/`, `raw/events/` | The 20 inputs the committed store was built from (4 BART zips, 12 monthly 2025 workbooks, 2 weather and 2 events archives), checked against sha256s pinned in `configs/ingest.yaml`, plus objects the job fetches (2026 weather and Sharks) and the eleven Jan–Nov 2026 BART workbooks uploaded on 2026-12-09 (not pinned; their sha256s are in `data/MANIFEST.md` and in the run's `manifest.json`). BART workbooks are uploaded by hand. Optional `raw/caltrain/awr_monthly.csv` (uploaded by hand after each Caltrain report; checked, never blocks BART) |
 | Published stores | `processed/runs/<run_id>/` | `feature_store.parquet`, `gate.json`, `manifest.json`, and `caltrain_store.parquet` when a valid Caltrain series was uploaded. Written once, never overwritten |
 | Serving pointer | `processed/serving.json` | The only overwritten object: `run_id`, `store_object`, `store_sha256`, `input_fingerprint`, `published_at`. Written last, only after the gate passes |
 
@@ -110,8 +147,6 @@ Forecasts are not stored: each `/forecast` fits SARIMA from the store.
   `requests` and `google-cloud-storage`; entrypoint
   `python -m machine_learning_files.cloud_ingest`. `--dry-run` and
   `--bucket file:///<dir>` run it against a local directory with no GCP.
-- **`Dockerfile`** (full pipeline): for reproducing results in a batch
-  environment.
 
 ## Deploy commands
 
@@ -148,8 +183,8 @@ gcloud run deploy transit-api --image $REPO/transit-api@$DIGEST --region $R \
   --add-volume-mount volume=store,mount-path=/mnt/store --set-env-vars SERVING_STORE_DIR=/mnt/store \
   --allow-unauthenticated --port 8080
 
-# Website (from a clean checkout)
-gcloud app deploy website/app.yaml --quiet
+# Website (from a clean checkout): Firebase Hosting is the live site.
+# App Engine (gcloud app deploy website/app.yaml) held an older copy; the app was disabled on 2026-12-09.
 firebase deploy --only hosting
 ```
 
@@ -166,10 +201,14 @@ checks.
 
 ## Scalability
 
-- **App Engine Standard and Firebase Hosting** serve static files and scale
-  with no server management.
+- **Firebase Hosting** serves the static files and scales with no server
+  management.
 - **Cloud Run** scales 0→N stateless replicas by request concurrency.
 - **Per-request SARIMA** is one small fit (about 48 monthly points). In a local
   container one forecast took 0.03–0.6 s; the `statsmodels` import (1–17 s
-  there) runs at startup, so it lands on the cold start. Neither has been
-  measured on Cloud Run. Nothing is cached between requests.
+  there) runs at startup, so it lands on the cold start. On Cloud Run, with
+  the service warm, five `POST /forecast` calls with the site's request body
+  took 0.141–0.334 s end to end from a laptop, median 0.19 s (2026-12-09; the
+  numbers and the refit-vs-precompute tradeoff are in
+  [ARCHITECTURE.md](ARCHITECTURE.md#design-tradeoff-refit-per-request-vs-precomputed-forecasts)).
+  A cold start was not measured. Nothing is cached between requests.

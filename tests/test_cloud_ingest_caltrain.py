@@ -41,7 +41,6 @@ from machine_learning_files import cloud_ingest
 from machine_learning_files.cloud_store import LocalStorage
 from test_cloud_ingest import (   # the sibling suite's harness (tests/ is on sys.path)
     GIT_SHA,
-    NOW,
     RUN_ID,
     TRACKED,
     Builder,

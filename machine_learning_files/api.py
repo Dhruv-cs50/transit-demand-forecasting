@@ -15,16 +15,23 @@ store, which no benchmark has scored. `horizon_hours` counts months: at most 6
 come back, a larger request is clamped with a `warnings` entry, and the response
 echoes the number of rows returned.
 
-P10/P90 is SARIMA's own prediction band (nominal 80%), not a calibrated 80%
-interval: no calibration method passed validation for SARIMA
-(configs/model.yaml `calibration.models.SARIMA`; measurements in
-docs/interval-calibration.md), so the band is served as the model produces it.
-Every response says which band it carries in `interval`, whose `label` is the
-leaderboard's Interval_method string. The band comes from
-evaluation/calibration.py's serve_band(): if the config ever names a method
-for SARIMA, the API serves the calibrator benchmarks.py saved under
-CALIBRATOR_DIR, and answers 503 when that file is missing or stale. P50 is
-never changed.
+P10/P90 is SARIMA's own prediction band (nominal 80%) narrowed around P50 by
+the width factor k = 0.75 the website applies (configs/model.yaml
+`interval_scale.SARIMA`; fitted on the 2024-H2 to 2025-H2 backtests, validated
+on Jan-Jun 2026 at 83.7% coverage, docs/sarima-calibration-2026.md):
+    p10 = p50 - k (p50 - p10_raw)        p90 = p50 + k (p90_raw - p50)
+Each forecast row also carries p10_raw/p90_raw, SARIMA's own band. Every
+response says which band it carries in `interval`; its `label` is the website's
+Interval_method string for this band.
+
+The raw band itself comes from evaluation/calibration.py's serve_band(), which
+follows `calibration.models.SARIMA` (method none: no conformal method passed
+validation, so the leaderboard scores and labels SARIMA's own band). If the
+config ever names a method there, the API serves the calibrator benchmarks.py
+saved under CALIBRATOR_DIR instead, without the width factor, and answers 503
+when that file is missing or stale. _run_forecast() returns the band before the
+width factor (scripts/freeze_forecast.py froze that band); /forecast applies it.
+P50 is never changed.
 
 Endpoints:
     POST /forecast   — returns P10/P50/P90 monthly ridership for a station,
@@ -154,12 +161,15 @@ if _FASTAPI_AVAILABLE:
         p10:       Optional[float] = None
         p50:       Optional[float] = None
         p90:       Optional[float] = None
+        # Added Dec 2026; older API versions send neither.
+        p10_raw:   Optional[float] = Field(None, description="The model's own P10, before the width factor")
+        p90_raw:   Optional[float] = Field(None, description="The model's own P90, before the width factor")
 
     class IntervalInfo(BaseModel):
-        calibrated:    bool  = Field(..., description="True if P10/P90 were rebuilt from validation-split errors; false if they are the model's own band")
-        method:        str   = Field(..., description='Calibration method; "none" means the model\'s own band')
+        calibrated:    bool  = Field(..., description='True if P10/P90 is not the model\'s own band: narrowed by the validated width factor (method "width_factor") or rebuilt by a conformal calibrator; false if it is the model\'s own band')
+        method:        str   = Field(..., description='"width_factor" (own band narrowed by k), a conformal calibration method, or "none" (the model\'s own band)')
         nominal_level: float = Field(..., description="Coverage the band is meant to have (0.8 for P10-P90), not a measured coverage")
-        label:         str   = Field(..., description="Same string as the benchmark leaderboard's Interval_method column")
+        label:         str   = Field(..., description="The band's Interval_method string, as the website (width factor) or the benchmark leaderboard (otherwise) writes it")
         description:   str   = Field(..., description="One plain sentence saying which band this is")
 
     class ForecastResponse(BaseModel):
@@ -447,10 +457,69 @@ def _run_forecast(
             "p10": _clean_quantile(row.p10),
             "p50": _clean_quantile(row.p50),
             "p90": _clean_quantile(row.p90),
+            "p10_raw": _clean_quantile(row.p10_raw),
+            "p90_raw": _clean_quantile(row.p90_raw),
         }
         for row in pred_df.itertuples()
     ]
     return rows, plan
+
+
+def _width_factor(plan: dict, cfg: dict) -> dict | None:
+    """configs/model.yaml interval_scale.SARIMA as {"k", "label"}, or None when
+    there is no entry or the plan already serves a conformal calibrator's band
+    (k was fitted on SARIMA's own band only)."""
+    entry = (cfg.get("interval_scale") or {}).get(CALIBRATION_KEY)
+    if not entry or plan["calibrated"]:
+        return None
+    k = float(entry["k"])
+    if not 0 < k:
+        raise ValueError(f"interval_scale.{CALIBRATION_KEY}.k must be positive, got {k}")
+    return {"k": k, "label": str(entry["label"])}
+
+
+def _served_interval(plan: dict, cfg: dict) -> dict:
+    """The response's `interval`: the width-factor band when configured, else
+    the band serve_band's plan describes."""
+    wf = _width_factor(plan, cfg)
+    if wf is None:
+        return {
+            "calibrated":    plan["calibrated"],
+            "method":        plan["method"],
+            "nominal_level": plan["level"],
+            "label":         plan["label"],
+            "description":   plan["description"],
+        }
+    return {
+        "calibrated":    True,
+        "method":        "width_factor",
+        "nominal_level": plan["level"],
+        "label":         wf["label"],
+        "description":   (f"{CALIBRATION_KEY}'s own P10/P90 band (nominal {plan['level']:.0%}) with each "
+                          f"half-width around P50 multiplied by the width factor k = {wf['k']:.2f}, as on "
+                          f"the website; p10_raw/p90_raw are the model's own band."),
+    }
+
+
+def _apply_width_factor(rows: list[dict], plan: dict, cfg: dict) -> list[dict]:
+    """rows with p10/p90 rebuilt from p10_raw/p90_raw by the width factor k:
+    p10 = p50 - k (p50 - p10_raw), p90 = p50 + k (p90_raw - p50), the formula
+    evaluation/sarima_width_factor.py applies to the website's band, without
+    its rounding to whole riders. P50 and the raw bounds are unchanged; a bound
+    whose P50 or raw value is null stays null. Unchanged when no k applies."""
+    wf = _width_factor(plan, cfg)
+    if wf is None:
+        return rows
+    k = wf["k"]
+    out = []
+    for r in rows:
+        p50, lo, hi = r["p50"], r["p10_raw"], r["p90_raw"]
+        out.append({
+            **r,
+            "p10": None if p50 is None or lo is None else _clean_quantile(p50 - k * (p50 - lo)),
+            "p90": None if p50 is None or hi is None else _clean_quantile(p50 + k * (hi - p50)),
+        })
+    return out
 
 
 # ── FastAPI app ────────────────────────────────────────────────────────────────
@@ -507,7 +576,7 @@ if _FASTAPI_AVAILABLE:
             "status":       "ok",
             "timestamp":    datetime.utcnow().isoformat() + "Z",
             "model":        _model_name(),
-            "interval":     interval_plan(CALIBRATION_KEY, _get_config())["label"],
+            "interval":     _served_interval(interval_plan(CALIBRATION_KEY, _get_config()), _get_config())["label"],
             "store_loaded": store is not None,
             "store_last_month": last_month,
             "store_source": info["source"],
@@ -532,6 +601,9 @@ if _FASTAPI_AVAILABLE:
     def forecast(req: ForecastRequest):
         try:
             forecasts, plan = _run_forecast(req.station_id, req.horizon_hours, req.as_of)
+            # The served band: SARIMA's own narrowed by the width factor k.
+            forecasts = _apply_width_factor(forecasts, plan, _get_config())
+            interval = _served_interval(plan, _get_config())
         except InvalidRequestError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except UnknownStationError as e:
@@ -540,7 +612,7 @@ if _FASTAPI_AVAILABLE:
             # Also CalibratorUnavailable (a RuntimeError): the config names a
             # calibration method but its saved calibrator is missing or stale.
             raise HTTPException(status_code=503, detail=str(e))
-        except Exception as e:
+        except Exception:
             log.exception("Forecast failed")
             raise HTTPException(status_code=500, detail="Internal forecast error")
 
@@ -565,13 +637,7 @@ if _FASTAPI_AVAILABLE:
             # as UTC and correctly converted to the visitor's local time.
             "generated_at":  datetime.utcnow().isoformat() + "Z",
             "model":         _model_name(),
-            "interval": {
-                "calibrated":    plan["calibrated"],
-                "method":        plan["method"],
-                "nominal_level": plan["level"],
-                "label":         plan["label"],
-                "description":   plan["description"],
-            },
+            "interval":      interval,
             "forecasts":     forecasts,
             "warnings":      warnings,
         }

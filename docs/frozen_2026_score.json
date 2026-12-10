@@ -1,0 +1,600 @@
+{
+  "bart_system_total_check": {
+    "result": "every station sum equals BART's Grand Total row",
+    "system_total_by_month": {
+      "2026-01": 4596545.0,
+      "2026-02": 4540045.0,
+      "2026-03": 5403169.0,
+      "2026-04": 5250519.0,
+      "2026-05": 5239925.0,
+      "2026-06": 5540538.0
+    }
+  },
+  "by_month": {
+    "2026-01": {
+      "actual_total": 4596545,
+      "coverage_p10_p90_pct": 94.0,
+      "n": 50,
+      "sarima_bias_pct": 1.31,
+      "sarima_wape_pct": 2.4,
+      "seasonal_naive_wape_pct": 9.77
+    },
+    "2026-02": {
+      "actual_total": 4540045,
+      "coverage_p10_p90_pct": 96.0,
+      "n": 50,
+      "sarima_bias_pct": 1.38,
+      "sarima_wape_pct": 3.33,
+      "seasonal_naive_wape_pct": 11.55
+    },
+    "2026-03": {
+      "actual_total": 5403169,
+      "coverage_p10_p90_pct": 84.0,
+      "n": 50,
+      "sarima_bias_pct": -6.68,
+      "sarima_wape_pct": 6.9,
+      "seasonal_naive_wape_pct": 16.57
+    },
+    "2026-04": {
+      "actual_total": 5250519,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 50,
+      "sarima_bias_pct": -0.77,
+      "sarima_wape_pct": 2.33,
+      "seasonal_naive_wape_pct": 9.97
+    },
+    "2026-05": {
+      "actual_total": 5239925,
+      "coverage_p10_p90_pct": 98.0,
+      "n": 50,
+      "sarima_bias_pct": -0.09,
+      "sarima_wape_pct": 2.9,
+      "seasonal_naive_wape_pct": 10.99
+    },
+    "2026-06": {
+      "actual_total": 5540538,
+      "coverage_p10_p90_pct": 94.0,
+      "n": 50,
+      "sarima_bias_pct": -6.66,
+      "sarima_wape_pct": 6.84,
+      "seasonal_naive_wape_pct": 15.76
+    }
+  },
+  "by_station": {
+    "12": {
+      "actual_total": 915393,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": 0.37,
+      "sarima_wape_pct": 3.32,
+      "seasonal_naive_wape_pct": 10.48,
+      "station_name": "12th St. Oakland City Center"
+    },
+    "16": {
+      "actual_total": 1047268,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -2.64,
+      "sarima_wape_pct": 3.42,
+      "seasonal_naive_wape_pct": 11.79,
+      "station_name": "16th St. Mission"
+    },
+    "19": {
+      "actual_total": 843755,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": 0.32,
+      "sarima_wape_pct": 3.11,
+      "seasonal_naive_wape_pct": 11.97,
+      "station_name": "19th St. Oakland"
+    },
+    "24": {
+      "actual_total": 1015146,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -2.29,
+      "sarima_wape_pct": 3.04,
+      "seasonal_naive_wape_pct": 10.92,
+      "station_name": "24th St. Mission"
+    },
+    "AN": {
+      "actual_total": 290650,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": 0.94,
+      "sarima_wape_pct": 3.47,
+      "seasonal_naive_wape_pct": 9.19,
+      "station_name": "Antioch"
+    },
+    "AS": {
+      "actual_total": 374166,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -0.28,
+      "sarima_wape_pct": 2.57,
+      "seasonal_naive_wape_pct": 11.71,
+      "station_name": "Ashby"
+    },
+    "BE": {
+      "actual_total": 288208,
+      "coverage_p10_p90_pct": 50.0,
+      "n": 6,
+      "sarima_bias_pct": -9.36,
+      "sarima_wape_pct": 9.36,
+      "seasonal_naive_wape_pct": 19.93,
+      "station_name": "Berryessa/North San Jos\u00e9"
+    },
+    "BF": {
+      "actual_total": 434985,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -1.62,
+      "sarima_wape_pct": 3.05,
+      "seasonal_naive_wape_pct": 8.97,
+      "station_name": "Bay Fair"
+    },
+    "BK": {
+      "actual_total": 1105655,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -1.45,
+      "sarima_wape_pct": 2.14,
+      "seasonal_naive_wape_pct": 18.79,
+      "station_name": "Downtown Berkeley"
+    },
+    "BP": {
+      "actual_total": 722609,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -2.16,
+      "sarima_wape_pct": 2.86,
+      "seasonal_naive_wape_pct": 8.67,
+      "station_name": "Balboa Park"
+    },
+    "CC": {
+      "actual_total": 1829632,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -2.17,
+      "sarima_wape_pct": 3.14,
+      "seasonal_naive_wape_pct": 13.22,
+      "station_name": "Civic Center/UN Plaza"
+    },
+    "CL": {
+      "actual_total": 408912,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": 4.35,
+      "sarima_wape_pct": 9.85,
+      "seasonal_naive_wape_pct": 9.49,
+      "station_name": "Coliseum"
+    },
+    "CM": {
+      "actual_total": 276105,
+      "coverage_p10_p90_pct": 83.3,
+      "n": 6,
+      "sarima_bias_pct": -5.99,
+      "sarima_wape_pct": 5.99,
+      "seasonal_naive_wape_pct": 14.56,
+      "station_name": "Colma"
+    },
+    "CN": {
+      "actual_total": 440000,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -0.56,
+      "sarima_wape_pct": 3.27,
+      "seasonal_naive_wape_pct": 8.32,
+      "station_name": "Concord"
+    },
+    "CV": {
+      "actual_total": 209652,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": 0.2,
+      "sarima_wape_pct": 2.99,
+      "seasonal_naive_wape_pct": 10.48,
+      "station_name": "Castro Valley"
+    },
+    "DC": {
+      "actual_total": 814939,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -2.8,
+      "sarima_wape_pct": 4.05,
+      "seasonal_naive_wape_pct": 11.52,
+      "station_name": "Daly City"
+    },
+    "ED": {
+      "actual_total": 542675,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -3.16,
+      "sarima_wape_pct": 3.87,
+      "seasonal_naive_wape_pct": 12.89,
+      "station_name": "Dublin/Pleasanton"
+    },
+    "EM": {
+      "actual_total": 2795454,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -2.33,
+      "sarima_wape_pct": 3.42,
+      "seasonal_naive_wape_pct": 14.83,
+      "station_name": "Embarcadero"
+    },
+    "EN": {
+      "actual_total": 621568,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -2.26,
+      "sarima_wape_pct": 2.71,
+      "seasonal_naive_wape_pct": 10.72,
+      "station_name": "El Cerrito Del Norte"
+    },
+    "EP": {
+      "actual_total": 361160,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -0.15,
+      "sarima_wape_pct": 3.0,
+      "seasonal_naive_wape_pct": 10.66,
+      "station_name": "El Cerrito Plaza"
+    },
+    "FM": {
+      "actual_total": 345787,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -2.66,
+      "sarima_wape_pct": 4.49,
+      "seasonal_naive_wape_pct": 10.94,
+      "station_name": "Fremont"
+    },
+    "FV": {
+      "actual_total": 654345,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -3.72,
+      "sarima_wape_pct": 3.99,
+      "seasonal_naive_wape_pct": 5.68,
+      "station_name": "Fruitvale"
+    },
+    "GP": {
+      "actual_total": 552012,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": 0.06,
+      "sarima_wape_pct": 3.2,
+      "seasonal_naive_wape_pct": 8.0,
+      "station_name": "Glen Park"
+    },
+    "HY": {
+      "actual_total": 368880,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -1.74,
+      "sarima_wape_pct": 3.54,
+      "seasonal_naive_wape_pct": 5.83,
+      "station_name": "Hayward"
+    },
+    "LF": {
+      "actual_total": 300205,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -1.04,
+      "sarima_wape_pct": 3.27,
+      "seasonal_naive_wape_pct": 14.38,
+      "station_name": "Lafayette"
+    },
+    "LM": {
+      "actual_total": 471726,
+      "coverage_p10_p90_pct": 83.3,
+      "n": 6,
+      "sarima_bias_pct": -3.35,
+      "sarima_wape_pct": 4.82,
+      "seasonal_naive_wape_pct": 8.84,
+      "station_name": "Lake Merritt"
+    },
+    "MA": {
+      "actual_total": 697149,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -0.69,
+      "sarima_wape_pct": 3.3,
+      "seasonal_naive_wape_pct": 13.03,
+      "station_name": "MacArthur"
+    },
+    "MB": {
+      "actual_total": 369100,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": 1.19,
+      "sarima_wape_pct": 4.83,
+      "seasonal_naive_wape_pct": 16.91,
+      "station_name": "Millbrae"
+    },
+    "ML": {
+      "actual_total": 251231,
+      "coverage_p10_p90_pct": 66.7,
+      "n": 6,
+      "sarima_bias_pct": -11.18,
+      "sarima_wape_pct": 11.18,
+      "seasonal_naive_wape_pct": 23.6,
+      "station_name": "Milpitas"
+    },
+    "MT": {
+      "actual_total": 2224107,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -1.59,
+      "sarima_wape_pct": 4.29,
+      "seasonal_naive_wape_pct": 14.62,
+      "station_name": "Montgomery St."
+    },
+    "NB": {
+      "actual_total": 342354,
+      "coverage_p10_p90_pct": 83.3,
+      "n": 6,
+      "sarima_bias_pct": -2.59,
+      "sarima_wape_pct": 3.17,
+      "seasonal_naive_wape_pct": 12.92,
+      "station_name": "North Berkeley"
+    },
+    "NC": {
+      "actual_total": 104146,
+      "coverage_p10_p90_pct": 83.3,
+      "n": 6,
+      "sarima_bias_pct": 1.88,
+      "sarima_wape_pct": 4.35,
+      "seasonal_naive_wape_pct": 5.43,
+      "station_name": "North Concord/Martinez"
+    },
+    "OA": {
+      "actual_total": 90186,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": 10.47,
+      "sarima_wape_pct": 10.47,
+      "seasonal_naive_wape_pct": 8.33,
+      "station_name": "Oakland International Airport"
+    },
+    "OR": {
+      "actual_total": 240238,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": 1.94,
+      "sarima_wape_pct": 2.84,
+      "seasonal_naive_wape_pct": 14.78,
+      "station_name": "Orinda"
+    },
+    "OW": {
+      "actual_total": 736726,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -1.01,
+      "sarima_wape_pct": 3.4,
+      "seasonal_naive_wape_pct": 14.4,
+      "station_name": "West Oakland"
+    },
+    "PC": {
+      "actual_total": 81046,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": 1.88,
+      "sarima_wape_pct": 2.98,
+      "seasonal_naive_wape_pct": 7.63,
+      "station_name": "Pittsburg Center"
+    },
+    "PH": {
+      "actual_total": 424954,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -1.29,
+      "sarima_wape_pct": 3.33,
+      "seasonal_naive_wape_pct": 10.38,
+      "station_name": "Pleasant Hill/Contra Costa Centre"
+    },
+    "PL": {
+      "actual_total": 2211806,
+      "coverage_p10_p90_pct": 83.3,
+      "n": 6,
+      "sarima_bias_pct": -5.36,
+      "sarima_wape_pct": 5.74,
+      "seasonal_naive_wape_pct": 10.3,
+      "station_name": "Powell St."
+    },
+    "RM": {
+      "actual_total": 426460,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -1.0,
+      "sarima_wape_pct": 2.73,
+      "seasonal_naive_wape_pct": 7.57,
+      "station_name": "Richmond"
+    },
+    "RR": {
+      "actual_total": 501274,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -0.41,
+      "sarima_wape_pct": 2.96,
+      "seasonal_naive_wape_pct": 16.15,
+      "station_name": "Rockridge"
+    },
+    "SB": {
+      "actual_total": 259403,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -0.43,
+      "sarima_wape_pct": 3.32,
+      "seasonal_naive_wape_pct": 12.64,
+      "station_name": "San Bruno"
+    },
+    "SH": {
+      "actual_total": 243307,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -2.2,
+      "sarima_wape_pct": 4.16,
+      "seasonal_naive_wape_pct": 7.74,
+      "station_name": "South Hayward"
+    },
+    "SL": {
+      "actual_total": 547318,
+      "coverage_p10_p90_pct": 66.7,
+      "n": 6,
+      "sarima_bias_pct": 7.04,
+      "sarima_wape_pct": 7.04,
+      "seasonal_naive_wape_pct": 9.37,
+      "station_name": "San Leandro"
+    },
+    "SO": {
+      "actual_total": 938188,
+      "coverage_p10_p90_pct": 33.3,
+      "n": 6,
+      "sarima_bias_pct": -13.16,
+      "sarima_wape_pct": 13.16,
+      "seasonal_naive_wape_pct": 22.27,
+      "station_name": "SFO"
+    },
+    "SS": {
+      "actual_total": 238375,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -5.09,
+      "sarima_wape_pct": 5.09,
+      "seasonal_naive_wape_pct": 14.77,
+      "station_name": "South San Francisco"
+    },
+    "UC": {
+      "actual_total": 316380,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -2.9,
+      "sarima_wape_pct": 4.53,
+      "seasonal_naive_wape_pct": 12.8,
+      "station_name": "Union City"
+    },
+    "WC": {
+      "actual_total": 510611,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -0.13,
+      "sarima_wape_pct": 2.92,
+      "seasonal_naive_wape_pct": 13.2,
+      "station_name": "Walnut Creek"
+    },
+    "WD": {
+      "actual_total": 219628,
+      "coverage_p10_p90_pct": 83.3,
+      "n": 6,
+      "sarima_bias_pct": -3.74,
+      "sarima_wape_pct": 4.11,
+      "seasonal_naive_wape_pct": 13.55,
+      "station_name": "West Dublin/Pleasanton"
+    },
+    "WP": {
+      "actual_total": 353406,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -0.87,
+      "sarima_wape_pct": 2.83,
+      "seasonal_naive_wape_pct": 12.8,
+      "station_name": "Pittsburg/Bay Point"
+    },
+    "WS": {
+      "actual_total": 212461,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": -3.02,
+      "sarima_wape_pct": 5.27,
+      "seasonal_naive_wape_pct": 12.29,
+      "station_name": "Warm Springs/South Fremont"
+    }
+  },
+  "command": "uv run python scripts/score_frozen_2026.py",
+  "committed_store_sha256": "6cde32d4b0d475e565d66bc141e9d534d1415a20c4bd1dbf125cdcaf1e9ee05a",
+  "description": "The frozen Jan-Jun 2026 SARIMA forecast (made from data through Dec 2025) scored against BART's published 2026 ridership. P50 for WAPE, P10-P90 band for coverage; the band is not calibrated. Seasonal naive = same month of 2025.",
+  "frozen_forecast": {
+    "created_at": "2026-12-09T05:52:20Z",
+    "data_last_month": "2025-12",
+    "path": "forecasts/frozen/bart_2026H1_sarima.json",
+    "sha256": "06b6c83365310999a2aedd4a19094d9b5b09695c32b6347e5afb70c53a759c0e",
+    "sha256_check": "matches the .sha256 file and the pinned value"
+  },
+  "overall": {
+    "actual_total": 30570741,
+    "coverage_p10_p90_pct": 94.3,
+    "n": 300,
+    "sarima_bias_pct": -2.13,
+    "sarima_wape_pct": 4.21,
+    "seasonal_naive_wape_pct": 12.56
+  },
+  "reference_test_2025H2": {
+    "sarima_coverage_pct": 96.7,
+    "sarima_wape_pct": 3.21,
+    "seasonal_naive_wape_pct": 10.75,
+    "window": "2025-07 to 2025-12"
+  },
+  "stations_where_sarima_beats_seasonal_naive": 48,
+  "workbooks_sha256": {
+    "Ridership_202601.xlsx": "b19e0ba6749443d7a0446598f1c1cd38d4a11ba1517801bdc8852365b2a8d85b",
+    "Ridership_202602.xlsx": "3c7c624b0428bdb8a356a97aedb913ba77d57e1384b6861e836b69996e78e227",
+    "Ridership_202603.xlsx": "3250b95f05712866f14abe3daf18965ac8ee436525bec28fcd3388c78e3d2f67",
+    "Ridership_202604.xlsx": "2918b043d0a67e22bb758e2fdc62657013d5e64121185795b04de7ae2d8cf5e3",
+    "Ridership_202605.xlsx": "3c4da3eb634da836f766913a3a66631d1a6122e9d3903cd303fffba789abecba",
+    "Ridership_202606.xlsx": "051ff82597c249ceddb860e9be9e2d7bfabffbcdac9641923005f85977913051"
+  },
+  "worst_5_stations": [
+    {
+      "actual_total": 938188,
+      "coverage_p10_p90_pct": 33.3,
+      "n": 6,
+      "sarima_bias_pct": -13.16,
+      "sarima_wape_pct": 13.16,
+      "seasonal_naive_wape_pct": 22.27,
+      "station_id": "SO",
+      "station_name": "SFO"
+    },
+    {
+      "actual_total": 251231,
+      "coverage_p10_p90_pct": 66.7,
+      "n": 6,
+      "sarima_bias_pct": -11.18,
+      "sarima_wape_pct": 11.18,
+      "seasonal_naive_wape_pct": 23.6,
+      "station_id": "ML",
+      "station_name": "Milpitas"
+    },
+    {
+      "actual_total": 90186,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": 10.47,
+      "sarima_wape_pct": 10.47,
+      "seasonal_naive_wape_pct": 8.33,
+      "station_id": "OA",
+      "station_name": "Oakland International Airport"
+    },
+    {
+      "actual_total": 408912,
+      "coverage_p10_p90_pct": 100.0,
+      "n": 6,
+      "sarima_bias_pct": 4.35,
+      "sarima_wape_pct": 9.85,
+      "seasonal_naive_wape_pct": 9.49,
+      "station_id": "CL",
+      "station_name": "Coliseum"
+    },
+    {
+      "actual_total": 288208,
+      "coverage_p10_p90_pct": 50.0,
+      "n": 6,
+      "sarima_bias_pct": -9.36,
+      "sarima_wape_pct": 9.36,
+      "seasonal_naive_wape_pct": 19.93,
+      "station_id": "BE",
+      "station_name": "Berryessa/North San Jos\u00e9"
+    }
+  ]
+}

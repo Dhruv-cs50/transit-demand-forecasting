@@ -1,0 +1,85 @@
+{
+  "caveats": [
+    "scored after the data arrived (Dec 9); not frozen in advance; settings unchanged from the Dec 2025 configuration",
+    "The 50 stations are not independent: they share system-wide shocks (holidays, return-to-office, fare changes), so their WAPE differences are cross-sectionally correlated and the exact p-values, which assume independent stations, overstate the evidence.",
+    "December 2025 (4.40 million trips) is below every Jan-Jun 2026 month (4.54-5.54 million): 2026 ran 11-20% above 2025, and March-June are busier than December in 2025 too, so carrying December forward under-forecasts."
+  ],
+  "checks": [
+    "frozen SARIMA WAPE equals docs/frozen_2026_score.json",
+    "persistence was given training rows ending Dec 2025 and blank 2026 rows"
+  ],
+  "command": "uv run python scripts/score_2026_h2.py",
+  "context_source": "docs/alternatives_2026_score.json (not changed by this script)",
+  "definitions": {
+    "bias_pct": "sum(P50 - actual) / sum(actual) * 100; positive means over-forecast",
+    "wape_pct": "sum |max(P50, 0) - actual| / sum actual * 100 over the 300 station-months",
+    "wilcoxon_sarima_vs_this": "two-sided Wilcoxon signed-rank, exact null, one pair per station (scripts/significance.py paired_wilcoxon); negative = SARIMA better"
+  },
+  "generated_by": "scripts/score_2026_h2.py",
+  "label": "scored after the data arrived (Dec 9); not frozen in advance; settings unchanged from the Dec 2025 configuration",
+  "methods": {
+    "Persistence": "scripts/window_forecasts.py persistence_forecast: December 2025 carried forward",
+    "SARIMA": "the frozen forecast forecasts/frozen/bart_2026H1_sarima.json (not refit)"
+  },
+  "other_methods_wape_pct_for_context": {
+    "ETS": 5.04,
+    "Ensemble": 4.1,
+    "Pooled": 4.43,
+    "Prophet": 6.41,
+    "SARIMA": 4.21,
+    "SeasonalNaive": 12.56
+  },
+  "results": {
+    "Persistence": {
+      "bias_pct": -13.73,
+      "stations_beating_sarima": 1,
+      "stations_sarima_beats": 49,
+      "wape_pct": 14.07,
+      "wape_pct_by_month": {
+        "2026-01": 5.34,
+        "2026-02": 4.45,
+        "2026-03": 18.64,
+        "2026-04": 16.32,
+        "2026-05": 16.11,
+        "2026-06": 20.68
+      },
+      "wilcoxon_sarima_vs_this": {
+        "comparator_better": 1,
+        "method": "exact",
+        "n": 50,
+        "p_value": 5.329e-15,
+        "sarima_better": 49,
+        "statistic": 2.0,
+        "ties": 0
+      }
+    },
+    "SARIMA": {
+      "bias_pct": -2.13,
+      "wape_pct": 4.21,
+      "wape_pct_by_month": {
+        "2026-01": 2.4,
+        "2026-02": 3.33,
+        "2026-03": 6.9,
+        "2026-04": 2.33,
+        "2026-05": 2.9,
+        "2026-06": 6.84
+      }
+    }
+  },
+  "window": {
+    "first_month": "2026-01",
+    "fit_through": "2025-12-31",
+    "id": "2026-H1",
+    "last_month": "2026-06",
+    "months": [
+      "2026-01",
+      "2026-02",
+      "2026-03",
+      "2026-04",
+      "2026-05",
+      "2026-06"
+    ],
+    "n_rows": 300,
+    "stations": 50
+  }
+}

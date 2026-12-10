@@ -8,7 +8,7 @@ classical gold standard for time series. It explicitly models:
   - AR terms: autocorrelation (ridership now predicts ridership soon)
   - I terms:  differencing to remove trends
   - MA terms: moving average of past errors
-  - S terms:  seasonal patterns (annual cycle for the monthly store; daily for hourly data)
+  - S terms:  seasonal patterns (the annual cycle, s=12, for monthly data)
 
 The leaderboard's SARIMA reads no covariate. Covariates are optional
 (`exog_cols` in run_arima_all_stations) and are used only by the covariate
@@ -60,19 +60,11 @@ def load_config() -> dict:
 
 # ── SARIMA orders ──────────────────────────────────────────────────────────────
 
-# Fixed orders tuned for Bay Area transit at hourly frequency.
-# (p,d,q) × (P,D,Q,s) where s=24 for daily seasonality.
-# For 15-min data, set s=96 (96 × 15min = 24hr).
+# Fixed (p,d,q) x (P,D,Q,s) orders. The project forecasts monthly ridership
+# only, so only the monthly order is kept. (Hourly and 15-minute orders from
+# the project's hourly beginnings were removed: no code or config used them.)
 
 SARIMA_ORDERS = {
-    "hourly": {
-        "order":          (2, 1, 2),
-        "seasonal_order": (1, 1, 1, 24),   # daily seasonal period
-    },
-    "15min": {
-        "order":          (2, 1, 2),
-        "seasonal_order": (1, 1, 1, 96),   # 96 steps = 24hrs at 15min
-    },
     "monthly": {
         # Airline model. With configs/model.yaml's train_start (2022-01), a
         # station has 36 monthly observations when fit through train_end
@@ -89,12 +81,13 @@ SARIMA_ORDERS = {
 
 
 def get_sarima_orders(freq: str) -> dict:
+    """The SARIMA orders for `freq`. Only monthly data ("MS") is supported."""
     fl = freq.lower()
     if "ms" in fl or "month" in fl or fl == "m":
         return SARIMA_ORDERS["monthly"]
-    if "15" in fl or "min" in fl:
-        return SARIMA_ORDERS["15min"]
-    return SARIMA_ORDERS["hourly"]
+    # Every caller passes configs/model.yaml's resample_freq, which is "MS".
+    # Fail loudly rather than fit a monthly order to some other frequency.
+    raise ValueError(f"no SARIMA order for frequency {freq!r}; only monthly ('MS') is supported")
 
 
 # ── Exog (covariates) ──────────────────────────────────────────────────────────
@@ -191,7 +184,6 @@ def fit_station(
     station_df: pd.DataFrame,
     station_id: str,
     freq: str,
-    use_auto: bool = False,
     exog: pd.DataFrame | None = None,
 ) -> tuple:
     """
@@ -227,18 +219,6 @@ def fit_station(
 
     if exog is not None:
         exog = _require_finite_exog(pd.DataFrame(exog).reindex(series.index), "training exog")
-
-    if use_auto:
-        # auto_arima only selects orders — still fit the final model with
-        # statsmodels' SARIMAX so the returned object supports get_forecast(),
-        # same as the fixed-order path below.
-        auto_model, method = fit_auto_arima(series, freq)
-        if auto_model is not None:
-            orders = {
-                "order": auto_model.order,
-                "seasonal_order": auto_model.seasonal_order,
-            }
-        log.info(f"  auto_arima order selection: {method}")
 
     exog_note = f" with exog {list(exog.columns)}" if exog is not None else ""
     log.info(
@@ -332,53 +312,12 @@ def predict_station(
     return result
 
 
-# ── Auto ARIMA helper ──────────────────────────────────────────────────────────
-
-def fit_auto_arima(
-    series: pd.Series,
-    freq: str,
-    max_p: int = 3,
-    max_q: int = 3,
-) -> tuple:
-    """
-    Use pmdarima's auto_arima to automatically select the best SARIMA
-    order via AIC. Slower but more accurate than fixed orders.
-    Falls back to fixed orders if pmdarima not installed.
-    """
-    try:
-        import pmdarima as pm
-        fl = freq.lower()
-        if "ms" in fl or "month" in fl or fl == "m":
-            s = 12
-        elif "h" in fl:
-            s = 24
-        else:
-            s = 96
-        model = pm.auto_arima(
-            series,
-            seasonal=True, m=s,
-            start_p=1, max_p=max_p,
-            start_q=0, max_q=max_q,
-            d=1, D=1,
-            information_criterion="aic",
-            stepwise=True,
-            error_action="ignore",
-            suppress_warnings=True,
-            n_jobs=-1,
-        )
-        return model, "auto"
-    except ImportError:
-        log.warning("pmdarima not installed — using fixed SARIMA orders")
-        return None, "fixed"
-
-
 # ── Full pipeline ──────────────────────────────────────────────────────────────
 
 def run_arima_all_stations(
     df: pd.DataFrame,
     cfg: dict,
     output_dir: Path = OUTPUT_DIR,
-    use_auto: bool = False,
     train_cutoff: str | pd.Timestamp = None,
     horizon_steps: int = None,
     freq: str = "MS",
@@ -458,7 +397,7 @@ def run_arima_all_stations(
                     station_train, exog_cols, freq
                 )
             fit, last_ts = fit_station(
-                station_train, station_id, freq, use_auto=use_auto, exog=train_exog
+                station_train, station_id, freq, exog=train_exog
             )
             if exog_cols is not None:
                 future_exog = _future_exog(
@@ -488,7 +427,6 @@ def main():
     import argparse
     parser = argparse.ArgumentParser(description="Run SARIMA baseline")
     parser.add_argument("--station",   default=None)
-    parser.add_argument("--auto",      action="store_true", help="Use auto_arima order selection")
     parser.add_argument("--horizon",   type=int, default=None)
     args = parser.parse_args()
 
@@ -514,7 +452,7 @@ def main():
     # train_end, so the forecasts are validation-period forecasts; the shared
     # OUTPUT_DIR holds the benchmark's Jul-Dec 2025 test forecasts (read by
     # scripts/export_website_data.py) and must not be overwritten by this CLI.
-    run_arima_all_stations(df, cfg, output_dir=STANDALONE_OUTPUT_DIR, use_auto=args.auto)
+    run_arima_all_stations(df, cfg, output_dir=STANDALONE_OUTPUT_DIR)
 
 
 if __name__ == "__main__":

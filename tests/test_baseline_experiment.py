@@ -77,3 +77,31 @@ def test_code_version_works_outside_a_git_checkout(tmp_path, monkeypatch):
     assert be.code_version() == ("unknown (not a git checkout)", "unknown")
     (tmp_path / "SNAPSHOT.txt").write_text("Branch: final/pa5\nCommit:     abc123\n")
     assert be.code_version() == ("abc123 (from SNAPSHOT.txt)", "unknown")
+
+
+def _run_main(tmp_path, monkeypatch, argv):
+    """main() on the committed store, with every output redirected under tmp_path."""
+    monkeypatch.chdir(ROOT)
+    monkeypatch.setattr(be, "OUT", tmp_path / "E001")
+    monkeypatch.setattr(be, "RECORDS", tmp_path / "records.csv")
+    be.main(argv)
+    return tmp_path / "records.csv"
+
+
+def test_a_default_run_appends_no_record(tmp_path, monkeypatch, capsys):
+    records = _run_main(tmp_path, monkeypatch, [])
+    assert not records.exists()
+    assert sorted(p.name for p in (tmp_path / "E001").iterdir()) == [
+        "per_station.csv", "per_station_wape.png", "predictions.csv"]
+    assert '"seasonal_naive"' in capsys.readouterr().out
+
+
+def test_record_appends_one_row_per_rule(tmp_path, monkeypatch):
+    records = _run_main(tmp_path, monkeypatch, ["--record"])
+    rows = pd.read_csv(records)
+    assert list(rows["config"].map(lambda c: c.split('"rule": "')[1].split('"')[0])) == [
+        "seasonal_naive", "persistence"]
+    assert set(rows["command"]) == {"uv run python scripts/baseline_experiment.py --record"}
+    assert rows.loc[0, "value"] == pytest.approx(10.75, abs=0.005)
+    _run_main(tmp_path, monkeypatch, ["--record"])
+    assert len(pd.read_csv(records)) == 4   # appends; the header is written once

@@ -9,7 +9,7 @@ Sources joined:
   2. Weather             (data/raw/weather/)      — past + future covariate
   3. Events              (data/raw/events/)       — future-known covariate
 
-Road speed/flow (models/baselines/fetch_pems_roads.py) is fetched separately
+Road speed/flow (legacy/fetch_pems_roads.py, retired) was fetched separately
 but is not yet wired into this pipeline — no road_speed_mph/road_flow/lat/lng
 columns are produced here despite earlier versions of this docstring claiming
 otherwise.
@@ -136,7 +136,7 @@ def load_transit(freq: str) -> pd.DataFrame:
     log.info("Loading transit ridership data …")
     bart_dir = RAW_DIR / "transit" / "bart"
     # Match only the per-month files (bart_od_YYYY_MM.parquet). The broader
-    # "bart_od_*.parquet" pattern also matched fetch_bart_od.py's consolidated
+    # "bart_od_*.parquet" pattern also matched legacy/fetch_bart_od.py's consolidated
     # "bart_od_all.parquet" (all months already concatenated), which loaded
     # every month's ridership twice and silently doubled the target column.
     files = list(bart_dir.glob("bart_od_[0-9][0-9][0-9][0-9]_[0-9][0-9].parquet"))
@@ -177,7 +177,7 @@ def load_transit(freq: str) -> pd.DataFrame:
 
     is_total = combined["day_type"].str.contains(TOTAL_BLOCK, case=False, na=False)
 
-    # Every month must carry exactly one Total block. bart_od_from_csv.py builds
+    # Every month must carry exactly one Total block. legacy/bart_od_from_csv.py builds
     # months from the three Avg sheets only and produces none, so a store built
     # or partly refreshed by it would otherwise yield an empty target and look
     # like a clean run with no data.
