@@ -111,15 +111,26 @@ is in `docs/exploration/`, and experiment E001 in `experiments/`. Data rules are
 
 ## Results
 
-Scored on **Jul–Dec 2025**, the test window: 300 station-months (50 stations × 6
-months ahead), the same 300 for every model. No model setting was tuned on it (SARIMA's
-order and Prophet's Fourier order were fixed on 2026-10-21, before the 2025 workbooks were
-read), but it was partly used for model selection: the API switched to SARIMA on
-2026-10-22 (`3d105ea`), after the first test leaderboard (`ba6082f`). The clean test is the
-frozen Jan–Jun 2026 forecast below.
-WAPE is the main metric because stations differ in size by about 27× (mean
-monthly trips 2022–25, Embarcadero against Pittsburg Center;
-`docs/exploration/claims.md`).
+### How the models are scored
+
+Each model forecasts every station one to six months ahead from a fixed starting month, and the
+forecasts are compared with what BART actually recorded. One test is 50 stations × 6 months =
+**300 station-months**, the same 300 for every model.
+
+The main score is **WAPE**: the total of all errors divided by total trips, as a percentage
+(lower is better). It counts each station's misses in proportion to its size, which matters
+because stations differ in size by about 27× (mean monthly trips 2022–25, Embarcadero against
+Pittsburg Center; `docs/exploration/claims.md`).
+
+| Months scored | Starting from | What it was used for |
+| --- | --- | --- |
+| Jul–Dec 2024 | Jun 2024 | Choosing settings (SARIMA's order, Prophet's Fourier order), so it is not a fair test |
+| Jan–Jun 2025 | Dec 2024 | Nothing was chosen on it |
+| **Jul–Dec 2025, the test window** | Jun 2025 | No setting was tuned on it (both orders were fixed on 2026-10-21, before the 2025 workbooks were read). But it had been seen before SARIMA was picked for the API on 2026-10-22 (`3d105ea`, after the first leaderboard, `ba6082f`), so it is not fully clean |
+| **Jan–Jun 2026, the clean test** | Dec 2025 | SARIMA's forecast was frozen on December 8, before the 2026 data entered the project, then scored once |
+| Jul–Nov 2026 | Jun 2026 | Scored after the data arrived, as an extra check |
+
+### Test window (Jul–Dec 2025)
 
 | Model | WAPE | MAE (trips/month) | P10–P90 coverage (target 80%) |
 | --- | ---: | ---: | ---: |
@@ -128,71 +139,114 @@ monthly trips 2022–25, Embarcadero against Pittsburg Center;
 | Chronos-1 zero-shot (`chronos-t5-small`) | 9.70% | 9,321 | 84.7% |
 | Seasonal naive ("same month last year") | 10.75% | 10,333 | 83.7% |
 
-- **Clean test on Jan–Jun 2026.** The Jan–Jun 2026 SARIMA forecast was frozen on
-  December 8 (Pacific; 05:52 UTC December 9) from data through Dec 2025, before the 2026 workbooks entered the project
-  (BART had already published them). Scored afterwards: WAPE 4.21% against 12.56% for
-  seasonal naive, SARIMA better at 48 of 50 stations, P10–P90 coverage 94.3% for SARIMA's own band
-  (83.7% with the published width factor k = 0.75). Worst months
-  are March and June, about 6.7% too low. Reproduce with
-  `uv run python scripts/score_frozen_2026.py` (result: `docs/frozen_2026_score.json`). It reads
-  the six workbooks from `data/raw/bart/` if they are there (downloaded through a web browser from
-  bart.gov's ridership page; git ignores the folder), and otherwise `data/actuals_2026.csv`, the same
-  station-month numbers written from them; either way the JSON is the same. Their sha256 hashes
-  are in `data/MANIFEST.md`, in the CSV and in `workbooks_sha256` in the JSON.
+*P10–P90 coverage* is how often the actual value fell inside the model's forecast range; a
+well-sized range catches about 80% (see "Forecast ranges" below).
+
+- **SARIMA has the lowest error of the single models in this table.** It is more accurate than
+  Prophet at 46 of 50 stations, and than persistence and seasonal naive at 48 each. Against
+  Prophet, a Wilcoxon signed-rank test with the station as the unit (n = 50) gives p = 3.0e-13
+  (`docs/significance.json`).
+- **Two models added later come close.** A pooled regression across all stations scored 4.00%
+  and ETS 4.06%. Station by station, SARIMA and the pooled model are a statistical tie
+  (Wilcoxon p = 0.08). Weighted by trips, as WAPE is, SARIMA is ahead: a station-cluster
+  bootstrap (2,000 resamples, seed 163) puts SARIMA minus pooled at −0.79 points
+  [95% interval −1.34 to −0.22], ETS −0.85 [−1.23, −0.46], Prophet −2.54 [−2.95, −2.01], seasonal
+  naive −7.54 [−8.67, −6.31] (`docs/wape_difference_ci.json`). The average of SARIMA and the
+  pooled model scored 3.12% (p = 0.07 against SARIMA).
+- **Error does not grow steadily with distance.** By months ahead: 2.6 / 2.5 / 3.3 / 3.5 /
+  4.4 / 2.9% for months 1–6, all under 4.5% on this window.
+
+### The same models from three starting months
+
+Every model is refit at each starting month and scored on that window's 300 station-months
+(WAPE, lower is better):
+
+| Model | Jul–Dec 2024 ¹ | Jan–Jun 2025 | Jul–Dec 2025 (test) |
+| --- | ---: | ---: | ---: |
+| SARIMA | 6.36% | **4.27%** | **3.21%** |
+| Prophet | **5.36%** | 4.58% | 5.75% |
+| Chronos-1 zero-shot | 8.92% | 9.60% | 9.70% |
+| Seasonal naive | 6.62% | 8.17% | 10.75% |
+| Persistence ² | 9.06% | 13.93% | 7.41% |
+
+¹ Settings were chosen on this window, so Prophet's win there is not a fair comparison. On the
+two windows not used for tuning, SARIMA is the lowest in this table, though on Jan–Jun 2025 it
+beats Prophet at only 25 of 50 stations.
+² The last observed month carried forward (computed by `scripts/significance.py`). Which simple
+rule does better depends on the starting month: seasonal naive from Jun 2024 and Dec 2024,
+persistence from Jun 2025.
+
+**What error to expect: about 3–6%, not 3%.** 3.21% is SARIMA's best result of the three
+windows; from the other two starting months it scored 4.27% and 6.36%. A single figure of 3.2%
+would overstate how accurate the next half-year is likely to be.
+
+### The clean test: Jan–Jun 2026
+
+- **Frozen in advance.** The SARIMA forecast for Jan–Jun 2026 was frozen on December 8 (Pacific;
+  05:52 UTC December 9) from data through Dec 2025, before the 2026 workbooks entered the
+  project (BART had already published them). Scored afterwards: **WAPE 4.21%**, against 12.56%
+  for seasonal naive, with SARIMA more accurate at 48 of 50 stations. The worst months are March
+  and June, both about 6.7% too low. Its own forecast range caught 94.3% of actual values; the
+  published, narrowed range caught 83.7%.
+- **To reproduce:** `uv run python scripts/score_frozen_2026.py` (writes
+  `docs/frozen_2026_score.json`). It reads the six workbooks from `data/raw/bart/` if present
+  (downloaded through a web browser from bart.gov; git ignores the folder), and otherwise
+  `data/actuals_2026.csv`, the same station-month numbers written from them; the JSON is the same
+  either way. The workbooks' sha256 hashes are in `data/MANIFEST.md`, in the CSV and in the JSON.
   `score_2026_alternatives.py`, `calibrate_sarima_2026.py` and `weekday_adjustment.py` read the
-  2026 actuals the same way, so they also run from the ZIP, which has no workbooks.
-  - After the fact (run Dec 9 after the 2026 workbooks entered the project, data through Dec 2025 only, no settings chosen on 2026; only SARIMA was frozen in advance), the other models on the same months: pooled 4.43% (SARIMA better at 29/50 stations, Wilcoxon p = 0.11), ETS 5.04% (31/50, p = 0.057), Prophet 6.41% (42/50, p = 1.4e-8); the SARIMA+pooled average, 4.10%, beats SARIMA at 36/50 (p = 0.12, not significant). See `docs/alternatives_2026_score.json` (`uv run python scripts/score_2026_alternatives.py`).
-  - Three more checks, scored after the data arrived (Dec 9); not frozen in advance; settings unchanged from the Dec 2025 configuration. **Jul–Nov 2026** from a June 2026 origin (every method refit on data through Jun 2026; 250 station-months): SARIMA 3.21% (bias +1.8%), pooled 2.73% (SARIMA better at 20/50 stations, Wilcoxon p = 0.19), ETS 4.06% (37/50, p = 0.0005), Prophet 5.02% (43/50, p = 4.6e-7), persistence 7.02% (47/50), seasonal naive 12.74% (49/50); the SARIMA+pooled average, 2.52%, beats SARIMA at 33/50 (p = 0.0008). SARIMA's band covers 93.2% raw and 85.2% with k = 0.75 (not refit); its worst station is Milpitas (18.9%); Milpitas was second-worst on Jan–Jun 2026 and worst on Jul–Nov. **Persistence on Jan–Jun 2026** (Dec 2025 carried forward): 14.07%, SARIMA better at 49/50 (p = 5.3e-15). **Growth flag at the Dec 2025 origin** (`growth_flag_check.py`'s rule, unchanged): flags Millbrae (MB) and Pittsburg Center (PC), 11th and 41st of 50 by Jan–Jun 2026 SARIMA WAPE, so it misses the three worst (SO, ML, OA). See `docs/score_2026_h2.json`, `docs/persistence_2026h1.json` and `docs/growth_flag_2026.json` (`uv run python scripts/score_2026_h2.py`, about 20 s).
-  - **What 2026 changes.** SARIMA is the lowest single method on Jan–Jun 2026 (six scored, persistence included), and only there: on Jul–Nov 2026 pooled was lower (a tie, p = 0.19). SARIMA stays the recommended and deployed model because it is the only method frozen before the 2026 data and, unlike the pooled model and the average, it has a P10–P90 band; not because it is the best point forecast: the SARIMA+pooled average was lower on every window from Jul 2025 on (3.12% vs 3.21% on the test window, p = 0.07; 4.10% vs 4.21% on Jan–Jun 2026, p = 0.12; 2.52% vs 3.21% on Jul–Nov 2026, p = 0.0008). The average is the lead candidate for the next frozen test, where both are frozen and scored once. Caveats: the average and pooled were added after the test window; Jul–Nov was scored after the data arrived; the station-level p-values are optimistic, because the 50 stations share monthly shocks.
-  - Weekday-count test (after the fact: designed once the March and June misses were seen; nothing deployed changed): SARIMA fitted on trips per working weekday (Mon–Fri minus federal holidays) and scaled back cuts March 6.90% → 5.16% and June 6.84% → 4.10%, the two months with one more weekday than in 2025, but January and May, with one fewer, get worse (2.40% → 6.16%, 2.90% → 7.88%), so Jan–Jun WAPE rises 4.21% → 4.83% (worse at 34 of 50 stations, Wilcoxon p = 0.006), and it is worse in all three backtest windows too. See `docs/weekday_adjustment.json` (`uv run python scripts/weekday_adjustment.py`).
-- **SARIMA is the lowest single method on the test window.** It beats Prophet at 46, persistence at
-  48 and seasonal naive at 48 of 50 stations. Against Prophet, a two-sided
-  Wilcoxon signed-rank test with the station as the unit (n = 50) gives
-  p = 3.0e-13; the row-level test (n = 300 dependent station-months) gives
-  8.0e-21 and overstates the evidence. See `docs/significance.json`.
-- **How sure are the WAPE gaps?** A station-cluster bootstrap (2,000 resamples of the 50 stations, seed 163) gives 95% intervals on SARIMA's pooled WAPE minus each comparator's, which weights stations by trips (the Wilcoxon test weights them equally). On the test window every gap excludes zero: pooled −0.79 pp [−1.34, −0.22], ETS −0.85 [−1.23, −0.46], Prophet −2.54 [−2.95, −2.01], seasonal naive −7.54 [−8.67, −6.31]. On Jan–Jun 2025 only ETS and seasonal naive exclude zero; on the tuning window SARIMA is worse than pooled, ETS and Prophet. No 2026 interval: the other methods' 2026 per-station forecasts are not saved. See `docs/wape_difference_ci.json` (`uv run python scripts/wape_difference_ci.py`).
-- **No clear growth of error with the horizon** on this one window: under 4.5%
-  at every step (2.6 / 2.5 / 3.3 / 3.5 / 4.4 / 2.9% for months 1–6).
-- **All four models, three half-years.** Each model refit at each origin and
-  scored on the same 300 station-months (WAPE, lower is better):
+  2026 data the same way, so they also run from the ZIP, which has no workbooks.
+- **The other methods on the same months** (run on Dec 9, after the data arrived; trained on data
+  through Dec 2025 with no settings chosen on 2026; only SARIMA had been frozen): pooled 4.43%
+  (SARIMA better at 29 of 50 stations, Wilcoxon p = 0.11), ETS 5.04% (31 of 50, p = 0.057),
+  Prophet 6.41% (42 of 50, p = 1.4e-8), persistence 14.07% (49 of 50, p = 5.3e-15). The average
+  of SARIMA and the pooled model scored 4.10%, better than SARIMA at 36 of 50 (p = 0.12, not
+  significant). See `docs/alternatives_2026_score.json` and `docs/persistence_2026h1.json`.
+- **Jul–Nov 2026, scored after the data arrived** (every method refit on data through Jun 2026,
+  settings unchanged; 250 station-months): SARIMA 3.21%, pooled 2.73% (SARIMA better at 20 of
+  50, p = 0.19, a tie), ETS 4.06%, Prophet 5.02%, persistence 7.02%, seasonal naive 12.74%; the
+  SARIMA–pooled average 2.52% (better than SARIMA at 33 of 50, p = 0.0008). SARIMA's worst
+  station is Milpitas at 18.9% (second-worst on Jan–Jun 2026). See `docs/score_2026_h2.json`
+  (`uv run python scripts/score_2026_h2.py`, about 20 s).
+- **Growth flag** (a rule that flags stations whose growth suddenly changed): from Dec 2025 it
+  flags Millbrae and Pittsburg Center, 11th and 41st of 50 by Jan–Jun 2026 error, so it missed
+  the three worst stations (SFO, Milpitas, Oakland Airport). See `docs/growth_flag_2026.json`.
+- **Weekday-count test** (designed after the March and June misses were seen; nothing deployed
+  changed): fitting SARIMA on trips per working weekday fixes March (6.90% → 5.16%) and June
+  (6.84% → 4.10%), but January and May get worse (2.40% → 6.16%, 2.90% → 7.88%), so Jan–Jun
+  rises from 4.21% to 4.83% (worse at 34 of 50 stations, p = 0.006). It is worse in all three
+  earlier windows too (`docs/weekday_adjustment.json`).
 
-  | Model | Jul–Dec 2024 ¹ | Jan–Jun 2025 | Jul–Dec 2025 (test) |
-  | --- | ---: | ---: | ---: |
-  | SARIMA | 6.36% | **4.27%** | **3.21%** |
-  | Prophet | **5.36%** | 4.58% | 5.75% |
-  | Chronos-1 zero-shot | 8.92% | 9.60% | 9.70% |
-  | Seasonal naive | 6.62% | 8.17% | 10.75% |
-  | Persistence ² | 9.06% | 13.93% | 7.41% |
+**Which model to use.** SARIMA is the lowest single method on Jan–Jun 2026, but not on Jul–Nov
+2026, where the pooled model was lower (a tie). It stays the recommended and deployed model
+because it is the only method frozen before the 2026 data and, unlike the pooled model and the
+average, it comes with a P10–P90 range. It is not the most accurate option: the SARIMA–pooled
+average was lower on every window from Jul 2025 (3.12% vs 3.21%, p = 0.07; 4.10% vs 4.21%,
+p = 0.12; 2.52% vs 3.21%, p = 0.0008), so it is the lead candidate for the next frozen test.
+Caveats: the average and the pooled model were added after the test window, Jul–Nov was scored
+after the data arrived, and the station-level p-values are optimistic because the 50 stations
+share monthly ups and downs.
 
-  ¹ Prophet's Fourier order and SARIMA's airline order were both chosen by
-  looking at Jul–Dec 2024, so it is not a clean holdout. SARIMA has the lowest
-  WAPE of the models in this table on both untuned windows; Prophet edges it on the tuned one. On Jan–Jun
-  2025 SARIMA (4.27%) beats Prophet (4.58%) at only 25 of 50 stations.
+### Other findings
 
-  ² The last observed month carried forward, computed from the actuals by
-  `scripts/significance.py`. Which simple rule is better depends on the
-  forecast origin: seasonal naive from Jun 2024 and Dec 2024, persistence from
-  Jun 2025.
-- **Read it as 3.2–6.4%, not 3.2%.** 3.21% is SARIMA's best of the three half-years.
-- **A small statistical model beat a foundation model.** With about 40 monthly
-  points per station and strong yearly seasonality, the "airline" SARIMA
-  (one trend difference, one seasonal difference, two parameters) outperforms
-  Chronos-1, which runs zero-shot and without covariates.
-- **Weather and Sharks games do not help at monthly resolution.** In a
-  pre-registered experiment, adding observed weather to SARIMA raised WAPE to
-  3.79% (worse at 42 of 50 stations); Sharks home games gave 3.19%,
-  indistinguishable from noise (p = 0.54).
-- **Reproducible.** Two runs of the benchmark are byte-identical; Prophet and
-  Chronos are seeded.
-- **Honest about intervals.** Point forecasts were never tuned on the test
-  window; the interval calibration methods were revised after looking at it,
-  so treat the coverage column with care. SARIMA's own band is over-wide; the
-  site and the API narrow it by a width factor k = 0.75 chosen by a rule committed before
-  the check, and checked out of sample on Jan–Jun 2026 (83.7%, target 75–85%) and Jul–Nov 2026 (85.2%, horizons 1–5, k not refit).
-  Reproduce with `uv run python scripts/calibrate_sarima_2026.py`.
+- **A small statistical model beat a foundation model.** With about 40 monthly points per
+  station and a strong yearly pattern, the "airline" SARIMA (one trend difference, one seasonal
+  difference, two parameters) beats Chronos-1, which runs zero-shot and without extra inputs.
+- **Weather and Sharks games do not help at monthly resolution.** In an experiment planned in
+  writing before it ran, adding observed weather to SARIMA raised WAPE to 3.79% (worse at 42 of
+  50 stations); Sharks home games gave 3.19%, no different from noise (p = 0.54).
+- **Reproducible.** Two runs of the benchmark give byte-identical output; Prophet and Chronos
+  are seeded.
+- **Forecast ranges (P10–P90).** Every forecast comes with a range that should contain the actual
+  value about 80% of the time. SARIMA's own range is too wide (it caught 96.7% on the test
+  window), so the website and API shrink it by a factor k = 0.75. That factor came from a rule
+  written down before it was checked, and it was then checked on data it had never seen: 83.7%
+  on Jan–Jun 2026 (target 75–85%) and 85.2% on Jul–Nov 2026 (months 1–5 ahead, k not refit).
+  Reproduce with `uv run python scripts/calibrate_sarima_2026.py`. The coverage figures for the
+  other models in the test-window table are less reliable: the methods that size their ranges
+  were revised after the test window had been seen. The point forecasts were never tuned on it.
 
-Full detail — calibration methods, Chronos caveats, the largest misses, and
-superseded figures: [docs/results.md](docs/results.md).
+Full detail, including the calibration methods, Chronos caveats, the largest misses and earlier
+figures: [docs/results.md](docs/results.md).
 
 ## Data
 
@@ -222,25 +276,38 @@ bart.gov blocks automated downloads (HTTP 403), so the BART workbooks are
 downloaded by hand; their hashes are pinned in [data/MANIFEST.md](data/MANIFEST.md).
 The merged feature store is committed (`data/processed/feature_store.parquet`).
 
+**Two copies of the data, two jobs.** The committed store (2019 and 2022–2025) is the fixed
+reference: every leaderboard number and website chart is computed from it, so anyone can
+reproduce them from git. The live API instead reads a copy kept in Cloud Storage, which the
+daily ingest job rebuilds and publishes only after checking it against the committed store.
+That copy is how new months reach the live forecasts without redeploying anything: the Jan–Nov
+2026 workbooks were uploaded on 2026-12-09, and the API now forecasts Dec 2026 – May 2027
+(see [Architecture](#architecture)).
+
 ## Architecture
 
 ```mermaid
 flowchart LR
-    subgraph Offline["Offline pipeline (local / CI)"]
-        FS[feature_store.parquet\ncommitted] --> FE[feature engineering] --> BM[benchmarks.py\n4 models] --> EX[export\nwebsite/data/*.json]
+    subgraph Offline["Offline pipeline (laptop and CI)"]
+        SRC([BART workbooks,<br/>weather, Sharks games]) --> FS[feature_store.parquet<br/>committed]
+        FS --> BM[benchmark scripts<br/>SARIMA, Prophet,<br/>Chronos-1, ETS,<br/>pooled, simple rules]
+        FS -.-> FE[feature engineering<br/>covariate experiment only]
+        BM --> EX[export<br/>website/data/*.json]
     end
 
     subgraph GCP["Google Cloud"]
-        SCH[Cloud Scheduler\n03:15 daily] --> JOB[Cloud Run Job\ntransit-ingest]
-        JOB -->|fetch weather + Sharks\nrebuild, gate, publish| GCS[(Cloud Storage\nraw/ + processed/)]
-        GCS -->|read-only mount| API[Cloud Run\nFastAPI · SARIMA]
-        WEB[Firebase Hosting\nstatic website]
+        SCH[Cloud Scheduler<br/>03:15 daily] --> JOB[Cloud Run Job<br/>transit-ingest]
+        JOB -->|fetch weather + Sharks,<br/>rebuild, 10-check gate, publish| GCS[(Cloud Storage<br/>raw/ + processed/)]
+        GCS -->|read-only mount| API[Cloud Run<br/>transit-api<br/>FastAPI · SARIMA]
+        AST[Cloud Run<br/>transit-assistant] --> EXT[Vertex AI Gemini,<br/>Google Routes, 511 alerts]
+        WEB[Firebase Hosting<br/>static website]
     end
 
-    BART([BART workbooks\nuploaded by hand]) --> GCS
+    BART([New BART workbook<br/>uploaded by hand]) --> GCS
     EX --> WEB
     USER([Browser]) --> WEB
     WEB -->|POST /forecast| API
+    WEB -->|POST /chat| AST
 ```
 
 - **Inference on Cloud Run.** A FastAPI service fits SARIMA per request and
