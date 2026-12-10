@@ -1940,7 +1940,7 @@ const BARTForecasts = () => {
                     <td style={{ padding:'6px 10px', fontWeight:600 }}>{r.model}</td>
                     <td style={{ textAlign:'right', padding:'6px 10px', fontFamily:'var(--mono)' }}>{r.MAPE_pct != null ? r.MAPE_pct.toFixed(1)+'%' : '—'}</td>
                     <td style={{ textAlign:'right', padding:'6px 10px', fontFamily:'var(--mono)' }}>{r.WAPE_pct != null ? r.WAPE_pct.toFixed(1)+'%' : '—'}</td>
-                    <td style={{ textAlign:'right', padding:'6px 10px', fontFamily:'var(--mono)' }}>{r.MAE != null ? fmt(r.MAE) : '—'}</td>
+                    <td style={{ textAlign:'right', padding:'6px 10px', fontFamily:'var(--mono)' }}>{r.MAE != null ? fmtK(r.MAE) : '—'}</td>
                     <td style={{ textAlign:'right', padding:'6px 10px', color:'var(--ink-muted)' }}>{r.n_predictions}</td>
                   </tr>
                 ))}

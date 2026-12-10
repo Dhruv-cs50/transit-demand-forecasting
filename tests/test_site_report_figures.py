@@ -84,3 +84,13 @@ def test_lowest_single_method_is_always_jan_jun_2026():
     claims = re.findall(r"lowest single method(.{0,16})", JSX)
     assert claims, "no 'lowest single method' sentence found"
     assert all(c.startswith(" on Jan–Jun 2026") for c in claims), claims
+
+
+def test_every_mae_on_the_page_uses_the_same_rounding():
+    # MAE is printed in thousands with one decimal (fmtK: Prophet's 5,526 -> '5.5k') or in full
+    # (fmtInt: 5,526); a whole-thousands formatter printed it as '6k' in two tables.
+    calls = re.findall(r"(\w+)\((?:r|hs\.\w+)\.MAE\)", JSX)
+    assert calls.count("fmtK") >= 4 and set(calls) <= {"fmtK", "fmtInt"}, calls
+    prophet = next(r for r in json.loads((ROOT / "website" / "data" / "model_comparison.json")
+                   .read_text(encoding="utf-8")) if r["model"] == "Prophet")
+    assert f"{prophet['MAE'] / 1000:.1f}k" == "5.5k"
